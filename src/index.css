@@ -82,6 +82,16 @@ body {
   font-size: 20px;
 }
 
+/* 开新的一班时游戏名由程序取得焦点（ShiftScreen.tsx），不画焦点框；用键盘走到它时才画。 */
+.shift-header h1:focus {
+  outline: none;
+}
+
+.shift-header h1:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
 .shift-tier {
   color: var(--quiet);
   font-size: 14px;
@@ -574,7 +584,10 @@ body {
   color: var(--quiet);
 }
 
-/* 动作预览：时间轴的虚影，平面图的目标和路线，任务单那一行，布草车要用的格子。强调色只用在预览上。 */
+/*
+ * 动作预览：时间轴的虚影，平面图的目标和路线，任务单那一行，布草车要用的格子。
+ * 主界面的强调色用在预览和现在的指针上，结算页的强调色是新手的线。
+ */
 
 .tl-ghost,
 .tl-ghost-range {
@@ -761,10 +774,14 @@ body {
   gap: 8px;
 }
 
+/* 结算页的按钮（.st-button）和班次结束后的"看结算"（.ab-settle）和动作按钮一个样子，但不复用 ab-button 这个类名：
+   主界面的测试按它数动作按钮。 */
 .ab-button,
 .ab-cancel,
 .ab-confirm,
-.ab-wait-option {
+.ab-wait-option,
+.ab-settle,
+.st-button {
   min-height: 40px;
   padding: 6px 14px;
   border: 1.5px solid var(--ink);
@@ -804,9 +821,15 @@ body {
 .ab-button:focus-visible,
 .ab-cancel:focus-visible,
 .ab-confirm:focus-visible,
-.ab-wait-option:focus-visible {
+.ab-wait-option:focus-visible,
+.ab-settle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 班次结束后预览的位置上：在"HH:MM 还完车，班次结束"下面。 */
+.ab-settle {
+  margin-top: 8px;
 }
 
 @media (max-width: 820px) {
@@ -857,4 +880,417 @@ body {
     min-height: 36px;
     padding: 4px 14px;
   }
+}
+
+/*
+ * 结算页：页头、结论、成绩表和按钮、轨迹图。宽屏上轨迹图在左、成绩表在右；820 像素以下一列，照 DOM 的顺序（结论、
+ * 成绩表和按钮、轨迹图）排。强调色在这一页只给新手的线，按钮和切换不用强调色；数字用等宽字体。不加动效。
+ */
+
+.settlement {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 16px 16px 40px;
+}
+
+.st-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  row-gap: 4px;
+  margin-bottom: 8px;
+}
+
+.st-header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.st-tier,
+.st-title {
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.st-back {
+  margin-left: auto;
+  align-self: center;
+}
+
+.st-verdict {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.st-verdict h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 22px;
+}
+
+/* 结论的 h2 由程序取得焦点（读屏软件从这里读起），不画焦点框；用键盘走到它时才画。 */
+.st-verdict h2:focus {
+  outline: none;
+}
+
+.st-verdict h2:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.st-verdict .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.st-headline {
+  margin: 6px 0 0;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-formula,
+.st-about {
+  margin: 4px 0 0;
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.st-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  grid-template-areas: 'route side';
+  gap: 20px;
+  align-items: start;
+}
+
+.st-route {
+  grid-area: route;
+  min-width: 0;
+}
+
+.st-route h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+.st-side {
+  grid-area: side;
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+@media (max-width: 820px) {
+  .st-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: none;
+  }
+
+  .st-route,
+  .st-side {
+    grid-area: auto;
+  }
+}
+
+/*
+ * 成绩表的列宽由 colgroup 定（SettlementScreen.tsx）：行头一列固定 7em，你、新手两列平分剩下的宽度。不用表格默认的
+ * auto 布局：那样罚得多的一边会把另一边挤窄（320 宽时新手那列只剩 42 像素，罚时的格子一两个字一行）。
+ */
+.st-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-col-head {
+  width: 7em;
+}
+
+.st-table caption {
+  padding-bottom: 6px;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.st-table th,
+.st-table td {
+  padding: 5px 8px 5px 0;
+  vertical-align: top;
+  text-align: left;
+}
+
+.st-table thead th,
+.st-table tbody th {
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+.st-table tbody th {
+  white-space: nowrap;
+}
+
+/* 罚时的格子写间数和房号，在自己那一列里换行；钟点和步行的分钟数不拆行。 */
+.st-table td {
+  overflow-wrap: break-word;
+}
+
+.st-table .mono,
+.st-row[data-row='walked'] td {
+  white-space: nowrap;
+}
+
+.st-row[data-row='equivalentFinish'] th,
+.st-row[data-row='equivalentFinish'] td {
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.st-forced {
+  display: block;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.st-note {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/*
+ * 复制链接在主界面的页头里靠右（margin-left: auto），在这里跟着两个按钮排。它的提示在主界面以按钮右边为准向左展开；
+ * 这里窄屏上复制链接会换到第二行最左边，向左展开就跑出屏幕，所以把提示锚到这一整行按钮下面，左右和这一行对齐。
+ * 焦点框用墨色：这一页的强调色只给新手的线。
+ */
+.st-actions {
+  position: relative;
+}
+
+.st-actions .copy-link {
+  position: static;
+  margin-left: 0;
+}
+
+.st-actions .copy-link-note {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  text-align: left;
+}
+
+.st-actions .copy-link-button:focus-visible {
+  outline-color: var(--ink);
+}
+
+.st-shown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/*
+ * 按下的切换按钮反色：墨色底、纸色字，不用强调色。只差一点底色看不出按下了哪个（对比度约 1.21:1）；反色以后不靠色相
+ * 也分得清。不加图标，按下和没按下的按钮一样宽，切换时按钮不挪。
+ */
+.st-button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+.st-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/*
+ * 轨迹图：底图和平面图相同（fp- 开头的类名），房间只画方块和房号。你是墨色实线，新手是强调色虚线；结、叉、圆点的形状
+ * 两边相同，颜色按边。等待的圆点半透明，两边同心，小的画在上面。
+ */
+
+.route-map {
+  margin: 0;
+}
+
+.rm-room rect {
+  fill: var(--sheet);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.rm-room-id {
+  fill: var(--quiet);
+  font-family: var(--mono);
+  font-size: 16px;
+}
+
+.rm-line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rm-line.is-you {
+  stroke: var(--ink);
+}
+
+.rm-line.is-novice {
+  stroke: var(--accent);
+  stroke-dasharray: 7 5;
+}
+
+.rm-knot circle {
+  stroke-width: 2;
+}
+
+.rm-knot.is-you circle {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.rm-knot.is-novice circle {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+.rm-knot.is-cut circle {
+  fill: var(--paper);
+  stroke-dasharray: 3 2;
+}
+
+.rm-knot-order,
+.rm-key-order {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.rm-knot.is-you .rm-knot-order {
+  fill: var(--paper);
+}
+
+.rm-knot.is-you.is-cut .rm-knot-order {
+  fill: var(--ink);
+}
+
+.rm-knot.is-novice .rm-knot-order {
+  fill: var(--accent);
+}
+
+.rm-cross path {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.rm-cross.is-you path {
+  stroke: var(--ink);
+}
+
+.rm-cross.is-novice path {
+  stroke: var(--accent);
+}
+
+.rm-wait {
+  fill-opacity: 0.25;
+  stroke-width: 1.5;
+}
+
+.rm-wait.is-you {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.rm-wait.is-novice {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+.rm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 8px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.rm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 图例的小样例：线按边上色，结、叉、圆点用中性的颜色（形状两边相同）。 */
+.rm-key {
+  width: 28px;
+  height: 16px;
+  flex: none;
+}
+
+.rm-key-line {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.rm-key-line.is-you {
+  stroke: var(--ink);
+}
+
+.rm-key-line.is-novice {
+  stroke: var(--accent);
+  stroke-dasharray: 7 5;
+}
+
+.rm-key-knot circle {
+  fill: var(--sheet);
+  stroke: var(--quiet);
+  stroke-width: 1.5;
+}
+
+.rm-key-knot.is-cut circle {
+  stroke-dasharray: 3 2;
+}
+
+.rm-key-order {
+  fill: var(--quiet);
+}
+
+.rm-key-cross {
+  fill: none;
+  stroke: var(--quiet);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.rm-key-wait {
+  fill: var(--quiet);
+  fill-opacity: 0.25;
+  stroke: var(--quiet);
+  stroke-width: 1.5;
 }

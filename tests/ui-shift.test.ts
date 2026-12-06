@@ -2,15 +2,28 @@
  * 班次 reducer（src/ui/shift.ts）的单元测试：开一班（带通用内容包，每间房都挑了描述）；选一个动作预览、换一个、
  * 取消都不改动班次的状态；确认才执行（apply），之后清掉预览；没有预览时确认、确认非法动作都抛错；不修改传入的 model；
  * 浏览器前进后退的 open：同一班原样不动，另一班同 start；screenProps 只把 View、params 和正在预览的动作交给界面；
- * shiftLink 给出这一班的种子和档（只给 App 和结算页）。
+ * shiftLink 给出这一班的种子和档（只给 App）。
+ * 结算页那一项加的：现在显示哪一屏（page）：开一班是主界面，选和取消不改，确认让班次结束时自动进结算页，show 在班次结束
+ * 以后切换、进行中抛错，从结算页 start 回到主界面；settlementProps 只在班次结束以后给出结算数据和 params，没有种子。
  */
 
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { apply, generate, initial, observe, PARAMS, type Action } from '../src/engine';
-import { screenProps, shiftLink, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
+import { settle } from '../src/ui/settlement';
+import {
+  screenProps,
+  settlementProps,
+  shiftLink,
+  shiftReducer,
+  startShift,
+  type ShiftMessage,
+  type ShiftModel,
+} from '../src/ui/shift';
 import { act, errorOf } from './helpers/drive';
 import { deepFreeze, TIERS } from './helpers/play';
+import { endingMessages } from './helpers/settlement';
+import { controlledWorld } from './helpers/world';
 
 /** 一个不会碰巧出现在 View 或参数里的种子，用来查种子有没有漏给界面。 */
 const SEED = 'ui-shift-seed-7f3a';
@@ -26,12 +39,14 @@ function confirmed(action: Action): ShiftMessage[] {
 }
 
 describe('startShift', () => {
-  it.each(TIERS)('%s：按种子、这一档的参数和通用内容包生成世界，状态是开工时的状态，没有预览', (tier) => {
+  it.each(TIERS)('%s：按种子、这一档的参数和通用内容包生成世界，状态是开工时的状态，没有预览，显示主界面', (tier) => {
     const model = startShift(SEED, tier);
     expect(model.world).toStrictEqual(generate(SEED, PARAMS[tier], GENERAL_POOL));
     expect(model.world.params).toBe(PARAMS[tier]);
     expect(model.state).toStrictEqual(initial(model.world));
     expect(model.selected).toBeNull();
+    expect(model.page).toBe('shift');
+    expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page']);
   });
 
   it.each(TIERS)('%s：每间房都挑到了描述；开工时 View 里的描述都是 null（开门以后才揭晓）', (tier) => {
@@ -122,6 +137,96 @@ describe('shiftReducer', () => {
     const action = act.service(departure.id);
     const expected = errorOf(() => apply(model.world, model.state, action));
     expect(errorOf(() => run(model, ...confirmed(action)))).toBe(expected);
+  });
+});
+
+describe('切屏：主界面和结算页', () => {
+  /** 刚开的一班经消息做完（等到 10:30、休息、等到 17:00、收工），每条消息之后的 model。 */
+  function playedThrough(tier: 'standard' | 'tight' | 'weekend'): ShiftModel[] {
+    const models = [startShift(SEED, tier)];
+    for (const message of endingMessages(PARAMS[tier])) {
+      const previous = models[models.length - 1];
+      if (previous === undefined) throw new Error('没有 model');
+      models.push(shiftReducer(previous, message));
+    }
+    return models;
+  }
+
+  it('select、cancel 不改 page；确认不让班次结束的动作，page 仍是 shift', () => {
+    const model = startShift(SEED, 'standard');
+    expect(shiftReducer(model, { type: 'select', action: act.call() }).page).toBe('shift');
+    expect(run(model, { type: 'select', action: act.call() }, { type: 'cancel' }).page).toBe('shift');
+    expect(run(model, ...confirmed(act.call())).page).toBe('shift');
+  });
+
+  it.each(TIERS)('%s：经消息走完一班，最后一次确认（收工还车，强制下班）以后才进结算页，之前一直是主界面', (tier) => {
+    const models = playedThrough(tier);
+    const last = models[models.length - 1];
+    if (last === undefined) throw new Error('没有 model');
+    expect(last.state.ended).toBe('hardStop');
+    expect(last.page).toBe('settlement');
+    expect(last.selected).toBeNull();
+    expect(models.slice(0, -1).every((model) => model.state.ended === null && model.page === 'shift')).toBe(true);
+  });
+
+  it('17:00 前自己收工还车（returned）也自动进结算页', () => {
+    // 受控世界里没写到的房间都是整班不摘牌的请勿打扰房，不挡收工：等到 10:30，休息，就能收工。
+    const world = controlledWorld({});
+    const { breakEarliest } = world.params.shift;
+    const step = world.params.waitStepMinutes;
+    const waits = Array.from({ length: breakEarliest / step }, () => confirmed(act.wait(step))).flat();
+    const rested = run({ world, state: initial(world), selected: null, page: 'shift' }, ...waits, ...confirmed(act.break()));
+    expect(rested.page).toBe('shift');
+    const finished = run(rested, ...confirmed(act.finish()));
+    expect(finished.state.ended).toBe('returned');
+    expect(finished.page).toBe('settlement');
+  });
+
+  it('show 在班次进行中抛错（两种 page 都是）；结束以后在两屏之间来回切，world、state 和预览不变', () => {
+    const progressing = run(startShift(SEED, 'tight'), ...confirmed(act.call()));
+    for (const page of ['shift', 'settlement'] as const) {
+      expect(errorOf(() => shiftReducer(progressing, { type: 'show', page }))).toContain('还没结束');
+    }
+    const ended = deepFreeze(run(startShift(SEED, 'tight'), ...endingMessages(PARAMS.tight)));
+    const back = shiftReducer(ended, { type: 'show', page: 'shift' });
+    expect(back.page).toBe('shift');
+    expect(back).not.toBe(ended);
+    expect(back.world).toBe(ended.world);
+    expect(back.state).toBe(ended.state);
+    expect(back.selected).toBe(ended.selected);
+    const again = shiftReducer(back, { type: 'show', page: 'settlement' });
+    expect(again.page).toBe('settlement');
+    expect(again.state).toBe(ended.state);
+    expect(ended.page).toBe('settlement');
+  });
+
+  it('从结算页 start 一局，回到主界面；open 落在同一班上原样不动（还在结算页），换一班回到主界面', () => {
+    const ended = run(startShift(SEED, 'weekend'), ...endingMessages(PARAMS.weekend));
+    expect(ended.page).toBe('settlement');
+    expect(shiftReducer(ended, { type: 'start', seed: SEED, tier: 'weekend' })).toStrictEqual(startShift(SEED, 'weekend'));
+    expect(shiftReducer(ended, { type: 'start', seed: SEED, tier: 'weekend' }).page).toBe('shift');
+    expect(shiftReducer(ended, { type: 'open', seed: SEED, tier: 'weekend' })).toBe(ended);
+    expect(shiftReducer(ended, { type: 'open', seed: 'ui-shift-other', tier: 'weekend' }).page).toBe('shift');
+  });
+});
+
+describe('settlementProps', () => {
+  it('班次进行中抛结算的报错（不跑新手）', () => {
+    const progressing = run(startShift(SEED, 'standard'), ...confirmed(act.call()));
+    expect(errorOf(() => settlementProps(progressing))).toContain('结算：');
+  });
+
+  it('结束以后：键是 settlement、params；settlement 和 settle(world, state) 完全相同，params 就是 world.params', () => {
+    const ended = run(startShift(SEED, 'standard'), ...endingMessages(PARAMS.standard));
+    const props = settlementProps(ended);
+    expect(Object.keys(props)).toEqual(['settlement', 'params']);
+    expect(props.settlement).toStrictEqual(settle(ended.world, ended.state));
+    expect(props.params).toBe(ended.world.params);
+  });
+
+  it('交给结算页的东西里没有种子', () => {
+    const ended = run(startShift(SEED, 'standard'), ...endingMessages(PARAMS.standard));
+    expect(JSON.stringify(settlementProps(ended))).not.toContain(SEED);
   });
 });
 

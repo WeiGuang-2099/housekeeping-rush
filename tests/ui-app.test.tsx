@@ -1,33 +1,40 @@
 /**
- * 网址那一项的界面：复制链接（src/ui/CopyLink.tsx）、主界面页头里的复制按钮、App 按网址给的这一班开班。
+ * 网址那一项和结算页那一项的 App 这一层：复制链接（src/ui/CopyLink.tsx）、主界面页头里的复制按钮、App 按网址给的这一班开班，
+ * AppView 按 page 画主界面或结算页、交给它们的回调派发什么，以及回到页面顶上（src/ui/scroll.ts）。
  * 在 Node 里用 react-dom/server 渲染，不套 LanguageProvider（context 的默认值是中文）；用测试语言画的在 tests/ui-language.test.tsx。
  *
  * 1. CopyLinkView：三种状态的标记；CopyLink 刚画出来和平常的样子逐字相同。
  * 2. 点了以后的逻辑（copyWithStatus、clearNoteLater）：服务端渲染不执行事件处理函数和 effect，这两个函数用假的 setStatus、
  *    假的 onCopy 和假的计时器测（已复制的提示 3 秒、失败的 8 秒以后清空，连点重新计时，卸载时取消）。
- * 3. 点击这条路：服务端渲染不输出事件处理函数，所以把组件当函数调（在一个探针组件的渲染里调，hook 才有地方挂），
+ * 3. 点击这条路：服务端渲染不输出事件处理函数，所以把组件当函数调（tests/helpers/probe.tsx 的探针，hook 才有地方挂），
  *    沿返回的元素树查：CopyLinkView 的按钮只挂了 onClick，就是传进来的 onCopy；ShiftScreen 页头里 CopyLink 收到的 onCopy
  *    就是 onCopyLink；CopyLink 交给 CopyLinkView 的处理函数一调用，就同步调用传进来的 onCopy（前面没有 await），
- *    onCopy 同步抛错也不抛出来；App 交给主界面的 onCopyLink 把这一班的分享链接写进剪贴板（window 换成假的浏览器）。
- * 4. ShiftScreen：不给 onCopyLink 时页头和加复制链接以前逐字相同；给了以后复制按钮在页头里、难度档后面。
+ *    onCopy 同步抛错也不抛出来；App 把 initialLink 那一班的 model 交给 AppView，AppView 交给主界面的 onCopyLink 把这一班的
+ *    分享链接写进剪贴板（window 换成假的浏览器）。
+ * 4. ShiftScreen：不给 onCopyLink 时页头里只有游戏名和难度档；给了以后复制按钮在页头里、难度档后面。
  * 5. App：画出来的就是 initialLink 那一班的主界面（带复制按钮），三个不同的链接画出三份不同的 HTML；能在 Node 里画出来，
  *    说明渲染时不碰 window、document、location、history（Node 没有这几个）。navigator 和 crypto 在 Node 里是全局对象，
  *    渲染测试抓不到，靠 tests/ui-boundary.test.ts 的第 7 条。
- * 6. 类型：ShiftScreenProps 的键正好是这几个，多一个 seed 之类的键就过不了类型检查。
- * 7. 接线：App 订阅 popstate 并派发 open、复制链接的回调跟着这一班换，main.tsx 在渲染之前读一次网址，CopyLink 的状态从平常
- *    开始、提示由 effect 定时清空、点击交给 copyWithStatus。effect 和 useCallback 的依赖在 react-dom/server 里看不到，
- *    照源码查（去掉注释、空白和末尾的逗号再比）；自检把几种写错的样子写进源码试过，都会被抓到。
+ * 6. AppView（App 的画面，拿 reducer 的 model 和 dispatch）：班次进行中和结束以后回到主界面时画主界面，"看结算"派发 show；
+ *    结算页的 model 画结算页，结算数据就是 settle 的结果；回到班次派发 show，再玩这一局派发同一班的 start，换一局先 pushState
+ *    新的一班再派发 start（pushState 抛错时不派发），复制链接写的是这一班；结算页的 model 班次却没结束时抛错。
+ *    dispatch 换成记下消息的函数，所以派发了什么看得见（服务端渲染里 reducer 的 dispatch 什么也不做）。
+ * 7. scrollToTop：调用 window.scrollTo(0, 0)（window 换成假的）。
+ * 8. 类型：ShiftScreenProps 和 SettlementScreenProps 的键正好是这几个，多一个 seed 之类的键就过不了类型检查。
+ * 9. 接线：App 订阅 popstate 并派发 open；复制链接、再玩这一局、换一局的回调跟着这一班换；结算数据只在 world、state 变了才重算；
+ *    切屏和开新的一班以后滚到顶；换一局先写网址再开班；main.tsx 在渲染之前读一次网址；CopyLink 的状态从平常开始、提示由
+ *    effect 定时清空、点击交给 copyWithStatus。effect、useCallback 和 useMemo 的依赖在 react-dom/server 里看不到，照源码查
+ *    （去掉注释、空白和末尾的逗号再比）；自检把几种写错的样子写进源码试过，都会被抓到。
  * 测不到的留给 npm run dev 的手动检查：样式（提示绝对定位、不占布局：提示出现时按钮不挪、页头高度不变；vitest 把 .css 的
- * 导入换成空串，连样式表的写法也读不到）、真的点按钮、真的前进后退、真的过了 3 秒和 8 秒以后清空。
+ * 导入换成空串，连样式表的写法也读不到）、真的点按钮、真的前进后退、真的过了 3 秒和 8 秒以后清空、真的滚到顶。
  */
 
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import appSource from '../src/App.tsx?raw';
 import mainSource from '../src/main.tsx?raw';
 import copyLinkSource from '../src/ui/CopyLink.tsx?raw';
-import { App } from '../src/App';
+import { App, AppView, type AppViewProps } from '../src/App';
 import { zhUi } from '../src/content/zh/ui';
 import { initial } from '../src/engine';
 import {
@@ -40,10 +47,16 @@ import {
   type CopyLinkViewProps,
   type CopyStatus,
 } from '../src/ui/CopyLink';
-import { shareHref, type ShiftLink } from '../src/ui/link';
+import { linkHref, randomSeed, shareHref, type ShiftLink } from '../src/ui/link';
+import { scrollToTop } from '../src/ui/scroll';
+import { settle } from '../src/ui/settlement';
+import { SettlementScreen, type SettlementScreenProps } from '../src/ui/SettlementScreen';
 import { ShiftScreen, type ShiftScreenProps } from '../src/ui/ShiftScreen';
-import { screenProps, startShift } from '../src/ui/shift';
+import { screenProps, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { fakeHost } from './helpers/browser';
+import { errorOf } from './helpers/drive';
+import { callInRender, compact, elementsIn, missingWiring, onlyElement } from './helpers/probe';
+import { endingMessages } from './helpers/settlement';
 import { stripComments } from './helpers/source';
 import { controlledWorld } from './helpers/world';
 
@@ -218,7 +231,7 @@ function headerOf(html: string): string {
 
 describe('ShiftScreen 的页头', () => {
   const world = controlledWorld({}, { tier: 'tight' });
-  const view = screenProps({ world, state: initial(world), selected: null }).view;
+  const view = screenProps({ world, state: initial(world), selected: null, page: 'shift' }).view;
 
   function screen(onCopyLink?: () => Promise<boolean>): string {
     return renderToStaticMarkup(
@@ -238,10 +251,10 @@ describe('ShiftScreen 的页头', () => {
     );
   }
 
-  it('不给 onCopyLink：页头和加复制链接以前逐字相同，全页没有复制按钮', () => {
+  it('不给 onCopyLink：页头里只有游戏名（开新的一班时取得焦点，tabindex 为 -1）和难度档，全页没有复制按钮', () => {
     const html = screen();
     expect(headerOf(html)).toBe(
-      `<header class="shift-header"><h1>${zhUi.title}</h1><span class="shift-tier">${zhUi.tier.tight}</span></header>`,
+      `<header class="shift-header"><h1 tabindex="-1">${zhUi.title}</h1><span class="shift-tier">${zhUi.tier.tight}</span></header>`,
     );
     expect(html).not.toContain('data-copy');
   });
@@ -249,7 +262,7 @@ describe('ShiftScreen 的页头', () => {
   it('给了 onCopyLink：复制按钮在页头里、难度档后面，全页只有这一个', () => {
     const html = screen(copyNothing);
     expect(headerOf(html)).toBe(
-      `<header class="shift-header"><h1>${zhUi.title}</h1><span class="shift-tier">${zhUi.tier.tight}</span>${IDLE_COPY_LINK}</header>`,
+      `<header class="shift-header"><h1 tabindex="-1">${zhUi.title}</h1><span class="shift-tier">${zhUi.tier.tight}</span>${IDLE_COPY_LINK}</header>`,
     );
     expect(html.split('data-copy=').length - 1).toBe(1);
   });
@@ -312,37 +325,6 @@ describe('App', () => {
   });
 });
 
-/**
- * 在一次服务端渲染里把 component 当函数调一次，返回它给出的元素树。在探针组件的渲染里调，component 里的 hook
- * （useText、useState、useReducer 这些）才有地方挂；返回的元素树里，子组件只是元素，没有渲染。
- */
-function callInRender<P>(component: (props: P) => ReactNode, props: P): ReactNode {
-  const results: ReactNode[] = [];
-  function Probe() {
-    results.push(component(props));
-    return null;
-  }
-  renderToStaticMarkup(<Probe />);
-  if (results.length !== 1) throw new Error(`探针渲染了 ${results.length} 次`);
-  return results[0];
-}
-
-/** 元素树里的全部元素，深度优先，含 node 本身。只展开 props.children，不渲染子组件。 */
-function elementsIn(node: ReactNode): ReactElement[] {
-  if (Array.isArray(node)) return node.flatMap((child: ReactNode) => elementsIn(child));
-  if (!isValidElement(node)) return [];
-  const { children } = node.props as { readonly children?: ReactNode };
-  return [node, ...elementsIn(children)];
-}
-
-/** 元素树里唯一一个类型是 type 的元素；没有或者不止一个就让测试失败。 */
-function onlyElement(node: ReactNode, type: unknown): ReactElement {
-  const found = elementsIn(node).filter((element) => element.type === type);
-  const [element] = found;
-  if (element === undefined || found.length !== 1) throw new Error(`应当正好有一个，实际有 ${found.length} 个`);
-  return element;
-}
-
 describe('点击这条路：把组件当函数调，查返回的元素树', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -360,7 +342,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
 
   it('ShiftScreen：页头里正好一个 CopyLink，收到的 onCopy 就是 onCopyLink；不给 onCopyLink 就一个都没有', () => {
     const world = controlledWorld({}, { tier: 'tight' });
-    const data = screenProps({ world, state: initial(world), selected: null });
+    const data = screenProps({ world, state: initial(world), selected: null, page: 'shift' });
     const base = { view: data.view, params: data.params, selected: null, onSelect: ignore, onCancel: ignore, onConfirm: ignore };
     const onCopyLink = (): Promise<boolean> => Promise.resolve(true);
     const tree = callInRender(ShiftScreen, { ...base, onCopyLink });
@@ -392,9 +374,12 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
     expect(() => props.onCopy()).not.toThrow();
   });
 
-  it('App：交给主界面的是 screenProps 的三样和 onCopyLink；onCopyLink 同步把这一班的分享链接写进剪贴板（window 换成假的浏览器）', async () => {
+  it('App：把 initialLink 那一班的 model 和 dispatch 交给 AppView；AppView 交给主界面的是 screenProps 的三样和 onCopyLink；onCopyLink 同步把这一班的分享链接写进剪贴板（window 换成假的浏览器）', async () => {
     const link: ShiftLink = { seed: 'k7m2qx', tier: 'tight' };
-    const screen = onlyElement(callInRender(App, { initialLink: link }), ShiftScreen);
+    const view = onlyElement(callInRender(App, { initialLink: link }), AppView).props as AppViewProps;
+    expect(view.model).toStrictEqual(startShift(link.seed, link.tier));
+    expect(typeof view.dispatch).toBe('function');
+    const screen = onlyElement(callInRender(AppView, view), ShiftScreen);
     const props = screen.props as ShiftScreenProps;
     const data = screenProps(startShift(link.seed, link.tier));
     expect(props.view).toStrictEqual(data.view);
@@ -411,25 +396,185 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
   });
 });
 
-/** ShiftScreenProps 的键正好是这几个：多一个（例如 seed）或少一个都过不了类型检查。写法同 src/content/types.ts。 */
+/** 记下 dispatch 收到的每条消息。 */
+function messageRecorder(): { readonly messages: ShiftMessage[]; readonly dispatch: (message: ShiftMessage) => void } {
+  const messages: ShiftMessage[] = [];
+  return {
+    messages,
+    dispatch: (message) => {
+      messages.push(message);
+    },
+  };
+}
+
+/** 经 reducer 的消息做完一班（tests/helpers/settlement.ts 的 endingMessages），最后一次确认以后在结算页。 */
+function endedModel(link: ShiftLink): ShiftModel {
+  const start = startShift(link.seed, link.tier);
+  return endingMessages(start.world.params).reduce(shiftReducer, start);
+}
+
+/** 让 crypto.getRandomValues 给出 words，返回 newSeed 会生成的种子。 */
+function fixRandom(words: readonly number[]): string {
+  vi.spyOn(crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(array: T): T => {
+    if (!(array instanceof Uint32Array)) throw new Error('测试：要的应当是 Uint32Array');
+    array.set(words);
+    return array;
+  });
+  return randomSeed(Uint32Array.from(words));
+}
+
+describe('AppView：按 page 画哪一屏，回调派发什么', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const link: ShiftLink = { seed: 'k7m2qx', tier: 'weekend' };
+  const address = 'https://example.test/housekeeping-rush/?seed=k7m2qx&tier=weekend&from=singlemessage#y';
+
+  /** 结束以后的 AppView 交给结算页的属性。 */
+  function settlementOf(dispatch: (message: ShiftMessage) => void): SettlementScreenProps {
+    return onlyElement(callInRender(AppView, { model: endedModel(link), dispatch }), SettlementScreen).props as SettlementScreenProps;
+  }
+
+  it('班次进行中：画主界面，属性是 screenProps 的三样加上回调；选、取消、确认、看结算各派发对应的消息', () => {
+    const model = startShift(link.seed, link.tier);
+    const { messages, dispatch } = messageRecorder();
+    const tree = callInRender(AppView, { model, dispatch });
+    expect(elementsIn(tree).filter((element) => element.type === SettlementScreen)).toEqual([]);
+    const props = onlyElement(tree, ShiftScreen).props as ShiftScreenProps;
+    const data = screenProps(model);
+    expect(props.view).toStrictEqual(data.view);
+    expect(props.params).toBe(data.params);
+    expect(props.selected).toBeNull();
+    if (props.onSettlement === undefined) throw new Error('AppView 没有把看结算的回调交给主界面');
+    props.onSelect({ type: 'call' });
+    props.onCancel();
+    props.onConfirm();
+    props.onSettlement();
+    expect(messages).toEqual([
+      { type: 'select', action: { type: 'call' } },
+      { type: 'cancel' },
+      { type: 'confirm' },
+      { type: 'show', page: 'settlement' },
+    ]);
+  });
+
+  it('确认收工还车以后（model 在结算页）：画结算页，结算数据就是 settle 的结果，params 就是这一档的', () => {
+    const model = endedModel(link);
+    expect(model.page).toBe('settlement');
+    const tree = callInRender(AppView, { model, dispatch: messageRecorder().dispatch });
+    expect(elementsIn(tree).filter((element) => element.type === ShiftScreen)).toEqual([]);
+    const props = onlyElement(tree, SettlementScreen).props as SettlementScreenProps;
+    expect(props.settlement).toStrictEqual(settle(model.world, model.state));
+    expect(props.params).toBe(model.world.params);
+  });
+
+  it('结算页的回到班次派发 show shift；再玩这一局派发同一班（种子和档）的 start', () => {
+    const { messages, dispatch } = messageRecorder();
+    const props = settlementOf(dispatch);
+    props.onBack();
+    props.onReplay();
+    expect(messages).toEqual([
+      { type: 'show', page: 'shift' },
+      { type: 'start', seed: link.seed, tier: link.tier },
+    ]);
+  });
+
+  it('换一局：newSeed 给的新种子、同一个难度档；先 pushState 新增一条记录（别的参数和 # 后面照留），再派发 start', () => {
+    const fake = fakeHost(address);
+    vi.stubGlobal('window', fake.host);
+    const next: ShiftLink = { seed: fixRandom([1, 2, 3, 4, 5, 6]), tier: link.tier };
+    expect(next.seed).not.toBe(link.seed);
+    const pushedWhenDispatched: number[] = [];
+    const messages: ShiftMessage[] = [];
+    const props = settlementOf((message) => {
+      pushedWhenDispatched.push(fake.calls.length);
+      messages.push(message);
+    });
+    props.onNewShift();
+    expect(fake.calls).toEqual([{ kind: 'push', state: null, url: linkHref(address, next) }]);
+    expect(messages).toEqual([{ type: 'start', seed: next.seed, tier: next.tier }]);
+    expect(pushedWhenDispatched).toEqual([1]);
+  });
+
+  it('换一局：pushState 抛错时不派发 start，班次不换，网址和班次不会对不上', () => {
+    const fake = fakeHost(address);
+    const pushThrows = {
+      state: null,
+      pushState: (): void => {
+        throw new Error('测试：pushState 抛错');
+      },
+      replaceState: (): void => undefined,
+    };
+    vi.stubGlobal('window', { ...fake.host, history: pushThrows });
+    fixRandom([7, 7, 7, 7, 7, 7]);
+    const { messages, dispatch } = messageRecorder();
+    const props = settlementOf(dispatch);
+    expect(errorOf(() => props.onNewShift())).toBe('测试：pushState 抛错');
+    expect(messages).toEqual([]);
+  });
+
+  it('结算页的复制链接：同步把这一班的分享链接写进剪贴板', async () => {
+    const fake = fakeHost(address);
+    vi.stubGlobal('window', fake.host);
+    const copied = settlementOf(messageRecorder().dispatch).onCopyLink();
+    expect(fake.written).toEqual([shareHref(address, link)]);
+    expect(await copied).toBe(true);
+  });
+
+  it('结束以后回到主界面（page 为 shift）：画结束时的主界面，看结算派发 show settlement', () => {
+    const model = shiftReducer(endedModel(link), { type: 'show', page: 'shift' });
+    const { messages, dispatch } = messageRecorder();
+    const props = onlyElement(callInRender(AppView, { model, dispatch }), ShiftScreen).props as ShiftScreenProps;
+    expect(props.view.ended).toBe('hardStop');
+    props.onSettlement?.();
+    expect(messages).toEqual([{ type: 'show', page: 'settlement' }]);
+  });
+
+  it('结算页的 model 班次却没结束：抛错，不悄悄退回主界面', () => {
+    const model: ShiftModel = { ...startShift(link.seed, link.tier), page: 'settlement' };
+    expect(errorOf(() => callInRender(AppView, { model, dispatch: messageRecorder().dispatch }))).toBe(
+      '应用：班次还没结束，不该显示结算页',
+    );
+  });
+});
+
+describe('scrollToTop', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('滚到左上角：调用 scrollTo(0, 0) 正好一次；不传就用 window（换成假的）', () => {
+    const calls: (readonly [number, number])[] = [];
+    const host = {
+      scrollTo: (x: number, y: number): void => {
+        calls.push([x, y]);
+      },
+    };
+    scrollToTop(host);
+    expect(calls).toEqual([[0, 0]]);
+    vi.stubGlobal('window', host);
+    scrollToTop();
+    expect(calls).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
+  });
+});
+
+/** ShiftScreenProps、SettlementScreenProps 的键正好是这几个：多一个（例如 seed）或少一个都过不了类型检查。写法同 src/content/types.ts。 */
 type Exactly<A, B> = [Exclude<A, B> | Exclude<B, A>] extends [never] ? true : false;
 type MustBeTrue<T extends true> = T;
 export type ShiftScreenPropsAreExactlyThese = MustBeTrue<
-  Exactly<keyof ShiftScreenProps, 'view' | 'params' | 'selected' | 'onSelect' | 'onCancel' | 'onConfirm' | 'onCopyLink'>
+  Exactly<
+    keyof ShiftScreenProps,
+    'view' | 'params' | 'selected' | 'onSelect' | 'onCancel' | 'onConfirm' | 'onCopyLink' | 'onSettlement'
+  >
 >;
-
-/** 去掉注释、所有空白和右括号前多行写法末尾的逗号，用来比对接线，不受换行和缩进影响。 */
-function compact(source: string): string {
-  return stripComments(source)
-    .replace(/\s+/g, '')
-    .replace(/,(?=[)\]}])/g, '');
-}
-
-/** source 里缺了哪几行接线（按 compact 以后比），没有缺的是空数组。 */
-function missingWiring(source: string, required: readonly (readonly [string, string])[]): string[] {
-  const code = compact(source);
-  return required.filter(([, snippet]) => !code.includes(compact(snippet))).map(([label]) => `缺少：${label}`);
-}
+export type SettlementScreenPropsAreExactlyThese = MustBeTrue<
+  Exactly<keyof SettlementScreenProps, 'settlement' | 'params' | 'onBack' | 'onReplay' | 'onNewShift' | 'onCopyLink'>
+>;
 
 const APP_WIRING: readonly (readonly [string, string])[] = [
   [
@@ -437,7 +582,19 @@ const APP_WIRING: readonly (readonly [string, string])[] = [
     "useEffect(() => watchAddress((link) => dispatch({ type: 'open', seed: link.seed, tier: link.tier })), []);",
   ],
   ['复制的是正在玩的这一班，回调跟着 model 换', 'const onCopyLink = useCallback(() => copyLink(shiftLink(model)), [model]);'],
-  ['把回调交给主界面', 'onCopyLink={onCopyLink}'],
+  [
+    '结算数据只在班次结束以后算，world 和 state 不变就不重算（切屏不重跑新手）',
+    'const result = useMemo(() => (model.state.ended === null ? null : settlementProps(model)), [model.world, model.state]);',
+  ],
+  [
+    '再玩这一局开的是正在看的这一班，回调跟着 model 换',
+    "const onReplay = useCallback(() => dispatch({ type: 'start', ...shiftLink(model) }), [model, dispatch]);",
+  ],
+  [
+    '换一局：新种子、同一档，先写网址再开班，回调跟着 model 换',
+    "const onNewShift = useCallback(() => { const next: ShiftLink = { seed: newSeed(), tier: shiftLink(model).tier }; pushLink(next); dispatch({ type: 'start', ...next }); }, [model, dispatch]);",
+  ],
+  ['切屏和开新的一班以后回到页面顶上', 'useEffect(() => scrollToTop(), [model.page, model.world]);'],
 ];
 
 /** App.tsx 的接线问题。另外查渲染时不读网址：App.tsx 里不出现 openAddress（它只在 main.tsx 和 watchAddress 里调用）。 */
@@ -470,7 +627,7 @@ const COPY_LINK_WIRING: readonly (readonly [string, string])[] = [
 ];
 
 describe('接线（照源码查）', () => {
-  it('App：订阅 popstate 派发 open，复制链接的回调跟着这一班换、交给主界面，渲染时不读网址', () => {
+  it('App：订阅 popstate 派发 open；复制链接、再玩这一局、换一局的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶；渲染时不读网址', () => {
     expect(appWiringProblems(appSource)).toEqual([]);
   });
 
@@ -505,7 +662,25 @@ describe('接线（照源码查）', () => {
         'copyLink(shiftLink(model)), [model]',
         'copyLink(shiftLink(model)), []',
       ],
-      ['App 不把回调交给主界面', appSource, appWiringProblems, 'onCopyLink={onCopyLink}', ''],
+      ['结算的依赖写成 [model]：切屏也重跑新手', appSource, appWiringProblems, '[model.world, model.state]', '[model]'],
+      [
+        '再玩这一局的依赖漏了 model：再玩的是上一班',
+        appSource,
+        appWiringProblems,
+        'shiftLink(model) }), [model, dispatch]',
+        'shiftLink(model) }), [dispatch]',
+      ],
+      ['换一局的依赖漏了 model：换一局用的是上一班的档', appSource, appWiringProblems, '}, [model, dispatch]);', '}, [dispatch]);'],
+      [
+        '换一局先派发再写网址：pushState 抛错时班次换了、网址没换',
+        appSource,
+        appWiringProblems,
+        "pushLink(next);\n    dispatch({ type: 'start', ...next });",
+        "dispatch({ type: 'start', ...next });\n    pushLink(next);",
+      ],
+      ['换一局换成了标准档', appSource, appWiringProblems, 'tier: shiftLink(model).tier', "tier: 'standard'"],
+      ['不滚到顶', appSource, appWiringProblems, 'useEffect(() => scrollToTop(), [model.page, model.world]);', ''],
+      ['滚到顶的依赖漏了 page：切屏不滚', appSource, appWiringProblems, '[model.page, model.world]', '[model.world]'],
       [
         'App 在 useReducer 的初始化函数里读网址',
         appSource,

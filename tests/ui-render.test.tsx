@@ -2,6 +2,7 @@
  * 主界面四个部件和主界面的渲染测试：在 Node 里用 react-dom/server 渲染成 HTML 字符串，查要显示的东西都显示了、
  * 文字取自语言包（src/content/zh/ui.ts）、数值取自参数。状态和已知信息怎么推的在 tests/ui-rooms.test.ts，
  * 时间轴和平面图的位置在 tests/ui-timeline.test.ts 和 tests/ui-floor-geometry.test.ts，这里只查画出来的结果。
+ * 班次结束以后动作栏的"看结算"也在这里；结算页和轨迹图的渲染在 tests/ui-settlement-render.test.tsx。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。
  * 这里不套 LanguageProvider，用的是 context 的默认值（中文）；切换语言和测试语言包的渲染在 tests/ui-language.test.tsx。
  */
@@ -431,6 +432,50 @@ describe('动作预览', () => {
     const endedHtml = renderScreen(world, ended);
     expect(buttonsIn(endedHtml)).toEqual({ restock: false, call: false, break: false, wait: false, finish: false });
     expect(previewTextOf(endedHtml)).toContain(zhUi.preview.ended(toClock(ended.minute)));
+  });
+});
+
+describe('班次结束以后的看结算', () => {
+  const world = controlledWorld({ 1201: stayover() });
+  const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+  const late = waitUntil(world, rested, world.params.shift.hardStop);
+  const ended = play(world, late, act.finish());
+
+  /** 画主界面，给了 onSettlement。 */
+  function withSettlement(state: State, selected: Action | null = null): string {
+    return renderToStaticMarkup(
+      <ShiftScreen
+        view={deepFreeze(observe(world, state))}
+        params={world.params}
+        selected={selected}
+        onSelect={ignore}
+        onCancel={ignore}
+        onConfirm={ignore}
+        onSettlement={ignore}
+      />,
+    );
+  }
+
+  const SETTLE_BUTTON = `<button type="button" class="ab-settle">${zhUi.settlement.open}</button>`;
+
+  it('结束时的主界面给了 onSettlement：预览的位置上写几点还完车，后面是"看结算"按钮；五个动作按钮照样都不能点', () => {
+    const html = withSettlement(ended);
+    expect(html.split(SETTLE_BUTTON).length - 1).toBe(1);
+    expect(previewTextOf(html)).toContain(`${zhUi.preview.ended(toClock(ended.minute))} ${zhUi.settlement.open}`);
+    expect(html).toContain(`<p class="ab-hint">${zhUi.preview.ended(toClock(ended.minute))}</p>${SETTLE_BUTTON}`);
+    expect(buttonsIn(html)).toEqual({ restock: false, call: false, break: false, wait: false, finish: false });
+  });
+
+  it('班次进行中给了 onSettlement 也没有"看结算"（17:00 以后、预览还车时也没有）；没给 onSettlement 时结束了也没有', () => {
+    for (const html of [withSettlement(initial(world)), withSettlement(late), withSettlement(late, act.finish())]) {
+      expect(html).not.toContain('ab-settle');
+    }
+    expect(renderScreen(world, ended)).not.toContain('ab-settle');
+  });
+
+  it('给不给 onSettlement，进行中画出来的主界面逐字相同；结束时只差"看结算"那个按钮', () => {
+    for (const state of [initial(world), rested, late]) expect(withSettlement(state)).toBe(renderScreen(world, state));
+    expect(withSettlement(ended).replace(SETTLE_BUTTON, '')).toBe(renderScreen(world, ended));
   });
 });
 

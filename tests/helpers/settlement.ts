@@ -1,0 +1,204 @@
+/**
+ * 结算的测试用的受控局面：每个函数返回 { world, state }，state 是你结束时的状态，由 initial 加一串合法动作推出来
+ * （催房时限阶段 0 走不到，由用到的测试用 withRush 直接写进状态）。tests/ui-settlement.test.ts、
+ * tests/ui-settlement-render.test.tsx 和 tests/ui-language.test.tsx 共用。
+ *
+ * 标准档的数值：门位间步行 1 分钟，电梯 4 分钟，退房房 30 分钟（灾难 48），续住房和请勿打扰房 15 分钟，打电话 2 分钟，
+ * 敲门被拒 1 分钟，休息 30 分钟，还车 5 分钟，等一次最多 5 分钟，回来时间按 15 分钟向上取整；10:30 是 120，17:00 是 510。
+ * 服务间是 12 楼门位 0。受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）：不能打扫、不挡收工，
+ * 也不算没做完。每个局面在途中用 expect 核对关键的时刻，规则或数值变了在这里先失败，免得后面的断言照着错的局面算。
+ * 新手的走法不在这里写死，测试从 runShift 算（NOVICE_GHOST）。
+ * endingMessages 是经 reducer（src/ui/shift.ts）的消息做完一班的写法，reducer 和 App 的测试用。
+ */
+
+import { expect } from 'vitest';
+import { initial, runShift, type Action, type Ghost, type Params, type State, type World } from '../../src/engine';
+import { novice } from '../../src/policies/novice';
+import type { ShiftMessage } from '../../src/ui/shift';
+import { act, last, play, progress, waitUntil } from './drive';
+import { ODD_PARAMS } from './params';
+import { controlledWorld, departure, dnd, stayover } from './world';
+
+/** 一个局面：世界和你结束时的状态。 */
+export interface Game {
+  readonly world: World;
+  readonly state: State;
+}
+
+/** 新手幽灵，和 src/ui/settlement.ts 里的一样经 runShift 驱动。 */
+export const NOVICE_GHOST: Ghost = { kind: 'view', policy: novice };
+
+/**
+ * 你比新手早：1201 续住房，1307 退房房带 40（09:10）的贵宾时限。
+ * 你先打电话（2 分挂断，标记 1307），去 1307（走 8 分钟，10 分到，40 分做完，恰好赶上时限），再去 1201（走 9 分钟，
+ * 49 分到，64 分做完）；在 {12, 1} 等到 119（55 分钟），走 1 分钟回服务间，120 到 150 休息，收工，155 还完车，
+ * 一共走了 18 分钟。新手照它的规则先做近的 1201（1 分到，16 分做完），再打电话、去 1307（27 分到，57 分做完），贵宾超时。
+ */
+export function leadGame(): Game {
+  const world = controlledWorld({ 1201: stayover(), 1307: departure({ vipDeadline: 40 }) });
+  let state = play(world, initial(world), act.call(), act.service(1307));
+  expect(last(state)).toMatchObject({ start: 2, end: 40, walk: 8 });
+  expect(progress(state, 1307).doneAt).toBe(40);
+  state = play(world, state, act.service(1201));
+  expect(last(state)).toMatchObject({ start: 40, end: 64, walk: 9 });
+  state = play(world, waitUntil(world, state, 119), act.break(), act.finish());
+  expect(state.ended).toBe('returned');
+  expect(state.minute).toBe(155);
+  return { world, state };
+}
+
+/** 和新手一样：leadGame 的世界，你照新手（runShift 给出的动作）一步一步做。 */
+export function evenGame(): Game {
+  const { world } = leadGame();
+  const { actions } = runShift(world, NOVICE_GHOST);
+  return { world, state: play(world, initial(world), ...actions) };
+}
+
+/**
+ * 比新手晚 5 分钟：照新手做，只在最后的收工前多等 5 分钟。新手最后两步是打电话（问还不知道摘牌的请勿打扰房）和收工，
+ * 等待插在两者之间，人在服务间，等待什么也看不到，成绩只差还车晚了 5 分钟。
+ */
+export function behindGame(): Game {
+  const { world } = leadGame();
+  const { actions } = runShift(world, NOVICE_GHOST);
+  expect(actions.slice(-2)).toEqual([act.call(), act.finish()]);
+  return { world, state: play(world, initial(world), ...actions.slice(0, -1), act.wait(5), act.finish()) };
+}
+
+/**
+ * 强制下班（ODD_PARAMS：10:10 起能休息，休息 20 分钟，17:00 是 480，还车 7 分钟，服务间是 5 楼门位 0）：
+ * 301 退房房带 250 的贵宾时限，302 续住房。你在服务间等到 100，休息到 120，再等到 480，收工，487 还完车，一步没走：
+ * 301 贵宾超时，301、302 都没做完。新手这一局只有两间要做，17:00 前自己收工，没有罚时。
+ */
+export function forcedGame(): Game {
+  const world = controlledWorld({ 301: departure({ vipDeadline: 250 }), 302: stayover() }, { params: ODD_PARAMS });
+  let state = play(world, waitUntil(world, initial(world), 100), act.break());
+  expect(last(state)).toMatchObject({ start: 100, end: 120, walk: 0 });
+  state = play(world, waitUntil(world, state, 480), act.finish());
+  expect(state.ended).toBe('hardStop');
+  expect(state.minute).toBe(487);
+  return { world, state };
+}
+
+/**
+ * 做到 17:00 停下（照 tests/score.test.ts 的 twoDeparturesHardStop，不带贵宾时限）：1201 是灾难级退房房（48 分钟），
+ * 1203 是退房房。你打电话，等到 120 休息，等到 500 去 1201（501 到），做了 9 分钟，510 截断，走 1 分钟回去，516 还完车。
+ */
+export function cutGame(): Game {
+  const world = controlledWorld({ 1201: departure({ mess: 'disaster' }), 1203: departure() });
+  let state = play(world, initial(world), act.call());
+  state = play(world, waitUntil(world, state, 120), act.break());
+  state = play(world, waitUntil(world, state, 500), act.service(1201));
+  expect(last(state).outcome).toEqual({ type: 'interrupted', room: 1201, workDone: 9, reason: 'hardStop' });
+  expect(last(state)).toMatchObject({ start: 500, end: 510, walk: 1 });
+  state = play(world, state, act.finish());
+  expect(state.ended).toBe('hardStop');
+  expect(state.minute).toBe(516);
+  return { world, state };
+}
+
+/**
+ * 做到 17:00 停下（ODD_PARAMS：17:00 是 480，也就是 16:30；灾难级退房房 40 × 1.5 = 60 分钟，打电话 3 分钟，敲门 2 分钟，
+ * 等一次最多 4 分钟，还车 7 分钟，5 楼门位 0 到 3 楼门位 1 走 5 分钟）：只有 301 一间灾难级退房房。你打电话，等到 100
+ * 休息到 120，等到 470 去 301（475 到），做了 5 分钟，480 截断，走 5 分钟回去，492 还完车。你只有这一个结，而且是截断的。
+ */
+export function oddCutGame(): Game {
+  const world = controlledWorld({ 301: departure({ mess: 'disaster' }) }, { params: ODD_PARAMS });
+  let state = play(world, initial(world), act.call());
+  state = play(world, waitUntil(world, state, 100), act.break());
+  state = play(world, waitUntil(world, state, 470), act.service(301));
+  expect(last(state).outcome).toEqual({ type: 'interrupted', room: 301, workDone: 5, reason: 'hardStop' });
+  expect(last(state)).toMatchObject({ start: 470, end: 480, walk: 5 });
+  state = play(world, state, act.finish());
+  expect(state.ended).toBe('hardStop');
+  expect(state.minute).toBe(492);
+  return { world, state };
+}
+
+/**
+ * 敲门被拒：1203 续住房（12 楼门位 2，上排），客人 100 才出门。你先去 1203（走 2 分钟，2 分到门口），敲门被拒，客人说
+ * 105（10:15）以后再来；在门口等到 105 再做，120 做完；回服务间（走 2 分钟）122 开始休息，152 休息完，收工，157 还完车。
+ */
+export function refusedGame(): Game {
+  const world = controlledWorld({ 1203: stayover({ availableFrom: 100 }) });
+  let state = play(world, initial(world), act.service(1203));
+  expect(last(state).outcome).toEqual({ type: 'knockRefused', room: 1203, comeBackAt: 105 });
+  expect(last(state)).toMatchObject({ start: 0, end: 3, walk: 2 });
+  state = play(world, waitUntil(world, state, 105), act.service(1203));
+  expect(progress(state, 1203).doneAt).toBe(120);
+  state = play(world, state, act.break(), act.finish());
+  expect(state.log[state.log.length - 2]).toMatchObject({ start: 120, end: 152, walk: 2 });
+  expect(state.ended).toBe('returned');
+  expect(state.minute).toBe(157);
+  return { world, state };
+}
+
+/**
+ * 你一次都没等：12 楼的 8 间续住房一间接一间做（1201、1202 在门位 1，往右每个门位两间），124 做完 1208，走 4 分钟回服务间，
+ * 128 开始休息，158 休息完，收工，163 还完车。布草正好用完 8 份。
+ */
+export function busyGame(): Game {
+  const rooms = [1201, 1202, 1203, 1204, 1205, 1206, 1207, 1208];
+  const world = controlledWorld(Object.fromEntries(rooms.map((room) => [room, stayover()])));
+  let state = play(world, initial(world), ...rooms.map((room) => act.service(room)));
+  expect(progress(state, 1208).doneAt).toBe(124);
+  state = play(world, state, act.break(), act.finish());
+  expect(state.log.some((entry) => entry.outcome.type === 'waited')).toBe(false);
+  expect(state.ended).toBe('returned');
+  expect(state.minute).toBe(163);
+  return { world, state };
+}
+
+/** 两边都没有罚时：1201 续住房。你做 1201（16 做完），在门口等到 119，休息，收工，155 还完车。 */
+export function cleanGame(): Game {
+  const world = controlledWorld({ 1201: stayover() });
+  let state = play(world, initial(world), act.service(1201));
+  expect(progress(state, 1201).doneAt).toBe(16);
+  state = play(world, waitUntil(world, state, 119), act.break(), act.finish());
+  expect(state.ended).toBe('returned');
+  expect(state.minute).toBe(155);
+  return { world, state };
+}
+
+/**
+ * 请勿打扰房按真相算：1201 续住房，1207 请勿打扰房（12 楼门位 4）在 200 摘牌。你 1201 在 16 做完，在门位 1 等到 119，
+ * 120 到 150 休息，在服务间等到 200 收工，205 还完车。你一直没到 1207 的门位 4，也没打电话，不知道它在 200 摘牌；
+ * 收工时刻 200 不早于摘牌，算没做完（同 tests/score.test.ts"请勿打扰房按真相算"的第一条）。
+ * 新手隔一次等待打一次电话，200 挂断的那一通得知摘牌，去做完了 1207。
+ */
+export function dndGame(): Game {
+  const world = controlledWorld({ 1201: stayover(), 1207: dnd({ dndLiftsAt: 200 }) });
+  let state = play(world, initial(world), act.service(1201));
+  state = play(world, waitUntil(world, state, 119), act.break());
+  state = play(world, waitUntil(world, state, 200), act.finish());
+  expect(progress(state, 1207)).toMatchObject({ doneAt: null, dndLiftKnown: false });
+  expect(last(state)).toMatchObject({ start: 200, end: 205 });
+  expect(state.ended).toBe('returned');
+  return { world, state };
+}
+
+/**
+ * 经 reducer 的消息从开工做完一班：在服务间等到 10:30（breakEarliest），休息，等到 17:00（hardStop），收工还车
+ * （强制下班）。每个动作是一对消息：select 再 confirm。只适用于刚开的一班（08:30，人在服务间，还没休息）：
+ * 在服务间等待什么也看不到，休息不用走路。
+ */
+export function endingMessages(params: Params): ShiftMessage[] {
+  const messages: ShiftMessage[] = [];
+  const confirm = (action: Action): void => {
+    messages.push({ type: 'select', action }, { type: 'confirm' });
+  };
+  let minute = 0;
+  const waitUntil = (target: number): void => {
+    while (minute < target) {
+      const minutes = Math.min(params.waitStepMinutes, target - minute);
+      confirm(act.wait(minutes));
+      minute += minutes;
+    }
+  };
+  waitUntil(params.shift.breakEarliest);
+  confirm(act.break());
+  minute += params.shift.breakMinutes;
+  waitUntil(params.shift.hardStop);
+  confirm(act.finish());
+  return messages;
+}

@@ -11,8 +11,14 @@
  * 淡显，所以没选动作时，先在预览的位置写一句"房号 开门看到：描述"（format.ts 的 openedText）。只要最后一条日志是开门的打扫
  * 就写；选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
  * 预览里不写：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
+ *
+ * 看结算：确认收工还车（含 17:00 以后的强制下班）会自动进结算页（shift.ts），结算页的"回到班次"回到这里，看结束时的
+ * 主界面（什么都不能点）。这时没选动作，在"HH:MM 还完车，班次结束"后面放一个"看结算"按钮，点了回结算页。
+ * 只看 View 的 ended，进行中不画；不给 onSettlement 也不画。按钮画出来时取得焦点：班次结束会自动进结算页，
+ * 所以这只在从结算页回来时发生，按下去的"回到班次"已经卸载，焦点落在这里，不掉到 body 上。
  */
 
+import { useEffect, useRef } from 'react';
 import { useText, type UiText } from '../content';
 import { toClock, type Action, type Params, type View } from '../engine';
 import { actionTitle, illegalText, openedText, planLines } from './format';
@@ -25,18 +31,33 @@ export interface ActionBarProps extends ScreenProps {
   readonly onSelect: (action: Action) => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
+  /** 班次结束以后去结算页；不给就不画"看结算"（见文件开头）。 */
+  readonly onSettlement?: () => void;
 }
 
-export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm }: ActionBarProps) {
+export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm, onSettlement }: ActionBarProps) {
   const t = useText();
   const limit = waitLimit(view, params);
   const selectedType = preview?.action.type ?? null;
+  const ended = view.ended !== null;
+  const settleRef = useRef<HTMLButtonElement>(null);
+  // 从结算页回来时焦点落在"看结算"上（见文件开头）。
+  useEffect(() => {
+    if (ended) settleRef.current?.focus();
+  }, [ended]);
 
   return (
     <section className="action-bar" aria-label={t.actions.label}>
       <div className="ab-preview" aria-live="polite" aria-label={t.preview.label}>
         {preview === null ? (
-          <Idle notes={idleNotes(view, params, t)} />
+          <>
+            <Idle notes={idleNotes(view, params, t)} />
+            {ended && onSettlement !== undefined && (
+              <button type="button" className="ab-settle" ref={settleRef} onClick={onSettlement}>
+                {t.settlement.open}
+              </button>
+            )}
+          </>
         ) : (
           <>
             <div className="ab-head">

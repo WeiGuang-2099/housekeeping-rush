@@ -1,0 +1,235 @@
+/**
+ * 结算的数据（src/ui/settlement.ts）的单元测试：
+ *
+ * 1. 班次结束以后才有结算，进行中抛结算自己的报错，而且先查结束（不跑新手，也不先计分）。
+ * 2. 两边的成绩和 score 一致：你的是 score(world, state)，新手的是从开工经 runShift 做一班再 score；lead 是两者之差。
+ * 3. 各类罚时落在哪几间房（逐间探测）：贵宾超时、催房超时、没做完的房间，含 17:00 截断的和收工时已经摘牌、你却不知道的
+ *    请勿打扰房；按 world.rooms 的顺序；间数乘每间罚时等于 score 的这一类（ODD_PARAMS 的每间罚时和三档都不同）。
+ * 4. 早、晚、一样三种结论和边界；成绩表要列的罚时。
+ * 5. 纯函数：深度冻结的 world 和 state 照样算，同样的输入结果相同，不修改传入的对象；房间对不上时抛 score 的报错。
+ *
+ * 局面在 tests/helpers/settlement.ts。预期的成绩从 score 和 runShift 算，不写死新手的数；你的数照局面的说明写。
+ */
+
+import { describe, expect, it } from 'vitest';
+import { initial, runShift, score, type State, type World } from '../src/engine';
+import { penaltyRows, PENALTY_KINDS, settle, verdictOf, type Settlement } from '../src/ui/settlement';
+import { act, errorOf, play, waitUntil, withRush } from './helpers/drive';
+import { ODD_PARAMS } from './helpers/params';
+import { deepFreeze } from './helpers/play';
+import {
+  behindGame,
+  cleanGame,
+  cutGame,
+  dndGame,
+  evenGame,
+  forcedGame,
+  leadGame,
+  NOVICE_GHOST,
+  refusedGame,
+} from './helpers/settlement';
+import { controlledWorld, stayover } from './helpers/world';
+
+/** 三类都没罚过。 */
+const NO_ROOMS = { vipLate: [], rushLate: [], unfinished: [] };
+
+describe('班次结束以后才有结算', () => {
+  it('开工时、班次中途、17:00 以后还没还车：都抛结算自己的报错', () => {
+    const { world } = leadGame();
+    const start = initial(world);
+    const midway = play(world, start, act.call(), act.service(1307));
+    const late = waitUntil(world, play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break()), world.params.shift.hardStop);
+    for (const state of [start, midway, late]) {
+      expect(state.ended).toBeNull();
+      expect(errorOf(() => settle(world, state))).toBe('结算：班次还没结束，收工还车以后才有结算');
+    }
+  });
+
+  it('先查结束：runShift 一跑就抛错、score 也会抛错的世界上，进行中抛出的仍是结算的那一句（没跑新手，也没先计分）', () => {
+    const { world } = leadGame();
+    // hardStop 改成 -1，runShift 的步数上界 hardStop + 事件数 + 1 就是 0，一跑就抛"runShift: 走了 0 步"。
+    const broken: World = { ...world, params: { ...world.params, shift: { ...world.params.shift, hardStop: -1 } } };
+    const start = initial(broken);
+    expect(errorOf(() => runShift(broken, NOVICE_GHOST))).toContain('runShift: 走了 0 步');
+    expect(errorOf(() => score(broken, start))).toMatch(/^score:/);
+    expect(errorOf(() => settle(broken, start))).toBe('结算：班次还没结束，收工还车以后才有结算');
+  });
+});
+
+describe('两边的成绩和 score 一致', () => {
+  it('leadGame：你的成绩是 score(world, state)，新手的是从开工经 runShift 做一班再计分；你比新手早', () => {
+    const { world, state } = leadGame();
+    const result = settle(world, state);
+    expect(result.you.score).toStrictEqual(score(world, state));
+    expect(result.you.score).toMatchObject({ finishMinute: 155, equivalentFinish: 155, walkedMinutes: 18 });
+    const run = runShift(world, NOVICE_GHOST);
+    expect(result.novice.score).toStrictEqual(score(world, run.final));
+    expect(result.lead).toBe(result.novice.score.equivalentFinish - result.you.score.equivalentFinish);
+    expect(result.lead).toBeGreaterThan(0);
+    expect(verdictOf(result.lead).code).toBe('ahead');
+  });
+
+  it('leadGame：新手 1307 贵宾超时，你三类都没罚过；成绩表只列贵宾超时', () => {
+    const { world, state } = leadGame();
+    const result = settle(world, state);
+    expect(result.novice.penaltyRooms).toStrictEqual({ vipLate: [1307], rushLate: [], unfinished: [] });
+    expect(result.novice.score.penalties).toStrictEqual({ vipLate: world.params.penalties.vipLate, rushLate: 0, unfinished: 0 });
+    expect(result.you.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(penaltyRows(result)).toEqual(['vipLate']);
+  });
+
+  it('leadGame：日志和终态的日志逐条相同（你的是复制的数组，条目和 State 共用）；自己收工，不是强制下班', () => {
+    const { world, state } = leadGame();
+    const result = settle(world, state);
+    expect(result.you.log).toStrictEqual(state.log);
+    expect(result.you.log).not.toBe(state.log);
+    expect(result.you.log.every((entry, index) => entry === state.log[index])).toBe(true);
+    expect(result.novice.log).toStrictEqual(runShift(world, NOVICE_GHOST).final.log);
+    expect(result.you.forced).toBe(false);
+    expect(result.novice.forced).toBe(false);
+  });
+
+  it('evenGame：照新手做，lead 为 0，结论是一样；两边的成绩单完全相同', () => {
+    const { world, state } = evenGame();
+    const result = settle(world, state);
+    expect(result.lead).toBe(0);
+    expect(verdictOf(result.lead)).toStrictEqual({ code: 'even', minutes: 0 });
+    expect(result.you).toStrictEqual(result.novice);
+  });
+
+  it('behindGame：照新手做、收工前多等 5 分钟，晚 5 分钟', () => {
+    const { world, state } = behindGame();
+    const result = settle(world, state);
+    expect(result.lead).toBe(-5);
+    expect(verdictOf(result.lead)).toStrictEqual({ code: 'behind', minutes: 5 });
+    expect(result.you.score.finishMinute).toBe(result.novice.score.finishMinute + 5);
+  });
+});
+
+describe('各类罚时落在哪几间房', () => {
+  it('forcedGame（ODD_PARAMS）：强制下班；贵宾超时 301，没做完 301、302（按 world.rooms 的顺序），每间罚时从参数读', () => {
+    const { world, state } = forcedGame();
+    const result = settle(world, state);
+    expect(result.you.forced).toBe(true);
+    expect(result.novice.forced).toBe(false);
+    expect(result.you.penaltyRooms).toStrictEqual({ vipLate: [301], rushLate: [], unfinished: [301, 302] });
+    expect(result.you.score.penalties).toStrictEqual({ vipLate: 35, rushLate: 0, unfinished: 100 });
+    expect(result.you.score.penalties).toStrictEqual({
+      vipLate: ODD_PARAMS.penalties.vipLate,
+      rushLate: 0,
+      unfinished: 2 * ODD_PARAMS.penalties.unfinished,
+    });
+    expect(result.you.score).toMatchObject({ finishMinute: 487, walkedMinutes: 0 });
+    expect(result.novice.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(penaltyRows(result)).toEqual(['vipLate', 'unfinished']);
+  });
+
+  it('催房：leadGame 结束时 1201 带 30 的催房时限（64 才做完），你催房超时 1201、罚 20；新手从开工重跑，状态里没有催房', () => {
+    const { world, state } = leadGame();
+    const result = settle(world, withRush(state, { 1201: 30 }));
+    expect(result.you.penaltyRooms).toStrictEqual({ vipLate: [], rushLate: [1201], unfinished: [] });
+    expect(result.you.score.penalties.rushLate).toBe(world.params.penalties.rushLate);
+    expect(result.you.score.penalties.rushLate).toBe(20);
+    expect(result.novice.penaltyRooms.rushLate).toEqual([]);
+    expect(penaltyRows(result)).toEqual(['vipLate', 'rushLate']);
+  });
+
+  it('dndGame：收工时已经摘牌、你却不知道的 1207 算没做完，罚 45，等效下班时间 250；新手得知摘牌做完了它', () => {
+    const { world, state } = dndGame();
+    const result = settle(world, state);
+    expect(result.you.penaltyRooms).toStrictEqual({ vipLate: [], rushLate: [], unfinished: [1207] });
+    expect(result.you.score.penalties.unfinished).toBe(45);
+    expect(result.you.score.equivalentFinish).toBe(250);
+    expect(result.novice.penaltyRooms.unfinished).toEqual([]);
+    const novice = runShift(world, NOVICE_GHOST).final;
+    expect(novice.rooms.find((room) => room.id === 1207)?.doneAt).not.toBeNull();
+    expect(penaltyRows(result)).toEqual(['unfinished']);
+  });
+
+  it('cutGame：做到 17:00 停下的 1201 也算没做完，和没开过门的 1203 一起，按 world.rooms 的顺序', () => {
+    const { world, state } = cutGame();
+    const result = settle(world, state);
+    expect(result.you.penaltyRooms.unfinished).toEqual([1201, 1203]);
+    expect(result.you.score.penalties.unfinished).toBe(2 * world.params.penalties.unfinished);
+    expect(result.you.forced).toBe(true);
+  });
+
+  it('cleanGame：两边都没有罚时，成绩表不列罚时的类（空数组）', () => {
+    const { world, state } = cleanGame();
+    const result = settle(world, state);
+    expect(result.you.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(result.novice.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(penaltyRows(result)).toEqual([]);
+  });
+
+  it('refusedGame：敲门被拒以后再来做完，不罚', () => {
+    const { world, state } = refusedGame();
+    expect(settle(world, state).you.penaltyRooms).toStrictEqual(NO_ROOMS);
+  });
+
+  it('每类的间数乘每间罚时等于 score 的这一类（五个局面、两边都查）', () => {
+    for (const { world, state } of [leadGame(), forcedGame(), cutGame(), dndGame(), cleanGame()]) {
+      const result = settle(world, state);
+      for (const card of [result.you, result.novice]) {
+        for (const kind of PENALTY_KINDS) {
+          expect(card.penaltyRooms[kind].length * world.params.penalties[kind], kind).toBe(card.score.penalties[kind]);
+        }
+      }
+    }
+  });
+});
+
+describe('结论和成绩表的行', () => {
+  it('verdictOf 的边界：1 是早 1 分钟，0 是一样，-1 是晚 1 分钟', () => {
+    expect(verdictOf(1)).toStrictEqual({ code: 'ahead', minutes: 1 });
+    expect(verdictOf(0)).toStrictEqual({ code: 'even', minutes: 0 });
+    expect(verdictOf(-1)).toStrictEqual({ code: 'behind', minutes: 1 });
+    expect(verdictOf(-37)).toStrictEqual({ code: 'behind', minutes: 37 });
+  });
+
+  it('penaltyRows：两边任一边罚过的类，按贵宾、催房、没做完的顺序；只有新手罚过的也列', () => {
+    const card = (rooms: Partial<Settlement['you']['penaltyRooms']>): Settlement['you'] => ({
+      score: score(leadGame().world, leadGame().state),
+      penaltyRooms: { ...NO_ROOMS, ...rooms },
+      forced: false,
+      log: [],
+    });
+    const settlement = (you: Settlement['you'], novice: Settlement['you']): Settlement => ({ you, novice, lead: 0 });
+    expect(penaltyRows(settlement(card({ unfinished: [1201] }), card({ vipLate: [1307] })))).toEqual(['vipLate', 'unfinished']);
+    expect(penaltyRows(settlement(card({}), card({ rushLate: [1201] })))).toEqual(['rushLate']);
+    expect(penaltyRows(settlement(card({}), card({})))).toEqual([]);
+  });
+});
+
+describe('纯函数', () => {
+  it('深度冻结的 world 和 state 照样算，结果和没冻结时完全相同；同样的输入两次结果相同', () => {
+    const { world, state } = dndGame();
+    const plain = settle(world, state);
+    expect(settle(world, state)).toStrictEqual(plain);
+    const frozen = dndGame();
+    expect(settle(deepFreeze(frozen.world), deepFreeze(frozen.state))).toStrictEqual(plain);
+  });
+
+  it('不修改传入的 world 和 state：算之前和之后的 JSON 相同', () => {
+    for (const { world, state } of [leadGame(), forcedGame(), cutGame()]) {
+      const before = JSON.stringify({ world, state });
+      settle(world, state);
+      expect(JSON.stringify({ world, state })).toBe(before);
+    }
+  });
+
+  it('结算数据里没有种子', () => {
+    const world = controlledWorld({ 1201: stayover() }, { seed: 'ui-settlement-seed-5c1d' });
+    const state = play(world, waitUntil(world, play(world, initial(world), act.service(1201)), 119), act.break(), act.finish());
+    expect(JSON.stringify(settle(world, state))).not.toContain('ui-settlement-seed-5c1d');
+  });
+});
+
+describe('房间对不上', () => {
+  it('ODD_PARAMS 的世界做完一班的终态（房号从 301 起），交给标准档的世界：抛 score 的报错', () => {
+    const odd = forcedGame();
+    const { world } = leadGame();
+    const mismatched: State = odd.state;
+    expect(errorOf(() => settle(world, mismatched))).toBe('score: state 和 world 的房间对不上');
+  });
+});

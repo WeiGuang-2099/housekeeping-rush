@@ -2,9 +2,11 @@
  * 图标：在 16 × 16 的格子里画的 SVG 图形，线条颜色跟随文字颜色（index.css）。
  * 状态同时用颜色和图标表达，色觉障碍的玩家也能分辨（docs/DESIGN.md 的美术方向）：做完了是对勾，还不能进是锁，
  * 晚点再来是钟，看起来能进的没有图标。图标本身不带文字，要读出来的意思写在旁边的文字或提示里。
+ * 结算页的结论前面也有一个图标：比新手早是对勾，晚是向下的箭头，一样是等号（不用颜色表示好坏）。
  */
 
 import type { RoomStatus } from './rooms';
+import type { VerdictCode } from './settlement';
 
 /** 图标格子的边长，图形的坐标都在 0 到它之间。 */
 export const GLYPH_SIZE = 16;
@@ -38,6 +40,27 @@ export function StatusIcon({ status }: { readonly status: RoomStatus }) {
   return (
     <svg className="icon" viewBox={`0 0 ${GLYPH_SIZE} ${GLYPH_SIZE}`} aria-hidden="true" focusable="false">
       <StatusGlyph status={status} />
+    </svg>
+  );
+}
+
+/** 结算页结论前面的图标的图形部分：早是对勾，晚是向下的箭头，一样是等号。 */
+function VerdictGlyph({ code }: { readonly code: VerdictCode }) {
+  switch (code) {
+    case 'ahead':
+      return <path className="glyph" d="M3 8.5 6.5 12 13 4.5" />;
+    case 'behind':
+      return <path className="glyph" d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />;
+    case 'even':
+      return <path className="glyph" d="M3 5.5h10M3 10.5h10" />;
+  }
+}
+
+/** 结算页结论前面的图标，读屏软件跳过它（结论的字就在旁边）。 */
+export function VerdictIcon({ code }: { readonly code: VerdictCode }) {
+  return (
+    <svg className="icon icon-verdict" viewBox={`0 0 ${GLYPH_SIZE} ${GLYPH_SIZE}`} aria-hidden="true" focusable="false">
+      <VerdictGlyph code={code} />
     </svg>
   );
 }

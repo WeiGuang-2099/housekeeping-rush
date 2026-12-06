@@ -1,6 +1,7 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到、复制链接的结果都查。
+ * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到、复制链接的结果，
+ * 以及结算页的两边、结论、显示切换、罚时的格子、强制下班的说明和三种记号的提示文字都查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
@@ -24,18 +25,28 @@ import {
 import {
   actionTitle,
   copyNoteText,
+  crossTitle,
   descriptionText,
   factText,
+  forcedNote,
   illegalText,
+  knotTitle,
   openedText,
+  penaltyCell,
   planLines,
   roomSummary,
+  shownText,
+  sideName,
   tagText,
+  verdictText,
+  waitTitle,
 } from '../src/ui/format';
 import type { ActionPlan } from '../src/ui/preview';
 import { roomInfos, type RoomFact, type RoomInfo, type RoomTag } from '../src/ui/rooms';
+import type { ScoreCard } from '../src/ui/settlement';
 import { act, errorOf, play } from './helpers/drive';
 import { TEST_UI } from './helpers/language';
+import { ODD_PARAMS } from './helpers/params';
 import { chineseIn } from './helpers/source';
 import { controlledWorld, departure, stayover } from './helpers/world';
 
@@ -310,6 +321,79 @@ describe('copyNoteText', () => {
   });
 });
 
+/** 一张成绩单：只有 penaltyRooms、score.penalties 和 forced 对写成文字有用，其余照样填上。 */
+function cardWith(
+  penaltyRooms: Partial<ScoreCard['penaltyRooms']>,
+  penalties: Partial<ScoreCard['score']['penalties']> = {},
+  forced = false,
+): ScoreCard {
+  return {
+    score: {
+      finishMinute: 300,
+      penalties: { vipLate: 0, rushLate: 0, unfinished: 0, ...penalties },
+      equivalentFinish: 300,
+      roomsDone: 0,
+      walkedMinutes: 0,
+      violation: false,
+      failed: false,
+    },
+    penaltyRooms: { vipLate: [], rushLate: [], unfinished: [], ...penaltyRooms },
+    forced,
+    log: [],
+  };
+}
+
+describe('结算页', () => {
+  it('sideName：你、新手', () => {
+    expect(sideName('you', t)).toBe(t.settlement.you);
+    expect(sideName('novice', t)).toBe(t.settlement.novice);
+  });
+
+  it('verdictText：早、晚各写分钟数，一样是一句；早和晚的句子不同', () => {
+    expect(verdictText({ code: 'ahead', minutes: 23 }, t)).toBe(t.settlement.ahead(23));
+    expect(verdictText({ code: 'behind', minutes: 5 }, t)).toBe(t.settlement.behind(5));
+    expect(verdictText({ code: 'even', minutes: 0 }, t)).toBe(t.settlement.even);
+    expect(t.settlement.ahead(23)).toContain('23');
+    expect(t.settlement.behind(23)).toContain('23');
+    expect(t.settlement.ahead(23)).not.toBe(t.settlement.behind(23));
+  });
+
+  it('shownText：三个切换按钮的字', () => {
+    expect(shownText('both', t)).toBe(t.settlement.shownBoth);
+    expect(shownText('you', t)).toBe(t.settlement.shownYou);
+    expect(shownText('novice', t)).toBe(t.settlement.shownNovice);
+  });
+
+  it('penaltyCell：没罚过写没有；罚过写间数、房号和这一类的分钟数（取自 score.penalties）', () => {
+    const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 });
+    expect(penaltyCell(card, 'vipLate', t)).toBe(t.settlement.noPenalty);
+    expect(penaltyCell(card, 'unfinished', t)).toBe(t.settlement.penalty([1201, 1305], 90));
+    // 罚时明细的写法是方案里定下的（每类写间数、房号和分钟数），这里钉住中文的样子。
+    expect(penaltyCell(card, 'unfinished', t)).toBe('2 间（1201、1305），罚 90 分钟');
+    expect(penaltyCell(cardWith({ rushLate: [1207] }, { rushLate: 25 }), 'rushLate', t)).toBe(t.settlement.penalty([1207], 25));
+  });
+
+  it('forcedNote：强制下班写 17:00（钟点从参数读，ODD_PARAMS 是 16:30）起强制下班；不是强制下班为 null', () => {
+    expect(forcedNote(cardWith({}, {}, true), PARAMS.standard, t)).toBe(t.settlement.forced('17:00'));
+    expect(forcedNote(cardWith({}, {}, true), ODD_PARAMS, t)).toBe(t.settlement.forced(toClock(ODD_PARAMS.shift.hardStop)));
+    expect(toClock(ODD_PARAMS.shift.hardStop)).toBe('16:30');
+    expect(forcedNote(cardWith({}), PARAMS.standard, t)).toBeNull();
+  });
+
+  it('记号的提示文字：结（截断的用 cutTitle）、叉、圆点，谁和时刻都换好', () => {
+    const center = { x: 0, y: 0 };
+    expect(knotTitle({ room: 1307, order: 1, center, cut: false, start: 10, end: 40 }, 'you', t)).toBe(
+      t.settlement.knotTitle(t.settlement.you, 1307, '08:40', '09:10'),
+    );
+    expect(knotTitle({ room: 1201, order: 2, center, cut: true, start: 491, end: 510 }, 'novice', t)).toBe(
+      t.settlement.cutTitle(t.settlement.novice, 1201, '16:41', '17:00'),
+    );
+    expect(crossTitle({ room: 1203, center, at: 31 }, 'novice', t)).toBe(t.settlement.crossTitle(t.settlement.novice, 1203, '09:01'));
+    expect(waitTitle({ center, radius: 5, minutes: 55 }, 'you', t)).toBe(t.settlement.waitTitle(t.settlement.you, 55));
+    expect(t.settlement.cutTitle('x', 1201, 'a', 'b')).not.toBe(t.settlement.knotTitle('x', 1201, 'a', 'b'));
+  });
+});
+
 describe('换成测试语言包：文字全都取自传进来的表', () => {
   const params = PARAMS.standard;
   const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
@@ -434,7 +518,26 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     const opened = openedText(view, TEST_UI);
     if (opened === null) throw new Error('打扫完 1207 应当有开门看到');
     texts.push(opened);
+    // 结算页：两边、三种结论、三种切换、罚时的格子、强制下班、三种记号的提示文字。
+    const center = { x: 0, y: 0 };
+    const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 }, true);
+    texts.push(
+      ...(['you', 'novice'] as const).map((side) => sideName(side, TEST_UI)),
+      ...(['ahead', 'behind', 'even'] as const).map((code) => verdictText({ code, minutes: 3 }, TEST_UI)),
+      ...(['both', 'you', 'novice'] as const).map((shown) => shownText(shown, TEST_UI)),
+      penaltyCell(card, 'unfinished', TEST_UI),
+      penaltyCell(card, 'vipLate', TEST_UI),
+      forcedNote(card, params, TEST_UI) ?? '',
+      knotTitle({ room: 1307, order: 1, center, cut: false, start: 10, end: 40 }, 'you', TEST_UI),
+      knotTitle({ room: 1201, order: 2, center, cut: true, start: 491, end: 510 }, 'novice', TEST_UI),
+      crossTitle({ room: 1203, center, at: 31 }, 'novice', TEST_UI),
+      waitTitle({ center, radius: 5, minutes: 55 }, 'you', TEST_UI),
+    );
     expect(texts.filter((text) => chineseIn(text).length > 0)).toEqual([]);
+    expect(penaltyCell(card, 'unfinished', TEST_UI)).toBe('[settlement.penalty 1201,1305 90]');
+    expect(knotTitle({ room: 1307, order: 1, center, cut: false, start: 10, end: 40 }, 'you', TEST_UI)).toBe(
+      '[settlement.knotTitle [settlement.you] 1307 08:40 09:10]',
+    );
     expect(opened).toBe('[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]');
     expect(copyNoteText('copied', TEST_UI)).toBe('[link.copied]');
     expect(copyNoteText('failed', TEST_UI)).toBe('[link.copyFailed]');

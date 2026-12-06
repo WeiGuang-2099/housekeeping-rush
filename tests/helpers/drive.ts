@@ -1,6 +1,7 @@
 /**
- * 规则测试的驱动工具：动作的写法、按顺序执行动作、原地等到某个时刻、取日志和房间进度、检查非法动作。
- * 起始状态一律由 initial 加一串合法动作推出来，不手工拼 State。
+ * 规则测试的驱动工具：动作的写法、按顺序执行动作、原地等到某个时刻、取日志和房间进度、检查非法动作，以及把催房时限
+ * 直接写进结束时的状态（withRush，计分和结算的测试共用）。
+ * 起始状态一律由 initial 加一串合法动作推出来，不手工拼 State；只有阶段 0 走不到的情形（催房时限）才在状态上直接改。
  */
 
 import { expect } from 'vitest';
@@ -61,6 +62,24 @@ export function freshProgress(room: RoomId): RoomProgress {
     messRevealed: false,
     dndLiftKnown: false,
     rushDeadline: null,
+  };
+}
+
+/**
+ * 阶段 0 没有事件，催房时限恒为 null。把催房时限直接写进结束时的状态，当作阶段 2 前台催房以后的样子。
+ * 其余字段不变，没写到的房间还是原来的对象。房号写错（状态里没有这间房）就抛错，免得断言悄悄落空。
+ */
+export function withRush(state: State, deadlines: Record<RoomId, Minute>): State {
+  const ids = new Set(state.rooms.map((room) => room.id));
+  for (const key of Object.keys(deadlines)) {
+    if (!ids.has(Number(key))) throw new Error(`withRush：状态里没有房间 ${key}`);
+  }
+  return {
+    ...state,
+    rooms: state.rooms.map((room) => {
+      const deadline = deadlines[room.id];
+      return deadline === undefined ? room : { ...room, rushDeadline: deadline };
+    }),
   };
 }
 

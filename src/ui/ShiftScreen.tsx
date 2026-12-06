@@ -8,9 +8,16 @@
  * 确认才执行（onConfirm），取消不改动班次的状态。幽灵进度是阶段 2 的事。
  *
  * 页头在难度档后面画复制链接（CopyLink.tsx）。属性里没有种子，复制链接只是一个回调（onCopyLink），主界面不知道
- * 复制的是什么（docs/DESIGN.md 技术架构的"网址"）；不给回调就不画按钮，页头和加复制链接以前逐字相同。
+ * 复制的是什么（docs/DESIGN.md 技术架构的"网址"）；不给回调就不画按钮，页头里只有游戏名和难度档。
+ * 班次结束以后从结算页回来看结束时的主界面，动作栏里有"看结算"（ActionBar.tsx），点了调 onSettlement；属性里只有
+ * 这个回调，没有结算数据。不给就不画。
+ *
+ * 开新的一班（View 的日志是空的）时，焦点放在页头的游戏名上（h1 的 tabIndex 为 -1）：结算页的"再玩这一局""换一局"、
+ * 浏览器前进后退换到另一班以后，按下去的按钮已经卸载，焦点不掉到 body 上，读屏软件从页头读起。打开页面时也一样。
+ * 只在"是不是刚开的一班"变了时放一次，做了第一个动作以后不再动焦点。
  */
 
+import { useEffect, useRef } from 'react';
 import { useText } from '../content';
 import type { Action } from '../engine';
 import { ActionBar } from './ActionBar';
@@ -31,15 +38,34 @@ export interface ShiftScreenProps extends ScreenData {
   readonly onConfirm: () => void;
   /** 复制这一班的链接，返回是否成功。只是一个回调，主界面不知道种子；不给就不画复制按钮。 */
   readonly onCopyLink?: () => Promise<boolean>;
+  /** 班次结束以后去结算页，交给动作栏的"看结算"；不给就不画那个按钮。 */
+  readonly onSettlement?: () => void;
 }
 
-export function ShiftScreen({ view, params, selected, onSelect, onCancel, onConfirm, onCopyLink }: ShiftScreenProps) {
+export function ShiftScreen({
+  view,
+  params,
+  selected,
+  onSelect,
+  onCancel,
+  onConfirm,
+  onCopyLink,
+  onSettlement,
+}: ShiftScreenProps) {
   const t = useText();
   const preview = selected === null ? null : previewAction(view, params, selected);
+  const fresh = view.log.length === 0;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // 开新的一班时焦点放在游戏名上（见文件开头）。
+  useEffect(() => {
+    if (fresh) headingRef.current?.focus();
+  }, [fresh]);
   return (
     <main className="shift">
       <header className="shift-header">
-        <h1>{t.title}</h1>
+        <h1 tabIndex={-1} ref={headingRef}>
+          {t.title}
+        </h1>
         <span className="shift-tier">{t.tier[params.tier]}</span>
         {onCopyLink !== undefined && <CopyLink onCopy={onCopyLink} />}
       </header>
@@ -58,6 +84,7 @@ export function ShiftScreen({ view, params, selected, onSelect, onCancel, onConf
         onSelect={onSelect}
         onCancel={onCancel}
         onConfirm={onConfirm}
+        onSettlement={onSettlement}
       />
     </main>
   );

@@ -8,11 +8,12 @@
  *    src/content 里也只有 zh/ 下的文件有中文（同样去掉注释和报错消息），阶段 3 的 en/ 和 zh/ 对称。
  * 2. 引擎一律从对外入口导入：src/ui、src/content、src/App.tsx 和 src/main.tsx 导入的模块，按路径解析后落在 src/engine 下的，
  *    只能是 src/engine 本身（或者写全的 src/engine/index），'../engine/rules' 这类写法都会被拦下。看不出模块名的动态导入也算违规。
- * 3. 班次进行中界面只读 View：src/ui 下除了 reducer（shift.ts）以外的文件，导入子句里不出现拿得到 World、State 的名字
- *    （World、State、observe、generate、apply 这些，以及 reducer 的 ShiftModel、startShift、读种子的 shiftLink 等），
- *    也不整体导入、不动态导入、不用 require（整体导入以后用 engine.World，按名字就查不到了）。
- *    shift.ts 持有 World 和 State，是现在唯一的例外；
- *    结算页和回放读 World，到那几项再把它们的文件加进例外。
+ * 3. 班次进行中界面只读 View：src/ui 下除了例外名单（HOLDS_WORLD）以外的文件，导入子句里不出现拿得到 World、State 的名字
+ *    （World、State、observe、generate、apply 这些，reducer 的 ShiftModel、startShift、读种子的 shiftLink 等，以及结算的
+ *    settle、settlementProps），也不整体导入、不动态导入、不用 require（整体导入以后用 engine.World，按名字就查不到了）。
+ *    例外名单是 reducer（src/ui/shift.ts，持有 World 和 State）和结算的数据（src/ui/settlement.ts，班次结束以后拿 World 和
+ *    State 算两边的成绩单），按相对路径比，src/ui 的子目录里以后有同名的文件也照样查；结算页和轨迹图的组件只拿结算数据和
+ *    params，不在例外里。回放（阶段 2）读 World，到那一项再加。
  * 4. 语言包不依赖界面，只有 context.ts 依赖 React：src/content 的文件只从引擎的对外入口和 src/content 自己的文件导入；
  *    只有 context.ts 可以另外导入 react；除了入口 index.ts，src/content 的文件既不导入 context.ts，也不导入 src/content 的入口
  *    （'..'、'.'、'./index' 这类解析到 src/content 或 src/content/index 的写法），这样数据文件不会间接把 React 拉进来。
@@ -33,7 +34,15 @@
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
  * 8. 只有入口能导入 address.ts：openAddress、watchAddress 和 copyLink 默认读 window，拿得到这一班的种子，所以 src/ui、
- *    src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入（结算页读种子，到那一项再加进 ADDRESS_IMPORTERS）。
+ *    src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入。结算页的再玩这一局、换一局和复制链接也是
+ *    App 传进来的回调，结算页自己不导入它。
+ * 9. 策略只经结算的数据模块进界面：从 src/ui、src/content、src/App.tsx 和 src/main.tsx 的每个文件出发，沿 src 里的相对导入
+ *    传递地走（经过引擎、模拟器这些别的目录也算），每一条从 src/policies 以外指进 src/policies 的导入（看不出模块名的动态导入
+ *    也记下），合起来正好是 src/ui/settlement.ts 的一条 '../policies/novice'：界面里只有它导入策略，只导入新手，在班次结束以后
+ *    经 runShift 跑（settlement.ts 开头）。传递地走，是因为间接的也算：界面导入 src/sim/run.ts 的 runGhost，就经它把新手和全知
+ *    都拉进来了。只按模块路径查，不查导入子句：novice.ts 只导出 novice。全知和老手到阶段 2 进结算时再改这一条。
+ * 10. 界面不依赖批量模拟器：src/ui、src/content、src/App.tsx 和 src/main.tsx 都不导入 src/sim（settlement.ts 开头写的
+ *    "不从 src/sim 导入"靠这一条）。引擎和策略本来就不导入 src/sim（tests/engine-purity.test.ts），所以只查直接的导入。
  *
  * 和 tests/engine-purity.test.ts 一样把源码当文本读进来查，共用的去注释、找导入的函数和认中文的正则在 tests/helpers/source.ts。
  * 这些检查防的是无意中写进去的文字和依赖；故意绕开的写法（例如把中文写成转义序列）认不出，靠代码审查。
@@ -64,6 +73,8 @@ const ROOT_SOURCES = import.meta.glob<string>(['../src/App.tsx', '../src/main.ts
   import: 'default',
   eager: true,
 });
+/** src 下的全部源码（引擎、策略、模拟器、界面、语言包和入口）：第 9 条沿导入传递地走时用。 */
+const SRC_SOURCES = import.meta.glob<string>('../src/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
 
 /** 引擎的对外入口，按 resolveFrom 的写法：目录本身，或者写全的 index。 */
 const ENGINE_ENTRY: readonly string[] = ['../src/engine', '../src/engine/index'];
@@ -153,8 +164,12 @@ const WORLD_NAMES: readonly string[] = [
   'startShift',
   'shiftReducer',
   'screenProps',
-  // 读 world.seed：只给 App 和结算页，主界面拿不到种子。
+  // 读 world.seed：只给 App，主界面和结算页拿不到种子。
   'shiftLink',
+  // 结算：拿 World 和 State 算两边的成绩单（班次结束以后）。只读 View 的文件拿不到，App 照样从 ./ui/shift 导入 settlementProps。
+  // 按整个单词、分大小写比，Settlement、SettlementData、settlementProps 这些名字不会被当成 settle。
+  'settle',
+  'settlementProps',
 ];
 const WHOLE_MODULE = '整体导入';
 const DYNAMIC_LOAD = '动态导入';
@@ -197,8 +212,11 @@ function contentBypasses(path: string, source: string): string[] {
   });
 }
 
-/** 只读 View 的规定的例外：reducer 持有 World 和 State。 */
-const HOLDS_WORLD: readonly string[] = ['shift.ts'];
+/**
+ * 只读 View 的规定的例外（第 3 条）：reducer 持有 World 和 State；结算的数据在班次结束以后拿 World 和 State 算成绩单。
+ * 按相对路径比（键和 UI_SOURCES 的一样），不按文件名：src/ui 的子目录里以后有同名的文件，也不会被放过。
+ */
+const HOLDS_WORLD: readonly string[] = ['../src/ui/shift.ts', '../src/ui/settlement.ts'];
 
 /** 第 7 条查的名字（浏览器的全局对象和系统时间），按这个顺序报告。 */
 const BROWSER_GLOBALS: readonly string[] = [
@@ -240,6 +258,8 @@ const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
   'address.ts': ['window', 'location', 'history', 'navigator', 'crypto', 'addEventListener', 'removeEventListener'],
   'storage.ts': ['localStorage', 'globalThis'],
   'LanguageProvider.tsx': ['document'],
+  // 结算页那一项加的：切屏和开新的一班以后回到页面顶上（scroll.ts 的 scrollToTop，默认是 window）。
+  'scroll.ts': ['window'],
 };
 
 /** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
@@ -250,7 +270,7 @@ function allowedGlobals(path: string): readonly string[] {
 
 /** address.ts 去掉后缀以后的路径，写法同 resolveFrom（第 8 条）。 */
 const ADDRESS_MODULE = '../src/ui/address';
-/** 第 8 条的例外：能导入 address.ts 的文件，键和 ROOT_SOURCES 的一样。结算页读种子，到那一项再加。 */
+/** 第 8 条的例外：能导入 address.ts 的文件，键和 ROOT_SOURCES 的一样。结算页的回调由 App 传进去，结算页不在这里。 */
 const ADDRESS_IMPORTERS: readonly string[] = ['../src/App.tsx', '../src/main.tsx'];
 
 /** path 的源码里导入 address.ts 的写法（第 8 条），按出现的顺序，写成导入时的模块名。 */
@@ -258,6 +278,78 @@ function addressImportsIn(path: string, source: string): string[] {
   return importedModules(source).filter((specifier) => {
     const resolved = resolveFrom(path, specifier);
     return resolved !== null && withoutExtension(resolved) === ADDRESS_MODULE;
+  });
+}
+
+/** 策略的目录，写法同 resolveFrom（第 9 条）。 */
+const POLICIES_DIR = '../src/policies';
+
+/** resolveFrom 解析出来的模块是不是落在 src/policies 下（第 9 条）。 */
+function isPolicyModule(resolved: string): boolean {
+  return resolved === POLICIES_DIR || resolved.startsWith(`${POLICIES_DIR}/`);
+}
+
+/**
+ * path 的源码里导入的策略（第 9 条），按出现的顺序：解析以后落在 src/policies 下的模块（等于 '../src/policies'，或者以
+ * '../src/policies/' 开头），写成解析以后的路径；看不出模块名的动态导入记 DYNAMIC_IMPORT。
+ */
+function policyImports(path: string, source: string): string[] {
+  return importedModules(source).flatMap((specifier) => {
+    if (specifier === DYNAMIC_IMPORT) return [DYNAMIC_IMPORT];
+    const resolved = resolveFrom(path, specifier);
+    if (resolved === null) return [];
+    return isPolicyModule(resolved) ? [resolved] : [];
+  });
+}
+
+/**
+ * resolveFrom 解析出来的模块对应 sources 里的哪个文件：写全了后缀的原样，没写的依次试 .ts、.tsx、/index.ts、/index.tsx；
+ * 都不是（包名、样式表、不在 src 里的）给 null。
+ */
+function sourceFileOf(resolved: string, sources: Readonly<Record<string, string>>): string | null {
+  for (const candidate of [resolved, `${resolved}.ts`, `${resolved}.tsx`, `${resolved}/index.ts`, `${resolved}/index.tsx`]) {
+    if (Object.hasOwn(sources, candidate)) return candidate;
+  }
+  return null;
+}
+
+/** 一条指进 src/policies 的导入：哪个文件、导入的模块（解析以后的路径；看不出模块名的动态导入是 DYNAMIC_IMPORT）。 */
+type PolicyEdge = readonly [string, string];
+
+/**
+ * 从 entries 出发，沿 sources 里的相对导入传递地走（第 9 条），收集每一条从 src/policies 以外指进 src/policies 的导入，
+ * 按走到的先后；src/policies 里面不往下走（策略自己的导入由 tests/engine-purity.test.ts 查）。另外返回走到过的文件。
+ */
+function policyEdges(
+  entries: readonly string[],
+  sources: Readonly<Record<string, string>>,
+): { readonly edges: PolicyEdge[]; readonly reached: Set<string> } {
+  const edges: PolicyEdge[] = [];
+  const reached = new Set<string>();
+  const queue = [...entries];
+  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+    const source = sources[path];
+    if (reached.has(path) || source === undefined) continue;
+    reached.add(path);
+    for (const target of policyImports(path, source)) edges.push([path, target]);
+    for (const specifier of importedModules(source)) {
+      const resolved = resolveFrom(path, specifier);
+      if (resolved === null || isPolicyModule(resolved)) continue;
+      const file = sourceFileOf(resolved, sources);
+      if (file !== null) queue.push(file);
+    }
+  }
+  return { edges, reached };
+}
+
+/** 批量模拟器的目录，写法同 resolveFrom（第 10 条）。 */
+const SIM_DIR = '../src/sim';
+
+/** path 的源码里导入 src/sim 的写法（第 10 条），按出现的顺序，写成导入时的模块名。 */
+function simImports(path: string, source: string): string[] {
+  return importedModules(source).filter((specifier) => {
+    const resolved = resolveFrom(path, specifier);
+    return resolved !== null && (resolved === SIM_DIR || resolved.startsWith(`${SIM_DIR}/`));
   });
 }
 
@@ -280,6 +372,12 @@ describe('读到了源码', () => {
         'link.ts',
         'address.ts',
         'CopyLink.tsx',
+        'settlement.ts',
+        'route.ts',
+        'FloorBase.tsx',
+        'RouteMap.tsx',
+        'SettlementScreen.tsx',
+        'scroll.ts',
       ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
@@ -326,21 +424,46 @@ describe('引擎一律从对外入口导入', () => {
 });
 
 describe('班次进行中界面只读 View', () => {
-  const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(fileName(path)));
+  const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(path));
 
-  it('除了 reducer 以外的文件都在查：至少有四个部件、主界面、动作栏和预览', () => {
-    expect(viewOnly.map(([path]) => fileName(path))).toEqual(
-      expect.arrayContaining(['ShiftScreen.tsx', 'FloorPlan.tsx', 'Timeline.tsx', 'TaskSheet.tsx', 'Cart.tsx', 'ActionBar.tsx', 'preview.ts']),
+  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、轨迹图和它们的模型；结算的数据不在里面', () => {
+    const names = viewOnly.map(([path]) => fileName(path));
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'ShiftScreen.tsx',
+        'FloorPlan.tsx',
+        'Timeline.tsx',
+        'TaskSheet.tsx',
+        'Cart.tsx',
+        'ActionBar.tsx',
+        'preview.ts',
+        'SettlementScreen.tsx',
+        'RouteMap.tsx',
+        'route.ts',
+        'FloorBase.tsx',
+      ]),
     );
+    expect(names).not.toContain('settlement.ts');
+    expect(names).not.toContain('shift.ts');
   });
 
   it.each(viewOnly)('%s：导入子句里没有拿得到 World、State 的名字，不整体导入，不动态导入', (_path, source) => {
     expect(worldAccessIn(source)).toEqual([]);
   });
 
-  it('reducer 确实导入了 World 和 State：例外名单写的是对的文件', () => {
-    const shift = Object.entries(UI_SOURCES).find(([path]) => fileName(path) === 'shift.ts')?.[1] ?? '';
-    expect(worldAccessIn(shift)).toEqual(expect.arrayContaining(['World', 'State', 'observe']));
+  it.each([
+    ['../src/ui/shift.ts', ['World', 'State', 'observe']],
+    ['../src/ui/settlement.ts', ['World', 'State', 'score', 'runShift']],
+  ] as const)('%s 确实导入了拿得到 World 和 State 的名字：例外名单写的是对的文件', (path, names) => {
+    const source = UI_SOURCES[path];
+    if (source === undefined) throw new Error(`例外名单里的 ${path} 没读到`);
+    expect(worldAccessIn(source)).toEqual(expect.arrayContaining([...names]));
+  });
+
+  it('例外名单正好是这两个文件，按相对路径：src/ui 子目录里同名的文件不算例外', () => {
+    expect(HOLDS_WORLD).toEqual(['../src/ui/shift.ts', '../src/ui/settlement.ts']);
+    expect(HOLDS_WORLD).not.toContain('../src/ui/sub/shift.ts');
+    expect(HOLDS_WORLD).not.toContain('../src/ui/replay/settlement.ts');
   });
 });
 
@@ -425,6 +548,32 @@ describe('只有入口能导入 address.ts', () => {
       if (source === undefined) throw new Error(`例外名单里的 ${path} 没读到`);
       expect(addressImportsIn(path, source), path).not.toEqual([]);
     }
+  });
+});
+
+describe('策略只经结算的数据模块进界面', () => {
+  const entries = Object.keys({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES });
+
+  it('从界面、语言包和入口出发沿导入传递地走，指进 src/policies 的导入正好是 settlement.ts 的一条 ../policies/novice', () => {
+    expect(policyEdges(entries, SRC_SOURCES).edges).toEqual([['../src/ui/settlement.ts', '../src/policies/novice']]);
+  });
+
+  it('确实传递地走了：从 App.tsx 和 main.tsx 走到了结算的数据和引擎的文件；src 下的全部源码都读到了', () => {
+    const fromRoot = policyEdges(['../src/App.tsx'], SRC_SOURCES);
+    expect([...fromRoot.reached]).toEqual(
+      expect.arrayContaining(['../src/ui/shift.ts', '../src/ui/settlement.ts', '../src/engine/index.ts', '../src/engine/drive.ts']),
+    );
+    expect(fromRoot.edges).toEqual([['../src/ui/settlement.ts', '../src/policies/novice']]);
+    expect(policyEdges(['../src/main.tsx'], SRC_SOURCES).reached).toContain('../src/ui/settlement.ts');
+    expect(Object.keys(SRC_SOURCES)).toEqual(
+      expect.arrayContaining(['../src/sim/run.ts', '../src/policies/novice.ts', '../src/policies/oracle.ts', '../src/engine/score.ts']),
+    );
+  });
+});
+
+describe('界面不依赖批量模拟器', () => {
+  it.each(Object.entries({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES }))('%s：不导入 src/sim', (path, source) => {
+    expect(simImports(path, source)).toEqual([]);
   });
 });
 
@@ -542,6 +691,58 @@ describe('检测函数自检', () => {
     ].join('\n');
     expect(engineBypasses('../src/ui/TaskSheet.tsx', source)).toEqual(['../engine/rules', '../engine/types', DYNAMIC_IMPORT]);
     expect(engineBypasses('../src/App.tsx', "import { PARAMS } from './engine/params';")).toEqual(['./engine/params']);
+  });
+
+  it('策略的导入：settlement.ts 导入新手、导入全知，App 从 ./policies 导入，动态导入都会被抓到；语言包和引擎不算', () => {
+    expect(policyImports('../src/ui/settlement.ts', "import { novice } from '../policies/novice';")).toEqual(['../src/policies/novice']);
+    expect(policyImports('../src/ui/settlement.ts', "import { oracle } from '../policies/oracle';")).toEqual(['../src/policies/oracle']);
+    expect(policyImports('../src/App.tsx', "import { novice } from './policies/novice';")).toEqual(['../src/policies/novice']);
+    expect(policyImports('../src/ui/RouteMap.tsx', "import type { Policy } from '../policies';")).toEqual(['../src/policies']);
+    expect(policyImports('../src/ui/RouteMap.tsx', 'const policy = await import(name);')).toEqual([DYNAMIC_IMPORT]);
+    expect(policyImports('../src/ui/RouteMap.tsx', "import { useText } from '../content';")).toEqual([]);
+    expect(policyImports('../src/ui/RouteMap.tsx', "import { runShift } from '../engine'; import { useId } from 'react';")).toEqual([]);
+  });
+
+  it('策略的传递导入：界面经 src/sim/run.ts 拉进新手和全知、App 经 ./sim 的入口、动态导入，都会被抓到；不导入策略的不算', () => {
+    const sim = {
+      '../src/sim/index.ts': "export { runSim } from './run';",
+      '../src/sim/run.ts': "import { score } from '../engine';\nimport { novice } from '../policies/novice';\nimport { oracle } from '../policies/oracle';",
+      '../src/engine/index.ts': "export * from './score';",
+      '../src/engine/score.ts': 'export const score = 1;',
+    };
+    const viaRun = { ...sim, '../src/ui/RouteMap.tsx': "import { runGhost } from '../sim/run';" };
+    expect(policyEdges(['../src/ui/RouteMap.tsx'], viaRun).edges).toEqual([
+      ['../src/sim/run.ts', '../src/policies/novice'],
+      ['../src/sim/run.ts', '../src/policies/oracle'],
+    ]);
+    const viaIndex = { ...sim, '../src/App.tsx': "import { runSim } from './sim';" };
+    expect(policyEdges(['../src/App.tsx'], viaIndex).edges).toEqual([
+      ['../src/sim/run.ts', '../src/policies/novice'],
+      ['../src/sim/run.ts', '../src/policies/oracle'],
+    ]);
+    const dynamic = { '../src/ui/RouteMap.tsx': 'const module = await import(name);' };
+    expect(policyEdges(['../src/ui/RouteMap.tsx'], dynamic).edges).toEqual([['../src/ui/RouteMap.tsx', DYNAMIC_IMPORT]]);
+    const clean = { ...sim, '../src/ui/RouteMap.tsx': "import { score } from '../engine';\nimport './index.css';" };
+    expect(policyEdges(['../src/ui/RouteMap.tsx'], clean)).toEqual({
+      edges: [],
+      reached: new Set(['../src/ui/RouteMap.tsx', '../src/engine/index.ts', '../src/engine/score.ts']),
+    });
+  });
+
+  it('界面不导入 src/sim：run、入口和语言包里写的都会被抓到；引擎、语言包的入口和包名不算', () => {
+    expect(simImports('../src/ui/RouteMap.tsx', "import { runGhost } from '../sim/run';")).toEqual(['../sim/run']);
+    expect(simImports('../src/App.tsx', "import { runSim } from './sim';")).toEqual(['./sim']);
+    expect(simImports('../src/content/zh/ui.ts', "import type { TierResult } from '../../sim/report';")).toEqual(['../../sim/report']);
+    expect(simImports('../src/ui/RouteMap.tsx', "import { score } from '../engine';\nimport { useText } from '../content';")).toEqual([]);
+    expect(simImports('../src/ui/RouteMap.tsx', "import { simulate } from 'simulator';")).toEqual([]);
+  });
+
+  it('只读 View 的检查：结算的 settle、settlementProps 会被抓到；Settlement、verdictOf 这些类型和纯函数、SettlementData 不算', () => {
+    expect(worldAccessIn("import { settle } from './settlement';")).toEqual(['settle']);
+    expect(worldAccessIn("import { settlementProps, type SettlementData } from './shift';")).toEqual(['settlementProps']);
+    expect(worldAccessIn("import { type Settlement, verdictOf } from './settlement';")).toEqual([]);
+    expect(worldAccessIn("import type { SettlementData } from './shift';")).toEqual([]);
+    expect(worldAccessIn("import { penaltyRows, type ScoreCard } from './settlement';")).toEqual([]);
   });
 
   it('只读 View 的检查：导入子句里的名字（含类型、别名）、整体导入和动态导入都会被抓到；更长的名字和注释里的不算', () => {

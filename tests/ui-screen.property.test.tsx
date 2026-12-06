@@ -1,7 +1,8 @@
 /**
  * 主界面的性质测试。班次进行中界面只读 View（docs/DESIGN.md 技术选型的"状态管理"）：App 经 src/ui/shift.ts 的
- * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，另外只有一个复制链接的
- * 回调（主界面不知道种子）。这里和 App 一样把这个回调传进去，画的就是 App 画的那一屏，页头的复制按钮也在比较之内。
+ * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，另外只有复制链接和
+ * 看结算两个回调（主界面不知道种子，也拿不到结算数据）。这里和 App 一样把这两个回调传进去，画的就是 App 画的那一屏，
+ * 页头的复制按钮和班次结束后动作栏的"看结算"也在比较之内。
  * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。
  *
  * 1. 不泄露：随机前缀结束后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（只改玩家到那时还不知道的
@@ -10,6 +11,8 @@
  *    含客人可能在的续住房）。主界面、预览或 screenProps 哪天读了 World、State 或种子，画出来的东西就会随隐藏信息变。
  *    三档和 ODD_PARAMS 都跑。自检确认有画出房间描述的步，描述的比较没有空过。
  *    预览本身对每个探测动作的不泄露在 tests/ui-preview.property.test.ts 里逐一查，这里查画出来的整屏。
+ *    再加一条：随机序列做到结束，在终态造第二个世界，两个世界画出的结束时的主界面（带"看结算"）逐字相同。
+ *    结算页本身揭晓真相是允许的（新手的路线、收工时你不知道的摘牌），不做两个世界的对照。
  * 2. 画得出来：随机合法序列的每个状态（含开工和班次结束后）都画得出来，不抛错，预览的是这一步接下来的动作
  *    （班次结束后没有，就不预览）。每间房在平面图上一个方块、在任务单上一行，布草车的实心格数等于 View 的 cart。
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
@@ -55,7 +58,7 @@ const ignore = (): void => undefined;
 const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
 /**
- * App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作，加上复制链接的回调。
+ * App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作，加上复制链接和看结算的回调。
  * wrap 给它套上外层（例如测试语言）。
  */
 function screenOf(
@@ -64,7 +67,7 @@ function screenOf(
   selected: Action | null,
   wrap: (screen: ReactElement) => ReactElement = (screen) => screen,
 ): string {
-  const props = screenProps({ world, state, selected });
+  const props = screenProps({ world, state, selected, page: 'shift' });
   return renderToStaticMarkup(
     wrap(
       <ShiftScreen
@@ -75,6 +78,7 @@ function screenOf(
         onCancel={ignore}
         onConfirm={ignore}
         onCopyLink={copyNothing}
+        onSettlement={ignore}
       />,
     ),
   );
@@ -85,7 +89,7 @@ function screenOf(
  * （ShiftScreen 的 preview 为 null）；只画动作栏，省掉再画一遍整屏。
  */
 function idleBarOf(world: World, state: State): string {
-  const props = screenProps({ world, state, selected: null });
+  const props = screenProps({ world, state, selected: null, page: 'shift' });
   return renderToStaticMarkup(
     <ActionBar view={props.view} params={props.params} preview={null} onSelect={ignore} onCancel={ignore} onConfirm={ignore} />,
   );
@@ -170,6 +174,26 @@ describe('主界面：不泄露', () => {
         { numRuns: UI_RUNS },
       );
       expect(described).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+
+  it.each(PARAM_SETS)(
+    '%s：随机序列做到结束，在终态造第二个世界，两个世界画出的结束时的主界面（带"看结算"）逐字相同',
+    (_name, params) => {
+      fc.assert(
+        fc.property(seedArb, picksArb, noiseArb, (seed, picks, noise) => {
+          const world = generate(seed, params, GENERAL_POOL);
+          const final = lastOf(playShift(world, picks).states);
+          expect(final.ended).not.toBeNull();
+          const other = hideDifferently(world, final, noise);
+          expect(other.seed).not.toBe(world.seed);
+          const html = screenOf(world, final, null);
+          expect(count(html, /<button type="button" class="ab-settle">/g)).toBe(1);
+          expect(screenOf(other, final, null)).toBe(html);
+        }),
+        { numRuns: UI_RUNS },
+      );
     },
     TIMEOUT,
   );

@@ -7,13 +7,15 @@
  * 点房间就预览去那间房打扫（核心循环的第 2 步）。能不能点按 preview.ts 的 canPick：只剩一种动作能做时、做完的房间不能点；
  * 别的房间不合法也能点，预览里写原因。预览中的目标描成强调色（线框图的"预览中的目标"）；预览合法、要走路时，
  * 从你的圆点沿走廊画一条虚线到目标（walkPath 经过的门位，跨层时经过电梯）。
+ * 底图（楼层名、走廊、电梯、服务间）是 FloorBase.tsx，结算页的轨迹图也用它。
  */
 
 import type { KeyboardEvent } from 'react';
 import { useText, type UiText } from '../content';
 import { recall, walkPath, type Action, type RoomId } from '../engine';
+import { FloorBase } from './FloorBase';
 import { roomSummary, tagText } from './format';
-import { floorGeometry, placePoint, type Box, type RoomBox } from './floorGeometry';
+import { floorGeometry, placePoint, type RoomBox } from './floorGeometry';
 import { GLYPH_SIZE, StatusGlyph, StatusIcon } from './icons';
 import { canPick, planTarget, type Preview } from './preview';
 import { roomInfos, roomTag, type RoomInfo, type RoomStatus } from './rooms';
@@ -44,8 +46,6 @@ export function FloorPlan({ view, params, preview = null, onSelect }: FloorPlanP
   const geometry = floorGeometry(params);
   const infos = new Map(roomInfos(view, params, recall(view, params)).map((info) => [info.room.id, info]));
   const you = placePoint(geometry, view.place);
-  const service = geometry.servicePoint;
-  const liftLabel = tallest(geometry.lift);
   const target = preview?.action.type === 'service' ? preview.action.room : null;
   const destination = preview?.ok === true ? planTarget(preview.plan, view, params) : null;
   const path =
@@ -62,33 +62,7 @@ export function FloorPlan({ view, params, preview = null, onSelect }: FloorPlanP
           role="group"
           aria-label={t.floorPlan.label}
         >
-          {geometry.floors.map((band) => (
-            <g key={band.floor}>
-              <text className="fp-floor" x={band.label.x} y={band.label.y}>
-                {t.floorPlan.floor(band.floor)}
-              </text>
-              <line
-                className="fp-corridor"
-                x1={band.corridor.from.x}
-                y1={band.corridor.from.y}
-                x2={band.corridor.to.x}
-                y2={band.corridor.to.y}
-              />
-            </g>
-          ))}
-
-          {geometry.lift.map((segment) => (
-            <rect key={segment.y} className="fp-lift" x={segment.x} y={segment.y} width={segment.width} height={segment.height} rx={6} />
-          ))}
-          {liftLabel !== null && (
-            <text className="fp-lift-label" x={liftLabel.x + liftLabel.width / 2} y={liftLabel.y + liftLabel.height / 2}>
-              {t.floorPlan.lift}
-            </text>
-          )}
-          <rect className="fp-service" x={service.x} y={service.y} width={service.width} height={service.height} rx={6} />
-          <text className="fp-service-label" x={service.x + service.width / 2} y={service.y + service.height / 2}>
-            {t.floorPlan.servicePoint}
-          </text>
+          <FloorBase geometry={geometry} />
 
           {geometry.rooms.map((box) => {
             const pick: Action = { type: 'service', room: box.id };
@@ -195,9 +169,4 @@ function infoOf(infos: ReadonlyMap<RoomId, RoomInfo>, id: RoomId): RoomInfo {
   const info = infos.get(id);
   if (info === undefined) throw new Error(`平面图：View 里没有房间 ${id}，View 和 params 的楼层对不上`);
   return info;
-}
-
-/** 最高的一段电梯，"电梯"两个字写在它正中；一段都没有时为 null。 */
-function tallest(segments: readonly Box[]): Box | null {
-  return segments.reduce<Box | null>((best, segment) => (best === null || segment.height > best.height ? segment : best), null);
 }

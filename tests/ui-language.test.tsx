@@ -10,8 +10,9 @@
  * 4. languageState：切换写存储、调 setCurrent；不认识的编号什么也不做；写不进存储也照样切换。
  * 5. 没套 Provider：中文，不能切换。
  * 6. Provider 开局的语言：存储里记着认识的语言就用它，否则用默认；渲染不写存储。
- * 7. 用测试语言画主界面的几种情形（页头带复制链接），以及复制链接的三种状态和 App，HTML 里一个中文字符都没有，
- *    测试语言的标记确实出现了。
+ * 7. 用测试语言画主界面的几种情形（页头带复制链接，班次结束时动作栏带"看结算"），以及复制链接的三种状态、App、
+ *    结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过）、只看一边的轨迹图和结算页那一屏的 AppView，
+ *    HTML 里一个中文字符都没有，测试语言的标记确实出现了。
  * 8. 测试语言包的自检。
  * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性和读网址的接线在
  *    tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
@@ -40,12 +41,16 @@ import {
   type UiText,
 } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
-import { App } from '../src/App';
+import { App, AppView } from '../src/App';
 import { initial, observe, type Action, type State, type World } from '../src/engine';
 import { CopyLinkView, type CopyStatus } from '../src/ui/CopyLink';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
+import { RouteMap } from '../src/ui/RouteMap';
+import { settle } from '../src/ui/settlement';
+import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
+import { shiftReducer, startShift } from '../src/ui/shift';
 import { browserStore, readItem, writeItem, type KeyValueStore } from '../src/ui/storage';
 import { act, errorOf, play, waitUntil } from './helpers/drive';
 import {
@@ -58,6 +63,18 @@ import {
   TEST_UI,
 } from './helpers/language';
 import { deepFreeze } from './helpers/play';
+import {
+  behindGame,
+  cleanGame,
+  cutGame,
+  dndGame,
+  endingMessages,
+  evenGame,
+  forcedGame,
+  leadGame,
+  refusedGame,
+  type Game,
+} from './helpers/settlement';
 import { chineseIn, stripComments } from './helpers/source';
 import { controlledWorld, departure, stayover } from './helpers/world';
 
@@ -374,7 +391,7 @@ const ignore = (): void => undefined;
 /** 不做任何事的复制回调。 */
 const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
-/** 用测试语言画 world 这一刻的主界面（和 App 一样带复制链接），selected 是正在预览的动作。 */
+/** 用测试语言画 world 这一刻的主界面（和 App 一样带复制链接和看结算），selected 是正在预览的动作。 */
 function testScreen(world: World, state: State, selected: Action | null = null): string {
   return renderToStaticMarkup(
     inTestLanguage(
@@ -386,6 +403,7 @@ function testScreen(world: World, state: State, selected: Action | null = null):
         onCancel={ignore}
         onConfirm={ignore}
         onCopyLink={copyNothing}
+        onSettlement={ignore}
       />,
     ),
   );
@@ -422,13 +440,128 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
 
   it('测试语言的标记确实画出来了：游戏名、复制链接、开门看到、房间描述、提示文字里的描述，免得空过', () => {
     const html = cases.map(([, state, selected]) => testScreen(world, state, selected)).join('\n');
-    const markers = ['[title]', '[tier.standard]', '[link.copy]', '[preview.opened 1207 [descriptions.', '[taskSheet.summary', '[illegal.'];
+    const markers = [
+      '[title]',
+      '[tier.standard]',
+      '[link.copy]',
+      '[preview.opened 1207 [descriptions.',
+      '[taskSheet.summary',
+      '[illegal.',
+      '<button type="button" class="ab-settle">[settlement.open]</button>',
+    ];
     for (const marker of markers) {
       expect(html, marker).toContain(marker);
     }
     expect(testScreen(world, opened)).toContain(
       '<span class="ts-desc">[descriptions.stayover.business.normal.1.text]</span>',
     );
+  });
+});
+
+describe('结算页也从 context 取字：用测试语言画结算页和轨迹图，一个中文字符都没有', () => {
+  const games: readonly (readonly [string, Game])[] = [
+    ['你比新手早', leadGame()],
+    ['和新手一样', evenGame()],
+    ['比新手晚', behindGame()],
+    ['强制下班（ODD_PARAMS）', forcedGame()],
+    ['做到 17:00 停下', cutGame()],
+    ['敲门被拒', refusedGame()],
+    ['请勿打扰按真相算', dndGame()],
+    ['一类都没罚过', cleanGame()],
+  ];
+
+  /** 用测试语言画一个局面的结算页。 */
+  function settlementPage(game: Game): string {
+    return renderToStaticMarkup(
+      inTestLanguage(
+        <SettlementScreen
+          settlement={settle(game.world, game.state)}
+          params={game.world.params}
+          onBack={ignore}
+          onReplay={ignore}
+          onNewShift={ignore}
+          onCopyLink={copyNothing}
+        />,
+      ),
+    );
+  }
+
+  it.each(games)('%s', (_label, game) => {
+    expect(chineseIn(settlementPage(game))).toEqual([]);
+  });
+
+  it('只看你、只看新手的轨迹图', () => {
+    const game = refusedGame();
+    const settlement = settle(game.world, game.state);
+    for (const shown of ['you', 'novice'] as const) {
+      const html = renderToStaticMarkup(
+        inTestLanguage(
+          <RouteMap logs={{ you: settlement.you.log, novice: settlement.novice.log }} params={game.world.params} shown={shown} />,
+        ),
+      );
+      expect(chineseIn(html), shown).toEqual([]);
+      expect(html, shown).toContain(`[settlement.line [settlement.${shown}]]`);
+    }
+  });
+
+  it('结算页那一屏的 AppView（经 reducer 做完一班）', () => {
+    const start = startShift('小样 1', 'tight');
+    const model = endingMessages(start.world.params).reduce(shiftReducer, start);
+    expect(model.page).toBe('settlement');
+    const html = renderToStaticMarkup(inTestLanguage(<AppView model={model} dispatch={ignore} />));
+    expect(chineseIn(html)).toEqual([]);
+    expect(html).toContain('[settlement.title]');
+  });
+
+  it('测试语言的标记确实画出来了：页头、结论三种、结论下面三句、成绩表、罚时的格子、强制下班、表下的说明、按钮、切换、图例和记号的提示文字', () => {
+    const html = games.map(([, game]) => settlementPage(game)).join(' ');
+    const markers = [
+      '[title]',
+      '[settlement.title]',
+      '[settlement.back]',
+      '[settlement.ahead ',
+      '[settlement.even]',
+      '[settlement.behind 5]',
+      '[settlement.headline ',
+      '[settlement.formula]',
+      '[settlement.noviceAbout]',
+      '[settlement.tableLabel]',
+      '[settlement.you]',
+      '[settlement.novice]',
+      '[settlement.returned]',
+      '[settlement.forced 16:30]',
+      '[settlement.penaltyKind.vipLate]',
+      '[settlement.penaltyKind.unfinished]',
+      '[settlement.penalty 301,302 100]',
+      '[settlement.noPenalty]',
+      '[settlement.penalties]',
+      '[settlement.unfinishedNote]',
+      '[settlement.equivalentFinish]',
+      '[settlement.walked]',
+      '[settlement.minutes ',
+      '[settlement.replay]',
+      '[settlement.newShift]',
+      '[link.copy]',
+      '[settlement.routeTitle]',
+      '[settlement.routeLabel]',
+      '[settlement.shownLabel]',
+      '[settlement.shownBoth]',
+      '[settlement.shownYou]',
+      '[settlement.shownNovice]',
+      '[settlement.line [settlement.you]]',
+      '[settlement.knot]',
+      '[settlement.cut 17:00]',
+      '[settlement.cross]',
+      '[settlement.wait]',
+      '[settlement.knotTitle [settlement.you] ',
+      '[settlement.cutTitle [settlement.you] 1201 16:51 17:00]',
+      '[settlement.crossTitle [settlement.you] 1203 08:32]',
+      '[settlement.waitTitle ',
+      '[floorPlan.floor 13]',
+      '[floorPlan.lift]',
+      '[floorPlan.servicePoint]',
+    ];
+    for (const marker of markers) expect(html, marker).toContain(marker);
   });
 });
 

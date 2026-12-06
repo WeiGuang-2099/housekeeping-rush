@@ -16,8 +16,8 @@ import { generate } from '../src/engine/generate';
 import { PARAMS, type Params } from '../src/engine/params';
 import { initial } from '../src/engine/rules';
 import { score } from '../src/engine/score';
-import type { LogEntry, Minute, RoomId, State, World } from '../src/engine/types';
-import { act, errorOf, last, play, progress, waitUntil } from './helpers/drive';
+import type { LogEntry, Minute, State, World } from '../src/engine/types';
+import { act, errorOf, last, play, progress, waitUntil, withRush } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { at } from './helpers/play';
 import { controlledWorld, departure, dnd, stayover, type RoomSetup } from './helpers/world';
@@ -27,24 +27,6 @@ const NO_PENALTIES = { vipLate: 0, rushLate: 0, unfinished: 0 };
 
 /** 退房房 1201、1203 各自写明的字段，没写的取 departure() 的默认值。 */
 type TwoDepartures = Record<1201 | 1203, Partial<Omit<RoomSetup, 'kind'>>>;
-
-/**
- * 阶段 0 没有事件，催房时限恒为 null。把催房时限直接写进结束时的状态，当作阶段 2 前台催房以后的样子。
- * 其余字段不变，没写到的房间还是原来的对象。房号写错（状态里没有这间房）就抛错，免得断言悄悄落空。
- */
-function withRush(state: State, deadlines: Record<RoomId, Minute>): State {
-  const ids = new Set(state.rooms.map((room) => room.id));
-  for (const key of Object.keys(deadlines)) {
-    if (!ids.has(Number(key))) throw new Error(`withRush：状态里没有房间 ${key}`);
-  }
-  return {
-    ...state,
-    rooms: state.rooms.map((room) => {
-      const deadline = deadlines[room.id];
-      return deadline === undefined ? room : { ...room, rushDeadline: deadline };
-    }),
-  };
-}
 
 /**
  * 两间退房房 1201、1203（开工前已退），各自的设置由调用方给。开工打电话标记两间，120 在服务间休息到 150，

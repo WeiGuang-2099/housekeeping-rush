@@ -1,8 +1,8 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * CopyLink.tsx 复制链接的结果，按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，
- * 文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，
- * 漏写一个就过不了类型检查。
+ * CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论和成绩单、route.ts 的两边、显示切换和三种记号），
+ * 按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，文案表 t 由调用它的组件传进来
+ * （组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了类型检查。
  */
 
 import { isDescriptionId, type UiText } from '../content';
@@ -10,6 +10,8 @@ import { toClock, type Action, type IllegalReason, type Params, type View } from
 import type { CopyStatus } from './CopyLink';
 import type { ActionPlan, DeadlineCheck } from './preview';
 import { justOpened, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
+import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
+import type { PenaltyKind, ScoreCard, Verdict } from './settlement';
 
 /** 一条已知信息的文字，任务单和平面图的提示文字共用。 */
 export function factText(fact: RoomFact, t: UiText): string {
@@ -221,4 +223,66 @@ export function copyNoteText(status: CopyStatus, t: UiText): string {
     case 'failed':
       return t.link.copyFailed;
   }
+}
+
+/** 结算页里两边的名字：你、新手。成绩表的列名，图例和提示文字里的"谁"。 */
+export function sideName(side: Side, t: UiText): string {
+  switch (side) {
+    case 'you':
+      return t.settlement.you;
+    case 'novice':
+      return t.settlement.novice;
+  }
+}
+
+/** 和新手比的结论写成一句：早几分钟、晚几分钟、一样。 */
+export function verdictText(verdict: Verdict, t: UiText): string {
+  switch (verdict.code) {
+    case 'ahead':
+      return t.settlement.ahead(verdict.minutes);
+    case 'behind':
+      return t.settlement.behind(verdict.minutes);
+    case 'even':
+      return t.settlement.even;
+  }
+}
+
+/** 轨迹图显示切换的三个按钮的字。 */
+export function shownText(shown: RouteShown, t: UiText): string {
+  switch (shown) {
+    case 'both':
+      return t.settlement.shownBoth;
+    case 'you':
+      return t.settlement.shownYou;
+    case 'novice':
+      return t.settlement.shownNovice;
+  }
+}
+
+/** 成绩表里一类罚时的一格：罚过就写间数、房号和 score.penalties 的这一类；没罚过写 noPenalty。 */
+export function penaltyCell(card: ScoreCard, kind: PenaltyKind, t: UiText): string {
+  const rooms = card.penaltyRooms[kind];
+  return rooms.length === 0 ? t.settlement.noPenalty : t.settlement.penalty(rooms, card.score.penalties[kind]);
+}
+
+/** 强制下班时还完车那一格后面的说明（钟点是 params.shift.hardStop）；不是强制下班为 null。 */
+export function forcedNote(card: ScoreCard, params: Params, t: UiText): string | null {
+  return card.forced ? t.settlement.forced(toClock(params.shift.hardStop)) : null;
+}
+
+/** 打扫的结的提示文字：做到 17:00 停下的用 cutTitle，其余用 knotTitle；到门口和结束的时刻换成钟点。 */
+export function knotTitle(knot: KnotMark, side: Side, t: UiText): string {
+  const who = sideName(side, t);
+  const title = knot.cut ? t.settlement.cutTitle : t.settlement.knotTitle;
+  return title(who, knot.room, toClock(knot.start), toClock(knot.end));
+}
+
+/** 敲门被拒的叉的提示文字：谁、几点到门口、哪间房。 */
+export function crossTitle(cross: CrossMark, side: Side, t: UiText): string {
+  return t.settlement.crossTitle(sideName(side, t), cross.room, toClock(cross.at));
+}
+
+/** 等待圆点的提示文字：谁在这个门位一共等了多少分钟。 */
+export function waitTitle(wait: WaitMark, side: Side, t: UiText): string {
+  return t.settlement.waitTitle(sideName(side, t), wait.minutes);
 }

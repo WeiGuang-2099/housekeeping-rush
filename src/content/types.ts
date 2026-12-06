@@ -13,7 +13,7 @@
  *    src/content 里只有 context.ts 导入 React）。
  */
 
-import type { Clue, IllegalReasonCode, MessLevel, RoomId, RoomKind, Tier } from '../engine';
+import type { Clue, IllegalReasonCode, MessLevel, RoomId, RoomKind, Score, Tier } from '../engine';
 import type { DescriptionId } from './descriptions';
 
 /** 一种语言：界面文字（含房间描述），加上写进 <html lang> 的语言标签。 */
@@ -53,6 +53,7 @@ export interface UiText {
   readonly preview: PreviewText;
   readonly illegal: IllegalText;
   readonly link: LinkText;
+  readonly settlement: SettlementText;
   /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
   readonly descriptions: Readonly<Record<DescriptionId, DescriptionText>>;
 }
@@ -64,6 +65,69 @@ export interface LinkText {
   /** 按钮旁边那一行：复制成功、复制失败。平常是空的，不用文字。 */
   readonly copied: string;
   readonly copyFailed: string;
+}
+
+/**
+ * 结算页（docs/DESIGN.md 的屏幕清单）：班次结束以后，你和新手的成绩，加上轨迹图。阶段 1 只和新手比，星级和遗憾值
+ * 等阶段 2。钟点由界面用 clock.ts 换好再传进来；"你""新手"的字由界面从这一节取了再传进句子（who）。
+ */
+export interface SettlementText {
+  /** 页头的"结算"。 */
+  readonly title: string;
+  /** 班次结束后主界面动作栏里去结算页的按钮；结算页回到主界面的按钮。 */
+  readonly open: string;
+  readonly back: string;
+  /** 两边的名字：成绩表的列名，图例和提示文字里的"谁"。 */
+  readonly you: string;
+  readonly novice: string;
+  /** 结论：比新手早、晚多少分钟，一样。minutes 不是负数。 */
+  readonly ahead: (minutes: number) => string;
+  readonly behind: (minutes: number) => string;
+  readonly even: string;
+  /** 结论下面三句：两边的等效下班时间；等效下班时间怎么算；新手是谁。 */
+  readonly headline: (you: string, novice: string) => string;
+  readonly formula: string;
+  readonly noviceAbout: string;
+  /** 成绩表的标题（表格的 caption）。 */
+  readonly tableLabel: string;
+  /** 成绩表的行：还完车的时刻；强制下班时那一格后面的说明，hardStop 是 17:00。 */
+  readonly returned: string;
+  readonly forced: (hardStop: string) => string;
+  /** 罚时的三类，按引擎 Score.penalties 的键，漏写一类过不了类型检查。 */
+  readonly penaltyKind: Readonly<Record<keyof Score['penalties'], string>>;
+  /** 一类罚时的一格：罚在哪几间（按 world.rooms 的顺序），这一类一共罚多少分钟。 */
+  readonly penalty: (rooms: readonly RoomId[], minutes: number) => string;
+  /** 这一类没罚过的那一格。 */
+  readonly noPenalty: string;
+  /** 两边一类罚时都没有时，只列一行罚时，行头是它。 */
+  readonly penalties: string;
+  /** 有没做完的房间时，表下的说明：请勿打扰房按真相算。 */
+  readonly unfinishedNote: string;
+  readonly equivalentFinish: string;
+  readonly walked: string;
+  /** 步行那一格：多少分钟。 */
+  readonly minutes: (minutes: number) => string;
+  /** 轨迹图的标题、无障碍名称，显示切换那一组的无障碍名称和三个按钮。 */
+  readonly routeTitle: string;
+  readonly routeLabel: string;
+  readonly shownLabel: string;
+  readonly shownBoth: string;
+  readonly shownYou: string;
+  readonly shownNovice: string;
+  /** 图例：一条线（who 是你或新手），打扫的结，做到 17:00 停下的结（hardStop 是 17:00），敲门被拒，等待。 */
+  readonly line: (who: string) => string;
+  readonly knot: string;
+  readonly cut: (hardStop: string) => string;
+  readonly cross: string;
+  readonly wait: string;
+  /** 记号的提示文字（鼠标停在上面时显示）。from、to、clock 是钟点。 */
+  readonly knotTitle: (who: string, room: RoomId, from: string, to: string) => string;
+  readonly cutTitle: (who: string, room: RoomId, from: string, to: string) => string;
+  readonly crossTitle: (who: string, room: RoomId, clock: string) => string;
+  readonly waitTitle: (who: string, minutes: number) => string;
+  /** 再玩这一局（同一个种子和难度档）、换一局（新的种子）。复制链接的字在 link 那一节。 */
+  readonly replay: string;
+  readonly newShift: string;
 }
 
 /** 五个动作按钮（打扫是点房间）。 */

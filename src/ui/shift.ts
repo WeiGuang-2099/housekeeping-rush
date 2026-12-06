@@ -1,24 +1,32 @@
 /**
- * 班次的状态：一个 reducer 持有引擎的 World 和 State（docs/DESIGN.md 技术选型的"状态管理"），另外记着正在预览的动作。
+ * 班次的状态：一个 reducer 持有引擎的 World 和 State（docs/DESIGN.md 技术选型的"状态管理"），另外记着正在预览的动作和
+ * 现在显示哪一屏（班次主界面，或者班次结束以后的结算页）。
  *
- * 1. 只有这个文件拿 World 和 State。班次进行中，界面经 screenProps 只拿到 observe 的结果（View）、world.params 和
- *    正在预览的动作：主界面和四个部件的属性里没有 World 和 State。tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入
- *    World、State 这些名字，tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。
- *    结算和回放读 World，到那几项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接）和结算页，不进 screenProps，
- *    主界面拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。
+ * 1. src/ui 里拿 World 和 State 的只有这个文件和 settlement.ts。班次进行中，界面经 screenProps 只拿到 observe 的结果
+ *    （View）、world.params 和正在预览的动作：主界面和四个部件的属性里没有 World 和 State。班次结束以后，结算页经
+ *    settlementProps 拿结算数据（settlement.ts 的 settle：你和新手的成绩单）和 params，也拿不到 World 和 State。
+ *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps 这些名字，
+ *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
+ *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、再玩这一局和换一局），不进 screenProps，
+ *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。
  * 2. 消息（docs/DESIGN.md 核心循环的第 2 步）：
- *    - start：按种子和难度档开一班（generate 加 initial），没有预览。generate 带上通用内容包（src/content 的 GENERAL_POOL），
- *      每间房按标签挑一条房间描述，开门以后界面显示；同一个种子挑到的描述也相同，"再玩这一局"走这里，描述和上一局相同。
- *      批量模拟器不带目录，规则也不读描述，所以成绩一样。
+ *    - start：按种子和难度档开一班（generate 加 initial），没有预览，显示主界面。generate 带上通用内容包（src/content 的
+ *      GENERAL_POOL），每间房按标签挑一条房间描述，开门以后界面显示；同一个种子挑到的描述也相同，"再玩这一局"走这里，
+ *      描述和上一局相同。批量模拟器不带目录，规则也不读描述，所以成绩一样。
  *    - open：浏览器前进、后退时用（App 订阅 popstate，网址见 link.ts 和 address.ts）。种子和档都和现在这一班相同
- *      （只改了 # 后面）就原样返回 model，进度和预览都留着，React 也就不重画；否则同 start，从 08:30 开始。
+ *      （只改了 # 后面）就原样返回 model，进度、预览和这一屏都留着，React 也就不重画；否则同 start，从 08:30 开始。
  *    - select：预览一个动作。只记下动作，不改动班次的状态；预览的内容由界面按 View 和 params 算（preview.ts）。
  *      再选一个就换成新的，合法不合法都能选，不合法的在预览里写出原因。
  *    - cancel：取消预览，班次的状态不变。
  *    - confirm：执行正在预览的动作（apply），然后清掉预览。确认后不能撤销，只能在确认之前取消
- *      （docs/DESIGN.md 的"撤销"）。
+ *      （docs/DESIGN.md 的"撤销"）。确认的动作让班次结束（收工还车，含 17:00 以后的强制下班）就自动进结算页：
+ *      收工本来就是确认过的动作，下一屏直接给结果。
+ *    - show：班次结束以后在主界面和结算页之间切换（结算页的"回到班次"、结束时主界面动作栏的"看结算"）。
+ *      班次还没结束时抛错。只改这一屏，world、state 和预览都不变。
+ *    三条合起来保证 page 为 'settlement' 时班次一定已经结束：start 回到主界面，confirm 只在班次结束时切过去，
+ *    show 在进行中抛错（open 换一班时同 start，同一班时原样不动）。
  * 3. 没有正在预览的动作时确认，或者确认的动作不合法，都抛错（后者是 apply 的报错），不吞掉，也不换成别的动作：
- *    界面只在预览合法时才让确认按钮能按，交来这两种消息是界面的错误，要马上暴露。
+ *    界面只在预览合法时才让确认按钮能按，交来这两种消息是界面的错误，要马上暴露。班次进行中交来 show 也一样。
  * 4. 纯函数：不修改传入的 model，每次返回新对象（只有 open 落在同一班上时原样返回 model）；world 一班之内不变，
  *    state 由 apply 新建。没有随机数，不读系统时间，同样的种子、难度档和消息序列得到同样的状态
  *    （React 的严格模式会把 reducer 调两次，结果相同）。
@@ -39,13 +47,19 @@ import {
   type World,
 } from '../engine';
 import type { ShiftLink } from './link';
+import { settle, type Settlement } from './settlement';
 
-/** reducer 持有的状态：这一班的世界、当前状态和正在预览的动作。 */
+/** 现在显示哪一屏：班次主界面，或者班次结束以后的结算页。 */
+export type ShiftPage = 'shift' | 'settlement';
+
+/** reducer 持有的状态：这一班的世界、当前状态、正在预览的动作和现在显示的那一屏。 */
 export interface ShiftModel {
   readonly world: World;
   readonly state: State;
   /** 正在预览、还没确认的动作；没有为 null。 */
   readonly selected: Action | null;
+  /** 现在显示的那一屏。为 'settlement' 时班次一定已经结束（文件开头第 2 条）。 */
+  readonly page: ShiftPage;
 }
 
 /** 交给 reducer 的消息，含义见文件开头第 2 条。 */
@@ -54,7 +68,8 @@ export type ShiftMessage =
   | { readonly type: 'open'; readonly seed: string; readonly tier: Tier }
   | { readonly type: 'select'; readonly action: Action }
   | { readonly type: 'cancel' }
-  | { readonly type: 'confirm' };
+  | { readonly type: 'confirm' }
+  | { readonly type: 'show'; readonly page: ShiftPage };
 
 /** 四个部件都收的属性：玩家能看到的 View，以及公开的参数。 */
 export interface ScreenProps {
@@ -67,10 +82,16 @@ export interface ScreenData extends ScreenProps {
   readonly selected: Action | null;
 }
 
-/** 按种子和难度档开一班：带通用内容包生成世界，开工时的状态，没有预览。 */
+/** 班次结束以后结算页拿到的全部：两边的成绩单和公开的参数。 */
+export interface SettlementData {
+  readonly settlement: Settlement;
+  readonly params: Params;
+}
+
+/** 按种子和难度档开一班：带通用内容包生成世界，开工时的状态，没有预览，显示主界面。 */
 export function startShift(seed: string, tier: Tier): ShiftModel {
   const world = generate(seed, PARAMS[tier], GENERAL_POOL);
-  return { world, state: initial(world), selected: null };
+  return { world, state: initial(world), selected: null, page: 'shift' };
 }
 
 /** 班次的 reducer，规则见文件开头。 */
@@ -83,13 +104,17 @@ export function shiftReducer(model: ShiftModel, message: ShiftMessage): ShiftMod
         ? model
         : startShift(message.seed, message.tier);
     case 'select':
-      return { world: model.world, state: model.state, selected: message.action };
+      return { world: model.world, state: model.state, selected: message.action, page: model.page };
     case 'cancel':
-      return { world: model.world, state: model.state, selected: null };
+      return { world: model.world, state: model.state, selected: null, page: model.page };
     case 'confirm': {
       if (model.selected === null) throw new Error('班次：没有正在预览的动作，不能确认');
-      return { world: model.world, state: apply(model.world, model.state, model.selected), selected: null };
+      const state = apply(model.world, model.state, model.selected);
+      return { world: model.world, state, selected: null, page: state.ended === null ? 'shift' : 'settlement' };
     }
+    case 'show':
+      if (model.state.ended === null) throw new Error('班次：还没结束，没有结算页');
+      return { world: model.world, state: model.state, selected: model.selected, page: message.page };
   }
 }
 
@@ -98,7 +123,15 @@ export function screenProps(model: ShiftModel): ScreenData {
   return { view: observe(model.world, model.state), params: model.world.params, selected: model.selected };
 }
 
-/** 这一班的链接（种子和难度档）：只给 App 写网址、复制链接，以及结算页用，不进 screenProps。 */
+/**
+ * 班次结束以后结算页能拿到的全部：settle 算出的两边的成绩单和 world.params，不给 World、State 和种子。
+ * 班次还没结束时抛错（settle 的报错），这时不跑新手。
+ */
+export function settlementProps(model: ShiftModel): SettlementData {
+  return { settlement: settle(model.world, model.state), params: model.world.params };
+}
+
+/** 这一班的链接（种子和难度档）：只给 App 写网址、复制链接、再玩这一局和换一局用，不进 screenProps 和 settlementProps。 */
 export function shiftLink(model: ShiftModel): ShiftLink {
   return { seed: model.world.seed, tier: model.world.params.tier };
 }
