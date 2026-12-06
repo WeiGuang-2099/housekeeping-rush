@@ -162,5 +162,11 @@ export const zhUi: UiText = {
     roomsLeft: (rooms) => `还有房间没做完：${rooms.join('、')}`,
   },
 
+  link: {
+    copy: '复制链接',
+    copied: '已复制，别人打开这个链接就是同一个班次',
+    copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址',
+  },
+
   descriptions: zhDescriptions,
 };

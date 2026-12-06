@@ -52,8 +52,18 @@ export interface UiText {
   readonly actions: ActionsText;
   readonly preview: PreviewText;
   readonly illegal: IllegalText;
+  readonly link: LinkText;
   /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
   readonly descriptions: Readonly<Record<DescriptionId, DescriptionText>>;
+}
+
+/** 页头的复制链接（docs/DESIGN.md 技术架构的"网址"）。 */
+export interface LinkText {
+  /** 按钮上的字。 */
+  readonly copy: string;
+  /** 按钮旁边那一行：复制成功、复制失败。平常是空的，不用文字。 */
+  readonly copied: string;
+  readonly copyFailed: string;
 }
 
 /** 五个动作按钮（打扫是点房间）。 */

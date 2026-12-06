@@ -1,6 +1,6 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到都查。
+ * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到、复制链接的结果都查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
@@ -23,6 +23,7 @@ import {
 } from '../src/engine';
 import {
   actionTitle,
+  copyNoteText,
   descriptionText,
   factText,
   illegalText,
@@ -300,6 +301,15 @@ describe('planLines', () => {
   });
 });
 
+describe('copyNoteText', () => {
+  it('平常是空串；已复制、失败各取语言包里对应的那一句', () => {
+    expect(copyNoteText('idle', t)).toBe('');
+    expect(copyNoteText('copied', t)).toBe(t.link.copied);
+    expect(copyNoteText('failed', t)).toBe(t.link.copyFailed);
+    expect(t.link.copied).not.toBe(t.link.copyFailed);
+  });
+});
+
 describe('换成测试语言包：文字全都取自传进来的表', () => {
   const params = PARAMS.standard;
   const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
@@ -410,9 +420,11 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     { type: 'finish', walk: 4, end: 9, forced: true },
   ];
 
-  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、开门看到，结果里都没有中文', () => {
+  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、开门看到、复制链接的结果，结果里都没有中文', () => {
     const texts = [
       ...facts.map((fact) => factText(fact, TEST_UI)),
+      copyNoteText('copied', TEST_UI),
+      copyNoteText('failed', TEST_UI),
       ...tags.map((tag) => tagText(tag, TEST_UI)),
       ...Object.values(reasons).map((reason) => illegalText(reason, TEST_UI)),
       ...actions.map((action) => actionTitle(action, TEST_UI)),
@@ -424,6 +436,8 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     texts.push(opened);
     expect(texts.filter((text) => chineseIn(text).length > 0)).toEqual([]);
     expect(opened).toBe('[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]');
+    expect(copyNoteText('copied', TEST_UI)).toBe('[link.copied]');
+    expect(copyNoteText('failed', TEST_UI)).toBe('[link.copyFailed]');
     // 同样的输入用中文的表确实有中文，上面的对照才有意义。
     expect(chineseIn(roomSummary(infoAt(world, cleaned, 1207), t)).length).toBeGreaterThan(0);
   });

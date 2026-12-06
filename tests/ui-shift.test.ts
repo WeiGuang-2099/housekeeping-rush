@@ -1,13 +1,14 @@
 /**
  * 班次 reducer（src/ui/shift.ts）的单元测试：开一班（带通用内容包，每间房都挑了描述）；选一个动作预览、换一个、
  * 取消都不改动班次的状态；确认才执行（apply），之后清掉预览；没有预览时确认、确认非法动作都抛错；不修改传入的 model；
- * screenProps 只把 View、params 和正在预览的动作交给界面。
+ * 浏览器前进后退的 open：同一班原样不动，另一班同 start；screenProps 只把 View、params 和正在预览的动作交给界面；
+ * shiftLink 给出这一班的种子和档（只给 App 和结算页）。
  */
 
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { apply, generate, initial, observe, PARAMS, type Action } from '../src/engine';
-import { screenProps, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
+import { screenProps, shiftLink, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { act, errorOf } from './helpers/drive';
 import { deepFreeze, TIERS } from './helpers/play';
 
@@ -91,6 +92,28 @@ describe('shiftReducer', () => {
     expect(errorOf(() => shiftReducer(cancelled, { type: 'confirm' }))).toContain('没有正在预览的动作');
   });
 
+  it('open：种子和档都和现在相同时返回同一个对象，进度和预览都在', () => {
+    const model = deepFreeze(run(startShift(SEED, 'tight'), ...confirmed(act.call()), { type: 'select', action: act.wait(3) }));
+    const opened = shiftReducer(model, { type: 'open', seed: SEED, tier: 'tight' });
+    expect(opened).toBe(model);
+    expect(opened.state.minute).toBeGreaterThan(0);
+    expect(opened.selected).toEqual(act.wait(3));
+  });
+
+  it('open：种子不同时等于 startShift，从 08:30 开始，没有预览', () => {
+    const model = run(startShift(SEED, 'tight'), ...confirmed(act.call()), { type: 'select', action: act.wait(3) });
+    expect(shiftReducer(model, { type: 'open', seed: 'ui-shift-other', tier: 'tight' })).toStrictEqual(
+      startShift('ui-shift-other', 'tight'),
+    );
+  });
+
+  it('open：种子相同、只有档不同时也等于 startShift（档也比了）', () => {
+    const model = run(startShift(SEED, 'tight'), ...confirmed(act.call()));
+    for (const tier of TIERS.filter((other) => other !== 'tight')) {
+      expect(shiftReducer(model, { type: 'open', seed: SEED, tier }), tier).toStrictEqual(startShift(SEED, tier));
+    }
+  });
+
   it('确认非法的动作抛出 apply 的报错，原样不改', () => {
     // 开工时还没打过电话，没有哪间退房房被标记已退，打扫退房房不合法。
     const model = startShift(SEED, 'standard');
@@ -115,5 +138,20 @@ describe('screenProps', () => {
   it('交给界面的东西里没有种子', () => {
     const props = screenProps(startShift(SEED, 'standard'));
     expect(JSON.stringify(props)).not.toContain(SEED);
+  });
+});
+
+describe('shiftLink', () => {
+  it.each(TIERS)('%s：键依次是 seed、tier，值是 world.seed 和 world.params.tier', (tier) => {
+    const model = startShift(SEED, tier);
+    const link = shiftLink(model);
+    expect(Object.keys(link)).toEqual(['seed', 'tier']);
+    expect(link).toEqual({ seed: model.world.seed, tier: model.world.params.tier });
+    expect(link).toEqual({ seed: SEED, tier });
+  });
+
+  it('做过动作、正在预览时不变', () => {
+    const model = run(startShift(SEED, 'weekend'), ...confirmed(act.call()), { type: 'select', action: act.wait(4) });
+    expect(shiftLink(model)).toEqual({ seed: SEED, tier: 'weekend' });
   });
 });

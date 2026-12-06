@@ -9,8 +9,9 @@
  * 2. 引擎一律从对外入口导入：src/ui、src/content、src/App.tsx 和 src/main.tsx 导入的模块，按路径解析后落在 src/engine 下的，
  *    只能是 src/engine 本身（或者写全的 src/engine/index），'../engine/rules' 这类写法都会被拦下。看不出模块名的动态导入也算违规。
  * 3. 班次进行中界面只读 View：src/ui 下除了 reducer（shift.ts）以外的文件，导入子句里不出现拿得到 World、State 的名字
- *    （World、State、observe、generate、apply 这些，以及 reducer 的 ShiftModel、startShift 等），也不整体导入、不动态导入、
- *    不用 require（整体导入以后用 engine.World，按名字就查不到了）。shift.ts 持有 World 和 State，是现在唯一的例外；
+ *    （World、State、observe、generate、apply 这些，以及 reducer 的 ShiftModel、startShift、读种子的 shiftLink 等），
+ *    也不整体导入、不动态导入、不用 require（整体导入以后用 engine.World，按名字就查不到了）。
+ *    shift.ts 持有 World 和 State，是现在唯一的例外；
  *    结算页和回放读 World，到那几项再把它们的文件加进例外。
  * 4. 语言包不依赖界面，只有 context.ts 依赖 React：src/content 的文件只从引擎的对外入口和 src/content 自己的文件导入；
  *    只有 context.ts 可以另外导入 react；除了入口 index.ts，src/content 的文件既不导入 context.ts，也不导入 src/content 的入口
@@ -19,6 +20,20 @@
  *    '../content/zh/ui' 这类写法会被拦下。
  * 6. 语言包的源码（含注释）不出现 Unicode 的破折号字符和 emoji（CLAUDE.md 的约定）。不查连续两个连字符：代码里的 i-- 和
  *    分隔线会误报。描述正文的写作规矩在 tests/content-descriptions.test.ts 里逐条查。
+ * 7. 浏览器的全局对象和系统时间只在胶水文件里：src/ui 下的文件和 src/App.tsx 去掉注释以后，按整个单词查 BROWSER_GLOBALS
+ *    列的名字：window、document、location、history、navigator、localStorage、sessionStorage、crypto、globalThis、
+ *    Math.random，不经 window 直接调的 addEventListener、removeEventListener，self、onpopstate、onhashchange，以及读系统时间的
+ *    Date 和 performance（前后都不是字母、数字、下划线和 $；Math.random 的点两边可以有空白）。只查这些名字，别的全局对象
+ *    （例如 fetch）不在里面。不给"前面是点"的属性访问开例外：例外名单以外的文件本来就不该有这些名字。去注释时跳过字符串
+ *    （tests/helpers/source.ts 的 stripComments），字符串里的 // 不会把同一行后面的代码当成注释吞掉；正则字面量不认，限制写在
+ *    那个函数的说明里。例外名单 BROWSER_GLUE 按文件列出各自能用的名字，正好是它用到的那几个，不多不少：address.ts（网址、
+ *    剪贴板、前进后退和随机种子，BrowserHost 的属性名也算）、storage.ts（本机存储）、LanguageProvider.tsx（<html lang>）。
+ *    后两个是"语言包结构"那一项的，逻辑已经在纯函数里，只剩这一两处，所以列进例外，只许用它们现在用的名字，不整个文件放开。
+ *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
+ *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
+ *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
+ * 8. 只有入口能导入 address.ts：openAddress、watchAddress 和 copyLink 默认读 window，拿得到这一班的种子，所以 src/ui、
+ *    src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入（结算页读种子，到那一项再加进 ADDRESS_IMPORTERS）。
  *
  * 和 tests/engine-purity.test.ts 一样把源码当文本读进来查，共用的去注释、找导入的函数和认中文的正则在 tests/helpers/source.ts。
  * 这些检查防的是无意中写进去的文字和依赖；故意绕开的写法（例如把中文写成转义序列）认不出，靠代码审查。
@@ -138,6 +153,8 @@ const WORLD_NAMES: readonly string[] = [
   'startShift',
   'shiftReducer',
   'screenProps',
+  // 读 world.seed：只给 App 和结算页，主界面拿不到种子。
+  'shiftLink',
 ];
 const WHOLE_MODULE = '整体导入';
 const DYNAMIC_LOAD = '动态导入';
@@ -183,6 +200,67 @@ function contentBypasses(path: string, source: string): string[] {
 /** 只读 View 的规定的例外：reducer 持有 World 和 State。 */
 const HOLDS_WORLD: readonly string[] = ['shift.ts'];
 
+/** 第 7 条查的名字（浏览器的全局对象和系统时间），按这个顺序报告。 */
+const BROWSER_GLOBALS: readonly string[] = [
+  'window',
+  'document',
+  'location',
+  'history',
+  'navigator',
+  'localStorage',
+  'sessionStorage',
+  'crypto',
+  'globalThis',
+  'Math.random',
+  'addEventListener',
+  'removeEventListener',
+  'self',
+  'onpopstate',
+  'onhashchange',
+  'Date',
+  'performance',
+];
+
+/** 名字的正则片段：Math.random 的点两边可以有空白和换行，别的名字原样。 */
+function globalPattern(name: string): string {
+  return name === 'Math.random' ? String.raw`Math\s*\.\s*random` : name;
+}
+
+/** 去掉注释以后，源码里按整个单词出现的浏览器全局对象（第 7 条），按 BROWSER_GLOBALS 的顺序。 */
+function browserGlobalsIn(source: string): string[] {
+  const code = stripComments(source);
+  return BROWSER_GLOBALS.filter((name) => new RegExp(String.raw`(?<![\w$])${globalPattern(name)}(?![\w$])`).test(code));
+}
+
+/**
+ * 第 7 条的例外名单：浏览器这一侧的胶水文件（按文件名），各自能用的名字，按 BROWSER_GLOBALS 的顺序，正好是它用到的那几个。
+ * 名单以外的 src/ui 文件和 App.tsx 一个都不能用。
+ */
+const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
+  'address.ts': ['window', 'location', 'history', 'navigator', 'crypto', 'addEventListener', 'removeEventListener'],
+  'storage.ts': ['localStorage', 'globalThis'],
+  'LanguageProvider.tsx': ['document'],
+};
+
+/** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
+function allowedGlobals(path: string): readonly string[] {
+  const name = fileName(path);
+  return Object.hasOwn(BROWSER_GLUE, name) ? (BROWSER_GLUE[name] ?? []) : [];
+}
+
+/** address.ts 去掉后缀以后的路径，写法同 resolveFrom（第 8 条）。 */
+const ADDRESS_MODULE = '../src/ui/address';
+/** 第 8 条的例外：能导入 address.ts 的文件，键和 ROOT_SOURCES 的一样。结算页读种子，到那一项再加。 */
+const ADDRESS_IMPORTERS: readonly string[] = ['../src/App.tsx', '../src/main.tsx'];
+
+/** path 的源码里导入 address.ts 的写法（第 8 条），按出现的顺序，写成导入时的模块名。 */
+function addressImportsIn(path: string, source: string): string[] {
+  return importedModules(source).filter((specifier) => {
+    const resolved = resolveFrom(path, specifier);
+    return resolved !== null && withoutExtension(resolved) === ADDRESS_MODULE;
+  });
+}
+
 describe('读到了源码', () => {
   it('界面、语言包和入口的文件都读到了，内容不是空的', () => {
     // 一个文件都没读到时，下面逐个文件的检查会空过，所以先确认读到了。
@@ -199,6 +277,9 @@ describe('读到了源码', () => {
         'LanguageProvider.tsx',
         'language.ts',
         'storage.ts',
+        'link.ts',
+        'address.ts',
+        'CopyLink.tsx',
       ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
@@ -296,6 +377,57 @@ describe('语言包的源码没有破折号和 emoji', () => {
   });
 });
 
+describe('浏览器的全局对象和系统时间只在胶水文件里', () => {
+  // src/ui 下的全部文件加上 App.tsx；main.tsx 是启动文件，不查。
+  const checked = Object.entries({ ...UI_SOURCES, ...ROOT_SOURCES }).filter(([path]) => fileName(path) !== 'main.tsx');
+
+  it('查的文件里有 App.tsx、主界面、复制链接和网址的纯函数，没有 main.tsx', () => {
+    expect(checked.map(([path]) => fileName(path))).toEqual(
+      expect.arrayContaining(['App.tsx', 'ShiftScreen.tsx', 'CopyLink.tsx', 'link.ts', 'shift.ts', 'address.ts']),
+    );
+    expect(checked.map(([path]) => fileName(path))).not.toContain('main.tsx');
+  });
+
+  it.each(checked)('%s：只用例外名单给它的名字（名单以外的文件一个都不用）', (path, source) => {
+    const allowed = allowedGlobals(path);
+    expect(browserGlobalsIn(source).filter((name) => !allowed.includes(name))).toEqual([]);
+  });
+
+  it('例外名单写的是对的文件和名字：每个胶水文件用到的正好是名单里的那几个；address.ts 确实有 window 和 crypto', () => {
+    for (const [name, allowed] of Object.entries(BROWSER_GLUE)) {
+      const entry = Object.entries(UI_SOURCES).find(([path]) => fileName(path) === name);
+      if (entry === undefined) throw new Error(`例外名单里的 ${name} 不在 src/ui 里`);
+      expect(browserGlobalsIn(entry[1]), name).toEqual(allowed);
+    }
+    expect(BROWSER_GLUE['address.ts']).toEqual(expect.arrayContaining(['window', 'crypto']));
+  });
+
+  it('只有 address.ts 用 crypto、挂监听器；谁都不用 Math.random，也不读系统时间', () => {
+    const users = (name: string): string[] =>
+      checked.filter(([, source]) => browserGlobalsIn(source).includes(name)).map(([path]) => fileName(path));
+    expect(users('crypto')).toEqual(['address.ts']);
+    expect(users('addEventListener')).toEqual(['address.ts']);
+    for (const name of ['Math.random', 'Date', 'performance', 'self', 'onpopstate', 'onhashchange']) expect(users(name), name).toEqual([]);
+  });
+});
+
+describe('只有入口能导入 address.ts', () => {
+  const files = Object.entries({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES });
+
+  it.each(files)('%s：入口以外不导入 address.ts', (path, source) => {
+    if (ADDRESS_IMPORTERS.includes(path)) return;
+    expect(addressImportsIn(path, source)).toEqual([]);
+  });
+
+  it('例外名单写的是对的文件：App.tsx 和 main.tsx 确实导入了 address.ts', () => {
+    for (const path of ADDRESS_IMPORTERS) {
+      const source = ROOT_SOURCES[path];
+      if (source === undefined) throw new Error(`例外名单里的 ${path} 没读到`);
+      expect(addressImportsIn(path, source), path).not.toEqual([]);
+    }
+  });
+});
+
 describe('检测函数自检', () => {
   it('JSX 里的字、字符串和模板字符串里的中文都会被抓到；注释和报错消息里的不算', () => {
     expect(uiTextIn('const a = <h1>任务单</h1>;')).toEqual(['任务单']);
@@ -323,6 +455,69 @@ describe('检测函数自检', () => {
     expect(dashesAndEmojiIn("const label = '\u{1F600}';")).toEqual(['\u{1F600}']);
     expect(dashesAndEmojiIn('for (let i = 9; i > 0; i--) {}\n// ----------\nconst a = 1 - 2;')).toEqual([]);
     expect(dashesAndEmojiIn('// 中文的标点：，、。不算')).toEqual([]);
+  });
+
+  it('浏览器的全局对象：整个单词的名字都会被抓到，Math.random 的点两边可以有空白；注释里的、更长的名字和带 $ 的不算', () => {
+    expect(browserGlobalsIn('const href = window.location.href;')).toEqual(['window', 'location']);
+    expect(browserGlobalsIn('void navigator.clipboard.writeText(text);')).toEqual(['navigator']);
+    expect(browserGlobalsIn('crypto.getRandomValues(words);')).toEqual(['crypto']);
+    expect(browserGlobalsIn('const r = Math .random();')).toEqual(['Math.random']);
+    expect(browserGlobalsIn('const r = Math\n  .\n  random();')).toEqual(['Math.random']);
+    expect(browserGlobalsIn('const h = globalThis.history;')).toEqual(['history', 'globalThis']);
+    expect(browserGlobalsIn('const s = sessionStorage; const l = localStorage; document.title = s;')).toEqual([
+      'document',
+      'localStorage',
+      'sessionStorage',
+    ]);
+    expect(browserGlobalsIn('host.history.pushState(null, "", url);')).toEqual(['history']);
+    expect(browserGlobalsIn('// window.location\n/* document */\nconst kept = 1;')).toEqual([]);
+    expect(browserGlobalsIn('const windows = historyLength + myLocation + $window + window$ + setDocumentLanguage;')).toEqual([]);
+    expect(browserGlobalsIn('const r = Math.randomInt; const s = MyMath.random;')).toEqual([]);
+  });
+
+  it('不经 window 直接挂监听器、self、onpopstate、onhashchange 和系统时间也会被抓到；更长的名字不算', () => {
+    expect(browserGlobalsIn("addEventListener('popstate', listener);")).toEqual(['addEventListener']);
+    expect(browserGlobalsIn("removeEventListener('popstate', listener);")).toEqual(['removeEventListener']);
+    expect(browserGlobalsIn('const where = self.location.href;')).toEqual(['location', 'self']);
+    expect(browserGlobalsIn('onpopstate = () => reopen(); onhashchange = reopen;')).toEqual(['onpopstate', 'onhashchange']);
+    expect(browserGlobalsIn('const now = Date.now(); const today = new Date();')).toEqual(['Date']);
+    expect(browserGlobalsIn('const t = performance.now();')).toEqual(['performance']);
+    expect(browserGlobalsIn('const a = updateDate + selfie + myself + DateLike + performanceMode + addEventListeners;')).toEqual([]);
+  });
+
+  it('去注释认得字符串：字符串里的 // 和 /* 不算注释，同一行后面的名字照样查得到；注释里的引号随注释去掉', () => {
+    expect(browserGlobalsIn("const base = 'https://example.test/'; const href = window.location.href;")).toEqual([
+      'window',
+      'location',
+    ]);
+    expect(browserGlobalsIn('const glob = "../src/ui/**/*.ts"; document.title = glob;')).toEqual(['document']);
+    expect(browserGlobalsIn('const t = `//${base}`; void navigator.onLine;')).toEqual(['navigator']);
+    expect(browserGlobalsIn("// don't use window here\nconst kept = 'it\\'s // fine'; history.back();")).toEqual(['history']);
+    expect(stripComments("const a = 'x // y'; // tail\nconst b = \"/* z */\"; /* block */ const c = `//`;")).toBe(
+      "const a = 'x // y'; \nconst b = \"/* z */\";   const c = `//`;",
+    );
+    expect(stripComments("/* it's */ const d = 1; // \"quoted\" and 'single'")).toBe('  const d = 1; ');
+  });
+
+  it('只有入口能导入 address.ts：界面和语言包的文件导入它（含 import type、带后缀、动态导入的字符串）都会被抓到；别的模块不算', () => {
+    expect(addressImportsIn('../src/ui/ShiftScreen.tsx', "import { copyLink } from './address';")).toEqual(['./address']);
+    expect(addressImportsIn('../src/ui/CopyLink.tsx', "import type { BrowserHost } from './address.ts';")).toEqual(['./address.ts']);
+    expect(addressImportsIn('../src/ui/rooms.ts', "const address = await import('./address');")).toEqual(['./address']);
+    expect(addressImportsIn('../src/content/zh/ui.ts', "import { newSeed } from '../../ui/address';")).toEqual(['../../ui/address']);
+    expect(addressImportsIn('../src/App.tsx', "import { copyLink } from './ui/address';")).toEqual(['./ui/address']);
+    expect(addressImportsIn('../src/ui/ShiftScreen.tsx', "import { linkHref } from './link';\nimport { useId } from 'react';")).toEqual([]);
+    expect(ADDRESS_IMPORTERS).not.toContain('../src/ui/ShiftScreen.tsx');
+  });
+
+  it('浏览器的全局对象：例外名单以外的文件一个都不能用，名单里的文件只能用给它的名字', () => {
+    expect(allowedGlobals('../src/ui/ShiftScreen.tsx')).toEqual([]);
+    expect(allowedGlobals('../src/App.tsx')).toEqual([]);
+    expect(allowedGlobals('../src/ui/toString')).toEqual([]);
+    expect(allowedGlobals('../src/ui/storage.ts')).toEqual(['localStorage', 'globalThis']);
+    const misuse = "const seed = Math.random().toString(36); const tag = document.title;";
+    expect(browserGlobalsIn(misuse).filter((name) => !allowedGlobals('../src/ui/LanguageProvider.tsx').includes(name))).toEqual([
+      'Math.random',
+    ]);
   });
 
   it('解析相对路径：../engine 从 src/ui 解析到 src/engine，./engine 从 src 也是；包名不解析', () => {
@@ -353,6 +548,7 @@ describe('检测函数自检', () => {
     expect(worldAccessIn("import { observe, type World } from '../engine';")).toEqual(['World', 'observe']);
     expect(worldAccessIn("import type { State as S } from '../engine';")).toEqual(['State']);
     expect(worldAccessIn("import { startShift } from './shift';")).toEqual(['startShift']);
+    expect(worldAccessIn("import { shiftLink, type ShiftLink } from './shift';")).toEqual(['shiftLink']);
     expect(worldAccessIn("import * as engine from '../engine';")).toEqual([WHOLE_MODULE]);
     expect(worldAccessIn("const engine = await import('../engine');")).toEqual([DYNAMIC_LOAD]);
     expect(worldAccessIn("const engine = require('../engine');")).toEqual([WHOLE_MODULE]);

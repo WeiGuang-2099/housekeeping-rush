@@ -1,6 +1,7 @@
 /**
  * 主界面的性质测试。班次进行中界面只读 View（docs/DESIGN.md 技术选型的"状态管理"）：App 经 src/ui/shift.ts 的
- * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样。
+ * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，另外只有一个复制链接的
+ * 回调（主界面不知道种子）。这里和 App 一样把这个回调传进去，画的就是 App 画的那一屏，页头的复制按钮也在比较之内。
  * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。
  *
  * 1. 不泄露：随机前缀结束后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（只改玩家到那时还不知道的
@@ -50,8 +51,13 @@ const PARAM_SETS: readonly (readonly [string, Params])[] = [
 
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
+/** 不做任何事的复制回调，App 传的是 address.ts 的 copyLink。 */
+const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
-/** App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作。wrap 给它套上外层（例如测试语言）。 */
+/**
+ * App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作，加上复制链接的回调。
+ * wrap 给它套上外层（例如测试语言）。
+ */
 function screenOf(
   world: World,
   state: State,
@@ -68,6 +74,7 @@ function screenOf(
         onSelect={ignore}
         onCancel={ignore}
         onConfirm={ignore}
+        onCopyLink={copyNothing}
       />,
     ),
   );
@@ -154,6 +161,8 @@ describe('主界面：不泄露', () => {
             const choices: readonly (Action | null)[] = [null, actions[index] ?? null, { type: 'service', room }];
             const selected = at(choices, index % choices.length);
             const html = screenOf(world, state, selected);
+            // 自检：页头的复制按钮确实画出来了，也在比较之内。
+            if (index === 0) expect(html).toContain('data-copy="link"');
             expect(screenOf(other, state, selected), `${state.minute} 分钟 ${JSON.stringify(selected)}`).toBe(html);
             if (html.includes('class="ts-desc"')) described++;
           }

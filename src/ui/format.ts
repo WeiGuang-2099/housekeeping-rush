@@ -1,11 +1,13 @@
 /**
- * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号，
- * 按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，文案表 t 由调用它的组件传进来
- * （组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了类型检查。
+ * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
+ * CopyLink.tsx 复制链接的结果，按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，
+ * 文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，
+ * 漏写一个就过不了类型检查。
  */
 
 import { isDescriptionId, type UiText } from '../content';
 import { toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
+import type { CopyStatus } from './CopyLink';
 import type { ActionPlan, DeadlineCheck } from './preview';
 import { justOpened, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
 
@@ -206,5 +208,17 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
       if (plan.forced) lines.push(text.forced(hardStop));
       return lines;
     }
+  }
+}
+
+/** 复制链接按钮旁边那一行字：平常为空，复制成功、失败各一句。 */
+export function copyNoteText(status: CopyStatus, t: UiText): string {
+  switch (status) {
+    case 'idle':
+      return '';
+    case 'copied':
+      return t.link.copied;
+    case 'failed':
+      return t.link.copyFailed;
   }
 }

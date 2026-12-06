@@ -15,7 +15,7 @@
  * 为什么要读源码：tsconfig 的 lib 含 DOM，类型检查拦不住引擎代码用 window、document；
  * 性质测试只把 Math.random 和 Date.now 换成会抛错的桩，拦不住 performance.now、new Date、crypto。
  * 这里把 src/engine 下的源码当文本读进来，去掉注释以后按单词查这些名字。
- * 字符串字面量不做特别处理：引擎源码里没有含这些名字或注释符号的字符串。
+ * 字符串字面量原样留着（去注释时跳过字符串，见 tests/helpers/source.ts），字符串里的这些名字照样算。
  * 这些检查防的是无意中写进去的依赖和 API；故意拼出来的加载（eval、new Worker 之类）认不出，靠代码审查。
  *
  * 策略（src/policies 下的源码，含子目录）做同样的禁用名字检查：策略也不依赖界面，能在 Node 里直接跑（硬约束 7），

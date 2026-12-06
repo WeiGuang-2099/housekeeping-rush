@@ -70,8 +70,10 @@ body {
 
 .shift-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 12px;
+  row-gap: 4px;
   margin-bottom: 8px;
 }
 
@@ -83,6 +85,58 @@ body {
 .shift-tier {
   color: var(--quiet);
   font-size: 14px;
+}
+
+/*
+ * 复制链接：页头右边的按钮。按钮下面那一行提示（role="status"，平常为空）绝对定位在按钮下方、靠右，不占布局：
+ * 提示出现、消失时按钮不挪，页头的高度也不变。提示可以折行，最宽到屏幕宽度减去两边的空白，不出现横向滚动；
+ * 它浮在时间轴上面，不接鼠标，不挡下面的东西。
+ */
+.copy-link {
+  position: relative;
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.copy-link-button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.copy-link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.copy-link-note {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: min(22em, calc(100vw - 32px));
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sheet);
+  box-shadow: 0 4px 12px rgba(43, 42, 40, 0.08);
+  color: var(--quiet);
+  line-height: 1.4;
+  text-align: right;
+  pointer-events: none;
+}
+
+/* 平常是空的：不画框（节点留着，读屏软件才会念出后来的变化）。 */
+.copy-link-note:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
 }
 
 .shift-body {

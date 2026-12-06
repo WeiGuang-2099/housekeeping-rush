@@ -10,9 +10,11 @@
  * 4. languageState：切换写存储、调 setCurrent；不认识的编号什么也不做；写不进存储也照样切换。
  * 5. 没套 Provider：中文，不能切换。
  * 6. Provider 开局的语言：存储里记着认识的语言就用它，否则用默认；渲染不写存储。
- * 7. 用测试语言画主界面的几种情形，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
+ * 7. 用测试语言画主界面的几种情形（页头带复制链接），以及复制链接的三种状态和 App，HTML 里一个中文字符都没有，
+ *    测试语言的标记确实出现了。
  * 8. 测试语言包的自检。
- * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()。LanguageProvider 的三行接线
+ * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性和读网址的接线在
+ *    tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
  *    （开局读存储、切换以后换 context 的值、<html lang> 跟着语言包、渲染时不写存储）照源码查；自检把几种写错的样子
  *    写进源码试过，都会被抓到。要在真的 DOM 里查切换，得加一个 DOM 测试环境的开发依赖，现在没加。
  */
@@ -38,7 +40,9 @@ import {
   type UiText,
 } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
+import { App } from '../src/App';
 import { initial, observe, type Action, type State, type World } from '../src/engine';
+import { CopyLinkView, type CopyStatus } from '../src/ui/CopyLink';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
@@ -367,8 +371,10 @@ describe('Provider 开局的语言', () => {
 
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
+/** 不做任何事的复制回调。 */
+const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
-/** 用测试语言画 world 这一刻的主界面，selected 是正在预览的动作。 */
+/** 用测试语言画 world 这一刻的主界面（和 App 一样带复制链接），selected 是正在预览的动作。 */
 function testScreen(world: World, state: State, selected: Action | null = null): string {
   return renderToStaticMarkup(
     inTestLanguage(
@@ -379,6 +385,7 @@ function testScreen(world: World, state: State, selected: Action | null = null):
         onSelect={ignore}
         onCancel={ignore}
         onConfirm={ignore}
+        onCopyLink={copyNothing}
       />,
     ),
   );
@@ -413,14 +420,33 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(chineseIn(testScreen(world, state, selected))).toEqual([]);
   });
 
-  it('测试语言的标记确实画出来了：游戏名、开门看到、房间描述、提示文字里的描述，免得空过', () => {
+  it('测试语言的标记确实画出来了：游戏名、复制链接、开门看到、房间描述、提示文字里的描述，免得空过', () => {
     const html = cases.map(([, state, selected]) => testScreen(world, state, selected)).join('\n');
-    for (const marker of ['[title]', '[tier.standard]', '[preview.opened 1207 [descriptions.', '[taskSheet.summary', '[illegal.']) {
+    const markers = ['[title]', '[tier.standard]', '[link.copy]', '[preview.opened 1207 [descriptions.', '[taskSheet.summary', '[illegal.'];
+    for (const marker of markers) {
       expect(html, marker).toContain(marker);
     }
     expect(testScreen(world, opened)).toContain(
       '<span class="ts-desc">[descriptions.stayover.business.normal.1.text]</span>',
     );
+  });
+});
+
+describe('复制链接和 App 也从 context 取字', () => {
+  it('复制链接的三种状态：一个中文字符都没有，按钮和说明的标记都在', () => {
+    const notes: Readonly<Record<CopyStatus, string>> = { idle: '', copied: '[link.copied]', failed: '[link.copyFailed]' };
+    for (const status of ['idle', 'copied', 'failed'] as const) {
+      const html = renderToStaticMarkup(inTestLanguage(<CopyLinkView status={status} onCopy={ignore} />));
+      expect(chineseIn(html), status).toEqual([]);
+      expect(html, status).toContain('[link.copy]');
+      expect(html, status).toContain(`<span class="copy-link-note" role="status">${notes[status]}</span>`);
+    }
+  });
+
+  it('App：用测试语言画出来一个中文字符都没有（种子是中文也只在网址里，主界面不画种子）', () => {
+    const html = renderToStaticMarkup(inTestLanguage(<App initialLink={{ seed: '小样 1', tier: 'weekend' }} />));
+    expect(chineseIn(html)).toEqual([]);
+    for (const marker of ['[title]', '[tier.weekend]', '[link.copy]']) expect(html, marker).toContain(marker);
   });
 });
 
@@ -522,9 +548,9 @@ function providerWiringProblems(source: string): string[] {
 }
 
 describe('入口的接线', () => {
-  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()', () => {
+  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性在 tests/ui-app.test.tsx 查）', () => {
     expect(stripComments(mainSource)).toMatch(
-      /<LanguageProvider\s+store=\{\s*browserStore\(\)\s*\}\s*>\s*<App\s*\/>\s*<\/LanguageProvider>/,
+      /<LanguageProvider\s+store=\{\s*browserStore\(\)\s*\}\s*>\s*<App\b[^<>]*\/>\s*<\/LanguageProvider>/,
     );
   });
 
