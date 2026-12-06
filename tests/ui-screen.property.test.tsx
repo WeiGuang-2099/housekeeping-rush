@@ -1,29 +1,45 @@
 /**
  * 主界面的性质测试。班次进行中界面只读 View（docs/DESIGN.md 技术选型的"状态管理"）：App 经 src/ui/shift.ts 的
  * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样。
+ * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。
  *
  * 1. 不泄露：随机前缀结束后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（只改玩家到那时还不知道的
- *    隐藏信息，种子也换掉）。前缀的每一步，两个世界经 screenProps 画出的主界面逐字相同。每一步轮流预览三种情形之一：
- *    不预览；预览这一步接下来真的做的动作；预览去随机一间房打扫（合法不合法都有，含客人可能在的续住房）。主界面、预览或
- *    screenProps 哪天读了 World、State 或种子，画出来的东西就会随隐藏信息变。三档和 ODD_PARAMS 都跑。
+ *    隐藏信息，含没开门房间的描述编号，种子也换掉）。前缀的每一步，两个世界经 screenProps 画出的主界面逐字相同。
+ *    每一步轮流预览三种情形之一：不预览；预览这一步接下来真的做的动作；预览去随机一间房打扫（合法不合法都有，
+ *    含客人可能在的续住房）。主界面、预览或 screenProps 哪天读了 World、State 或种子，画出来的东西就会随隐藏信息变。
+ *    三档和 ODD_PARAMS 都跑。自检确认有画出房间描述的步，描述的比较没有空过。
  *    预览本身对每个探测动作的不泄露在 tests/ui-preview.property.test.ts 里逐一查，这里查画出来的整屏。
  * 2. 画得出来：随机合法序列的每个状态（含开工和班次结束后）都画得出来，不抛错，预览的是这一步接下来的动作
  *    （班次结束后没有，就不预览）。每间房在平面图上一个方块、在任务单上一行，布草车的实心格数等于 View 的 cart。
+ *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
+ *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。每个状态另画一次不预览时（没选动作，
+ *    或者取消了预览）的动作栏：最后一条日志是开门的打扫时，开门看到是那一间的房号和它自己的正文，别的时候没有。
+ *    自检确认开门看到画出来过，也有两间以上的房间同时显示着描述。
+ * 3. 测试语言：用测试语言包（tests/helpers/language.tsx 的 inTestLanguage）画随机合法序列的每个状态，一个中文字符都没有：
+ *    组件的字都取自 context 里的当前语言。
  *
- * 渲染比引擎慢，所以班次数比引擎的性质测试少（RUNS 的五分之一），前缀的步数也短一些，每一步只画一种预览。
+ * 渲染比引擎慢，所以班次数比引擎的性质测试少（RUNS 的五分之一，测试语言再减半），前缀的步数也短一些，每一步只画一种预览
+ * （画得出来另画一次不预览时的动作栏，只画动作栏，不再画整屏）。
  */
 
 import fc from 'fast-check';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { generate, observe, PARAMS, type Action, type Params, type State, type World } from '../src/engine';
+import { GENERAL_POOL, isDescriptionId } from '../src/content';
+import { zhUi } from '../src/content/zh/ui';
+import { generate, observe, PARAMS, type Action, type Params, type RoomView, type State, type View, type World } from '../src/engine';
+import { ActionBar } from '../src/ui/ActionBar';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { screenProps } from '../src/ui/shift';
 import { hideDifferently } from './helpers/hidden';
+import { inTestLanguage } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
 import { at, lastOf, picksArb, playShift, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
+import { chineseIn } from './helpers/source';
 
 const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
+const TEST_LANGUAGE_RUNS = Math.max(1, Math.floor(UI_RUNS / 2));
 const prefixArb = fc.nat({ max: 60 });
 const noiseArb = fc.array(fc.nat(), { minLength: 1, maxLength: 64 });
 
@@ -35,18 +51,36 @@ const PARAM_SETS: readonly (readonly [string, Params])[] = [
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
 
-/** App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作。 */
-function screenOf(world: World, state: State, selected: Action | null): string {
+/** App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作。wrap 给它套上外层（例如测试语言）。 */
+function screenOf(
+  world: World,
+  state: State,
+  selected: Action | null,
+  wrap: (screen: ReactElement) => ReactElement = (screen) => screen,
+): string {
   const props = screenProps({ world, state, selected });
   return renderToStaticMarkup(
-    <ShiftScreen
-      view={props.view}
-      params={props.params}
-      selected={props.selected}
-      onSelect={ignore}
-      onCancel={ignore}
-      onConfirm={ignore}
-    />,
+    wrap(
+      <ShiftScreen
+        view={props.view}
+        params={props.params}
+        selected={props.selected}
+        onSelect={ignore}
+        onCancel={ignore}
+        onConfirm={ignore}
+      />,
+    ),
+  );
+}
+
+/**
+ * 不预览时（没选动作，或者取消了预览）的动作栏，props 同样经 screenProps 拿。主界面在没有预览时交给动作栏的就是这几样
+ * （ShiftScreen 的 preview 为 null）；只画动作栏，省掉再画一遍整屏。
+ */
+function idleBarOf(world: World, state: State): string {
+  const props = screenProps({ world, state, selected: null });
+  return renderToStaticMarkup(
+    <ActionBar view={props.view} params={props.params} preview={null} onSelect={ignore} onCancel={ignore} onConfirm={ignore} />,
   );
 }
 
@@ -54,13 +88,63 @@ function count(html: string, pattern: RegExp): number {
   return [...html.matchAll(pattern)].length;
 }
 
+/** 换回 React 转义过的几个字符，得到画出来的字。 */
+function unescapeHtml(html: string): string {
+  return html
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/** pattern 每一处匹配的第一个分组（房号）到第二个分组的对照。 */
+function byRoom(html: string, pattern: RegExp): Map<number, string> {
+  const found = new Map<number, string>();
+  for (const match of html.matchAll(pattern)) {
+    const [, id, body] = match;
+    if (id === undefined || body === undefined) throw new Error(`${String(pattern)} 少了分组`);
+    found.set(Number(id), body);
+  }
+  return found;
+}
+
+/** pattern 每一处匹配的第一个分组，换回转义过的字符。 */
+function texts(html: string, pattern: RegExp): string[] {
+  return [...html.matchAll(pattern)].map((match) => unescapeHtml(match[1] ?? ''));
+}
+
+/** 任务单的每一行，平面图每个方块的提示文字，任务单一行里的描述，动作栏的开门看到。 */
+const ROW = /<tr[^>]*\bdata-room="(\d+)"[^>]*>([\s\S]*?)<\/tr>/g;
+const TITLE = /<g class="fp-room[^"]*" data-room="(\d+)"[^>]*><title>([\s\S]*?)<\/title>/g;
+const DESCRIPTION = /<span class="ts-desc">([\s\S]*?)<\/span>/g;
+const OPENED = /<p class="ab-opened">([\s\S]*?)<\/p>/g;
+
+/** 这间房该显示的描述正文：View 里的编号换成中文正文，开门前（编号为 null）是 null。按目录直接取，不经界面的函数。 */
+function descriptionOf(room: RoomView): string | null {
+  const id = room.descriptionId;
+  if (id === null) return null;
+  if (!isDescriptionId(id)) throw new Error(`${room.id} 的描述编号 ${id} 不在目录里`);
+  return zhUi.descriptions[id].text;
+}
+
+/** 刚开过门的房间：最后一条日志是开门的打扫（做完，或者做到 17:00 截断）时就是那一间，否则没有。照规则直接推，不用 rooms.ts。 */
+function lastOpened(view: View): RoomView | null {
+  const outcome = view.log[view.log.length - 1]?.outcome;
+  if (outcome === undefined || (outcome.type !== 'cleaned' && outcome.type !== 'interrupted')) return null;
+  const id = outcome.room;
+  return view.rooms.find((room) => room.id === id) ?? null;
+}
+
 describe('主界面：不泄露', () => {
   it.each(PARAM_SETS)(
     '%s：只差还不知道的隐藏信息、种子也不同的两个世界，前缀的每一步画出的主界面逐字相同',
     (_name, params) => {
+      // 自检：所有运行里画出过房间描述的步数，免得描述从没出现，比较空过。
+      let described = 0;
       fc.assert(
         fc.property(seedArb, picksArb, prefixArb, noiseArb, (seed, picks, prefixLength, noise) => {
-          const world = generate(seed, params);
+          const world = generate(seed, params, GENERAL_POOL);
           const { states, actions } = playShift(world, picks, prefixLength);
           const other = hideDifferently(world, lastOf(states), noise);
           expect(other.seed).not.toBe(world.seed);
@@ -69,13 +153,14 @@ describe('主界面：不泄露', () => {
             const room = at(world.rooms, at(picks, index % picks.length) % world.rooms.length).id;
             const choices: readonly (Action | null)[] = [null, actions[index] ?? null, { type: 'service', room }];
             const selected = at(choices, index % choices.length);
-            expect(screenOf(other, state, selected), `${state.minute} 分钟 ${JSON.stringify(selected)}`).toBe(
-              screenOf(world, state, selected),
-            );
+            const html = screenOf(world, state, selected);
+            expect(screenOf(other, state, selected), `${state.minute} 分钟 ${JSON.stringify(selected)}`).toBe(html);
+            if (html.includes('class="ts-desc"')) described++;
           }
         }),
         { numRuns: UI_RUNS },
       );
+      expect(described).toBeGreaterThan(0);
     },
     TIMEOUT,
   );
@@ -83,11 +168,14 @@ describe('主界面：不泄露', () => {
 
 describe('主界面：画得出来', () => {
   it.each(PARAM_SETS)(
-    '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart',
+    '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart，描述逐间是这间房自己的，不预览时开门看到的是刚开门那一间',
     (_name, params) => {
+      // 自检：开门看到确实画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
+      let opened = 0;
+      let crowded = 0;
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generate(seed, params);
+          const world = generate(seed, params, GENERAL_POOL);
           const { states, actions } = playShift(world, picks);
           expect(lastOf(states).ended).not.toBeNull();
           for (const [index, state] of states.entries()) {
@@ -96,9 +184,64 @@ describe('主界面：画得出来', () => {
             expect(count(html, /<g class="fp-room /g)).toBe(view.rooms.length);
             expect(count(html, /<tr /g)).toBe(view.rooms.length);
             expect(count(html, /class="cart-cell is-full(?: is-use)?"/g)).toBe(view.cart);
+
+            // 描述逐间核对：任务单那一行和方块的提示文字写的是这间房自己的正文；没开过门的那一行没有描述，提示文字不换行。
+            const rows = byRoom(html, ROW);
+            const titles = byRoom(html, TITLE);
+            let described = 0;
+            for (const room of view.rooms) {
+              const label = `${state.minute} 分钟 ${room.id}`;
+              const row = rows.get(room.id);
+              const title = titles.get(room.id);
+              if (row === undefined || title === undefined) throw new Error(`${label}：任务单或平面图上没有这间房`);
+              const text = descriptionOf(room);
+              expect(texts(row, DESCRIPTION), label).toEqual(text === null ? [] : [text]);
+              if (text === null) {
+                expect(title, label).not.toContain('\n');
+              } else {
+                expect(unescapeHtml(title), label).toContain(text);
+                described++;
+              }
+            }
+            if (described >= 2) crowded++;
+
+            // 不预览时（没选动作，或者取消了预览）动作栏的开门看到：最后一条日志是开门的打扫时，是那一间的房号和它自己的正文。
+            const idle = texts(idleBarOf(world, state), OPENED);
+            const openedRoom = lastOpened(view);
+            const openedText = openedRoom === null ? null : descriptionOf(openedRoom);
+            if (openedRoom === null || openedText === null) {
+              expect(idle, `${state.minute} 分钟`).toEqual([]);
+            } else {
+              expect(idle, `${state.minute} 分钟`).toEqual([zhUi.preview.opened(openedRoom.id, openedText)]);
+              expect(idle[0], `${state.minute} 分钟`).toContain(String(openedRoom.id));
+              expect(idle[0], `${state.minute} 分钟`).toContain(openedText);
+              opened++;
+            }
           }
         }),
         { numRuns: UI_RUNS },
+      );
+      expect(opened).toBeGreaterThan(0);
+      expect(crowded).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+});
+
+describe('主界面：测试语言', () => {
+  it.each(PARAM_SETS)(
+    '%s：用测试语言包画随机合法序列的每个状态（预览接下来的动作），一个中文字符都没有',
+    (_name, params) => {
+      fc.assert(
+        fc.property(seedArb, picksArb, (seed, picks) => {
+          const world = generate(seed, params, GENERAL_POOL);
+          const { states, actions } = playShift(world, picks);
+          for (const [index, state] of states.entries()) {
+            const html = screenOf(world, state, actions[index] ?? null, inTestLanguage);
+            expect(chineseIn(html), `${state.minute} 分钟`).toEqual([]);
+          }
+        }),
+        { numRuns: TEST_LANGUAGE_RUNS },
       );
     },
     TIMEOUT,

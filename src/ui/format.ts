@@ -1,13 +1,13 @@
 /**
- * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览，按编号从语言包取文案，
- * 时刻用 clock.ts 换成钟点。不是组件，不调用 useText，文案表由调用它的组件传进来。
- * 每个 switch 都列全编号，漏写一个就过不了类型检查。
+ * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号，
+ * 按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，文案表 t 由调用它的组件传进来
+ * （组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了类型检查。
  */
 
-import type { UiText } from '../content';
+import { isDescriptionId, type UiText } from '../content';
 import { toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
 import type { ActionPlan, DeadlineCheck } from './preview';
-import type { RoomFact, RoomInfo, RoomTag } from './rooms';
+import { justOpened, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
 
 /** 一条已知信息的文字，任务单和平面图的提示文字共用。 */
 export function factText(fact: RoomFact, t: UiText): string {
@@ -55,7 +55,7 @@ export function tagText(tag: RoomTag, t: UiText): string {
   }
 }
 
-/** 一间房的完整说明：房号、房型、线索和全部已知信息，平面图上鼠标停在房间方块上时显示。 */
+/** 一间房的完整说明：房号、房型、线索和全部已知信息，开过门的再加上房间描述，平面图上鼠标停在房间方块上时显示。 */
 export function roomSummary(info: RoomInfo, t: UiText): string {
   const { room } = info;
   return t.taskSheet.summary(
@@ -63,7 +63,27 @@ export function roomSummary(info: RoomInfo, t: UiText): string {
     t.kind[room.kind],
     t.clue[room.clue],
     info.facts.map((fact) => factText(fact, t)),
+    descriptionText(room.descriptionId, t),
   );
+}
+
+/**
+ * 房间描述的正文：View 里的编号（开门前是 null）换成语言包里的那一条。null 给 null；描述目录里没有的编号也给 null，
+ * 不把编号本身当正文显示。
+ */
+export function descriptionText(id: string | null, t: UiText): string | null {
+  return id !== null && isDescriptionId(id) ? t.descriptions[id].text : null;
+}
+
+/**
+ * 动作栏没选动作时写的"开门看到"：上一个动作开门打扫了一间有描述的房间（rooms.ts 的 justOpened）时，
+ * 写房号和描述；否则为 null。
+ */
+export function openedText(view: View, t: UiText): string | null {
+  const room = justOpened(view);
+  if (room === null) return null;
+  const description = descriptionText(room.descriptionId, t);
+  return description === null ? null : t.preview.opened(room.id, description);
 }
 
 /** 非法动作的原因写成一句话：按编号取语言包里的句子，原因里的时刻换成钟点。 */

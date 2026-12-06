@@ -6,7 +6,9 @@
  *    World、State 这些名字，tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。
  *    结算和回放读 World，到那几项再加。
  * 2. 消息（docs/DESIGN.md 核心循环的第 2 步）：
- *    - start：按种子和难度档开一班（generate 加 initial），没有预览。
+ *    - start：按种子和难度档开一班（generate 加 initial），没有预览。generate 带上通用内容包（src/content 的 GENERAL_POOL），
+ *      每间房按标签挑一条房间描述，开门以后界面显示；同一个种子挑到的描述也相同，"再玩这一局"走这里，描述和上一局相同。
+ *      批量模拟器不带目录，规则也不读描述，所以成绩一样。
  *    - select：预览一个动作。只记下动作，不改动班次的状态；预览的内容由界面按 View 和 params 算（preview.ts）。
  *      再选一个就换成新的，合法不合法都能选，不合法的在预览里写出原因。
  *    - cancel：取消预览，班次的状态不变。
@@ -18,6 +20,7 @@
  *    同样的种子、难度档和消息序列得到同样的状态（React 的严格模式会把 reducer 调两次，结果相同）。
  */
 
+import { GENERAL_POOL } from '../content';
 import {
   apply,
   generate,
@@ -58,9 +61,9 @@ export interface ScreenData extends ScreenProps {
   readonly selected: Action | null;
 }
 
-/** 按种子和难度档开一班：开工时的状态，没有预览。 */
+/** 按种子和难度档开一班：带通用内容包生成世界，开工时的状态，没有预览。 */
 export function startShift(seed: string, tier: Tier): ShiftModel {
-  const world = generate(seed, PARAMS[tier]);
+  const world = generate(seed, PARAMS[tier], GENERAL_POOL);
   return { world, state: initial(world), selected: null };
 }
 

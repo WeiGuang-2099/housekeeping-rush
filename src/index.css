@@ -473,6 +473,18 @@ body {
   color: var(--faint);
 }
 
+/* 房间描述：开过门以后在已知信息下面另起一行。做完的那几行淡一档，但还读得清。 */
+.ts-desc {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.ts-row.in-done .ts-desc {
+  color: var(--quiet);
+}
+
 /* 布草车 */
 
 .cart {
@@ -631,6 +643,17 @@ body {
   font-size: 14px;
 }
 
+/* 开门看到：没选动作时写在提示的上面，后面的提示或原因紧贴着它。 */
+.ab-opened {
+  margin: 10px 0 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.ab-opened + .ab-hint {
+  margin-top: 2px;
+}
+
 .ab-head {
   display: flex;
   flex-wrap: wrap;
@@ -766,7 +789,8 @@ body {
 
   .ab-lines,
   .ab-cannot,
-  .ab-hint {
+  .ab-hint,
+  .ab-opened {
     font-size: 13px;
   }
 

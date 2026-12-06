@@ -1,16 +1,33 @@
 /**
- * 语言包里界面文字的形状（硬约束 8：界面文字放语言包，不写死在组件里）。
+ * 语言包的形状（硬约束 8：界面文字放语言包，不写死在组件里）。
  *
- * 1. 现在只有中文（zh/ui.ts）。组件一律经 useText()（index.ts）取文案，不用 React context，也不切换语言；
- *    以后"语言包结构"那一项加语言切换时只改 useText 的实现，不用搬文件（2026-11-25 用户定）。房间描述的格式留到阶段 3。
+ * 1. 一种语言是一个 LanguagePack：界面文字 UiText（含房间描述的正文），加上写进 <html lang> 的语言标签。
+ *    现在只有中文（zh/），注册表在 languages.ts；组件经 useText()（context.ts，从 index.ts 转出）取当前语言的 UiText。
+ *    阶段 3 加英文时照 zh/ 写一个 en/，在 languages.ts 注册，这里的类型逐个键提示漏写的文字。
  * 2. 按引擎的编号写映射类型：难度档、房型、线索、脏乱档位各是"编号到文字"的 Record，语言包漏写一项类型检查就报错。
  *    界面自己的编号（房间的状态、任务单上的已知信息）由组件逐个编号取文案，switch 漏写一个编号同样过不了类型检查。
+ *    房间描述按描述目录（descriptions.ts）的编号写成 Record，哪种语言漏写一条同样过不了类型检查。
  * 3. 要带数据的句子写成函数，参数是排好版的字符串和数字：钟点由界面用 clock.ts 换好再传进来，
  *    语言包里不算时间，不读 View，也不读 params。
- * 4. 只从引擎的对外入口导入类型，不导入 React，也不导入界面（tests/ui-boundary.test.ts 检查）。
+ * 4. 只从引擎的对外入口和语言包自己的文件导入类型，不导入 React，也不导入界面（tests/ui-boundary.test.ts 检查；
+ *    src/content 里只有 context.ts 导入 React）。
  */
 
 import type { Clue, IllegalReasonCode, MessLevel, RoomId, RoomKind, Tier } from '../engine';
+import type { DescriptionId } from './descriptions';
+
+/** 一种语言：界面文字（含房间描述），加上写进 <html lang> 的语言标签。 */
+export interface LanguagePack {
+  /** <html lang> 的语言标签，中文是 zh-CN。 */
+  readonly htmlLang: string;
+  readonly ui: UiText;
+}
+
+/** 一条房间描述的正文。draft 为 true 的是草稿，以后逐条改写（界面不读这个标记）。 */
+export interface DescriptionText {
+  readonly text: string;
+  readonly draft: boolean;
+}
 
 /** 一种语言的全部界面文字。 */
 export interface UiText {
@@ -35,6 +52,8 @@ export interface UiText {
   readonly actions: ActionsText;
   readonly preview: PreviewText;
   readonly illegal: IllegalText;
+  /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
+  readonly descriptions: Readonly<Record<DescriptionId, DescriptionText>>;
 }
 
 /** 五个动作按钮（打扫是点房间）。 */
@@ -57,6 +76,8 @@ export interface PreviewText {
   readonly label: string;
   /** 还没选动作时的提示。 */
   readonly hint: string;
+  /** 还没选动作、上一个动作开门打扫了一间房时，写在提示的位置上：开门看到的房间描述。 */
+  readonly opened: (room: RoomId, description: string) => string;
   /** 班次已经结束（还完车）。clock 是还完车的时刻。 */
   readonly ended: (clock: string) => string;
   /** 各个动作的标题。 */
@@ -207,8 +228,17 @@ export interface TaskSheetText {
   readonly mess: (mess: string, minutes: number) => string;
   readonly workDone: (done: number, total: number) => string;
   readonly done: (clock: string) => string;
-  /** 一间房的完整说明，平面图上鼠标停在房间方块上时显示。facts 是排好的已知信息。 */
-  readonly summary: (room: RoomId, kind: string, clue: string, facts: readonly string[]) => string;
+  /**
+   * 一间房的完整说明，平面图上鼠标停在房间方块上时显示。facts 是排好的已知信息；
+   * description 是开门看到的房间描述，没开过门（或者没有描述）为 null。
+   */
+  readonly summary: (
+    room: RoomId,
+    kind: string,
+    clue: string,
+    facts: readonly string[],
+    description: string | null,
+  ) => string;
   /** 能点的房号按钮的无障碍名称：点了预览去这间房打扫。 */
   readonly pick: (room: RoomId) => string;
 }

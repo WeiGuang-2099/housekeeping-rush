@@ -1,8 +1,8 @@
 /**
  * 生成一个班次的世界：把全部隐藏信息一次掷好（docs/DESIGN.md，"隐藏信息与线索"）。
  *
- * 这是引擎里唯一使用随机数的地方。同一个种子加同一份 params，生成的世界永远相同，
- * 玩家的动作影响不到这里。
+ * 这是引擎里唯一使用随机数的地方。同一个种子、同一份 params 和同一份描述目录，生成的世界永远相同；
+ * 不带目录时描述都是 null。玩家的动作影响不到这里。
  *
  * 几处约定：
  *
@@ -17,9 +17,9 @@
  * 2. 开工前就已退房、或客人开工前已出门的房间，availableFrom 记为 params.shift.beforeStart。
  *    它是负数，具体取值不影响玩法。时间窗都不早于开工，所以 availableFrom 小于 0 就等于"开工前"。
  *
- * 3. 子随机流。每间房的每一项各用一条随机流，种子是 `${seed}:room:${房号}:${用途}`；
- *    房型分配用 `${seed}:kinds`，贵宾用 `${seed}:vip`。好处有两个：
- *    以后加新的随机项（阶段 2 的事件、阶段 3 的房间描述）各用新的流，已有种子生成的房间不变；
+ * 3. 子随机流。每间房的每一项各用一条随机流，种子是 `${seed}:room:${房号}:${用途}`，用途有 clue、mess、available、
+ *    dndLift 和 description（房间描述，见第 5 条）；房型分配用 `${seed}:kinds`，贵宾用 `${seed}:vip`。好处有两个：
+ *    以后加新的随机项（阶段 2 的事件）各用新的流，已有种子生成的房间不变，加描述时就是这样，别的隐藏信息逐字不变；
  *    调一个概率时只有受它影响的那一项会变，比如提高摘牌概率，原来摘牌的房间仍在同一时刻摘牌。
  *    批量模拟对比两组参数时，差异来自参数本身，而不是整个世界被重新掷了一遍。
  *
@@ -28,13 +28,33 @@
  *    这样"贵宾数量等于时限个数"和"贵宾不是延迟退房"两条都不破例。
  *    按现在的参数（6 间退房房，各有一成延迟退房），周末档（3 个贵宾）约每 790 个世界补一次，
  *    标准档和紧档（2 个贵宾）约每 18000 个世界一次。周末档延迟退房的实际比例因此比 params 低约万分之二。
+ *
+ * 5. 房间描述。描述目录（descriptions，内容在 src/content/descriptions.ts）是随版本发布的公开内容，由调用方传进来，
+ *    引擎只认识 DescriptionEntry 的形状；不传就是空目录，描述都是 null，结果和没有这一项时逐字相同（模拟器就不传）。
+ *    别的隐藏信息全部掷完以后，每间房按房型（请勿打扰房摘牌后按续住房处理，用续住的描述）、线索、脏乱档位，
+ *    在目录里找标签相同的条目，保持目录里的顺序，用这间房自己的随机流 `room:房号:description` 等概率挑一条；
+ *    没有相符的条目就是 null。一间房的编号只由它的房型和线索（公开）、脏乱档位（和描述同一刻揭晓）、目录（公开）
+ *    和它自己的随机流决定，不看别的房间，所以开门看到的描述不比脏乱档位多透露任何东西。
+ *    不去重，同一班里两间标签相同的房间可能拿到同一条：按"本班已经用过的不再用"去重，开门看到的描述就会受
+ *    别的、还没开门的房间的脏乱影响，等于泄露隐藏信息。目录里有空的或重复的编号时报错。
  */
 
 import { allRooms, placeOf } from './layout';
 import type { MessDistribution, Params } from './params';
 import { createRng, type Rng } from './rng';
 import { cleanMinutes } from './rules';
-import type { DepartureClue, MessLevel, Minute, RoomId, RoomKind, RoomTruth, StayClue, World } from './types';
+import type {
+  DepartureClue,
+  DescriptionEntry,
+  DescriptionKind,
+  MessLevel,
+  Minute,
+  RoomId,
+  RoomKind,
+  RoomTruth,
+  StayClue,
+  World,
+} from './types';
 
 /**
  * 抽取时的固定顺序。顺序决定随机数映射到哪个结果，所以写死在这里，不依赖 params 里对象键的顺序。
@@ -51,10 +71,14 @@ const CHECKOUT_SEGMENTS = ['beforeStart', 'early', 'late', 'lateCheckout'] as co
 /** 不含延迟退房的三段，补足贵宾候选时用。 */
 const ON_TIME_SEGMENTS = ['beforeStart', 'early', 'late'] as const satisfies readonly CheckoutSegment[];
 
-/** 按 params 生成一个班次的世界。rooms 按楼层顺序（allRooms 的顺序）排列。规则见文件开头的注释。 */
-export function generate(seed: string, params: Params): World {
+/**
+ * 按 params 生成一个班次的世界。rooms 按楼层顺序（allRooms 的顺序）排列。descriptions 是描述目录，
+ * 不给就是空目录，描述都是 null。规则见文件开头的注释。
+ */
+export function generate(seed: string, params: Params, descriptions: readonly DescriptionEntry[] = []): World {
   const ids = allRooms(params);
   checkParams(params, ids.length);
+  checkDescriptions(descriptions);
 
   const stream = (purpose: string): Rng => createRng(`${seed}:${purpose}`);
 
@@ -67,7 +91,8 @@ export function generate(seed: string, params: Params): World {
   });
 
   const vipRng = stream('vip');
-  const rooms = assignVipDeadlines(ensureVipCandidates(drawn, params, vipRng), params, vipRng);
+  const withVips = assignVipDeadlines(ensureVipCandidates(drawn, params, vipRng), params, vipRng);
+  const rooms = describeRooms(withVips, descriptions, stream);
 
   // 事件在阶段 2 加入，用自己的随机流掷。
   return { seed, params, rooms, events: [] };
@@ -92,6 +117,15 @@ function checkParams(params: Params, roomCount: number): void {
   }
 }
 
+/** 描述目录里有空的或重复的编号时直接报错：编号要能唯一认出一条描述。 */
+function checkDescriptions(descriptions: readonly DescriptionEntry[]): void {
+  const seen = new Set<string>();
+  for (const { id } of descriptions) {
+    if (id === '' || seen.has(id)) throw new Error(`generate: 描述目录里有空的或重复的编号 ${JSON.stringify(id)}`);
+    seen.add(id);
+  }
+}
+
 /** 按 mix 排好的房型，打乱后按楼层顺序分给各个房间。 */
 function kindPool(mix: Params['mix']): RoomKind[] {
   return [
@@ -101,7 +135,7 @@ function kindPool(mix: Params['mix']): RoomKind[] {
   ];
 }
 
-/** 一间房除贵宾以外的隐藏信息。aspect 是用途名，每个用途一条随机流。 */
+/** 一间房除贵宾和描述以外的隐藏信息，描述先写 null（describeRooms 最后再挑）。aspect 是用途名，每个用途一条随机流。 */
 function drawRoom(id: RoomId, kind: RoomKind, params: Params, stream: (aspect: string) => Rng): RoomTruth {
   const place = placeOf(id, params);
 
@@ -218,4 +252,24 @@ function assignVipDeadlines(rooms: RoomTruth[], params: Params, rng: Rng): RoomT
     deadlineOf.set(id, deadline);
   }
   return rooms.map((room) => ({ ...room, vipDeadline: deadlineOf.get(room.id) ?? null }));
+}
+
+/**
+ * 给每间房挑描述（见文件开头第 5 条）：目录里标签和这间房相符的条目，按目录的顺序，用这间房自己的随机流等概率挑一条；
+ * 没有相符的条目就留着 null。目录为空时原样返回。
+ */
+function describeRooms(
+  rooms: RoomTruth[],
+  descriptions: readonly DescriptionEntry[],
+  stream: (purpose: string) => Rng,
+): RoomTruth[] {
+  if (descriptions.length === 0) return rooms;
+  return rooms.map((room) => {
+    const kind: DescriptionKind = room.kind === 'departure' ? 'departure' : 'stayover';
+    const candidates = descriptions.filter(
+      (entry) => entry.kind === kind && entry.clue === room.clue && entry.mess === room.mess,
+    );
+    if (candidates.length === 0) return room;
+    return { ...room, descriptionId: stream(`room:${room.id}:description`).pick(candidates).id };
+  });
 }

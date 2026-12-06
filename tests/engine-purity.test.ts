@@ -9,6 +9,8 @@
  * 带插值的模板字符串），记一个不在白名单里的占位名，同样判失败。require(...) 也按导入算，包括只引入类型的
  * import type X = require(...)。recall.ts 同样用白名单，只导入 types.ts、params.ts（参数的类型）和 layout.ts：
  * 它只从 View 和 params 推出关键事实，用得着的只有几何，用不着规则和生成器。
+ * 还有一条：src/engine 下的文件只导入同一目录的模块（模块名以 ./ 开头，不含 ..）。防的是 generate 为了省事直接导入
+ * '../content' 的描述目录：src/content 经 context.ts 连着 React，硬约束 7 不许引擎依赖它；描述目录由调用方传给 generate。
  *
  * 为什么要读源码：tsconfig 的 lib 含 DOM，类型检查拦不住引擎代码用 window、document；
  * 性质测试只把 Math.random 和 Date.now 换成会抛错的桩，拦不住 performance.now、new Date、crypto。
@@ -109,6 +111,14 @@ function notAllowedInRecall(modules: readonly string[]): string[] {
   return modules.filter((name) => !RECALL_IMPORTS.includes(name));
 }
 
+/**
+ * 引擎的文件导入的、不在 src/engine 这一层目录里的模块名，按出现的顺序：不以 ./ 开头的（包名、上一层目录、
+ * 看不出模块名的动态导入），以及路径里含 .. 的（'./../content' 这类绕回上一层的写法）。
+ */
+function outsideEngineDir(modules: readonly string[]): string[] {
+  return modules.filter((name) => !name.startsWith('./') || name.includes('..'));
+}
+
 /** policyViolations 查的四种写法，也是它们在结果里的顺序。 */
 const IMPORTS_GENERATE = '导入 generate';
 const WHOLE_MODULE = '整体导入';
@@ -182,6 +192,15 @@ describe('引擎源码：依赖方向', () => {
     // 先确认确实找到了导入（recall.ts 要从 layout.ts 导入 walkPath），免得一个都没找到时空过。
     expect(modules).toContain('./layout');
     expect(notAllowedInRecall(modules)).toEqual([]);
+  });
+
+  it.each(Object.entries(SOURCES))('%s：只导入 src/engine 这一层目录里的模块，不导入 src/content 这些上一层的目录', (_path, source) => {
+    expect(outsideEngineDir(importedModules(source))).toEqual([]);
+  });
+
+  it('确实找到了导入：generate.ts 从 ./types 导入，index.ts 转出 ./generate，上面的检查不是空过', () => {
+    expect(importedModules(sourceOf('generate.ts'))).toContain('./types');
+    expect(importedModules(sourceOf('index.ts'))).toContain('./generate');
   });
 });
 
@@ -329,6 +348,19 @@ describe('检测函数自检', () => {
       DYNAMIC_IMPORT,
       './rules',
     ]);
+  });
+
+  it('引擎只导入同一目录：../content、./../content、包名和看不出模块名的动态导入都会被抓到；同一目录的模块不算', () => {
+    expect(outsideEngineDir(importedModules("import { GENERAL_POOL } from '../content';"))).toEqual(['../content']);
+    expect(outsideEngineDir(importedModules("import { GENERAL_POOL } from './../content';"))).toEqual(['./../content']);
+    expect(outsideEngineDir(importedModules("import { zhUi } from '../content/zh/ui';"))).toEqual(['../content/zh/ui']);
+    expect(outsideEngineDir(importedModules("import { createContext } from 'react';"))).toEqual(['react']);
+    expect(outsideEngineDir(importedModules('const content = await import(name);'))).toEqual([DYNAMIC_IMPORT]);
+    expect(
+      outsideEngineDir(
+        importedModules("import type { World } from './types';\nexport * from './generate';\nimport { createRng } from './rng';"),
+      ),
+    ).toEqual([]);
   });
 
   it('recall.ts 的白名单：types、params、layout 在；rules、generate、经由 index.ts 的写法和看不出模块名的动态导入都不在', () => {

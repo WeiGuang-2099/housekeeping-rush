@@ -25,6 +25,10 @@
  *
  * 5. 平面图房间方块第二行的说明（RoomTag），按顺序取第一条成立的：此刻是 later 的写回来时间；有贵宾时限的写贵宾时限；
  *    有催房时限的写催房时限；都没有就写线索。
+ *
+ * 6. 刚开过门的房间（justOpened）：最后一条日志是开门的打扫（做完，或者做到 17:00 被截断）时，就是那间房；
+ *    没有日志、敲门被拒、别的动作都没有。动作栏没选动作时写"开门看到"的描述用它，不另外记状态，全由 View 推出：
+ *    做了下一个动作就没有了。
  */
 
 import {
@@ -167,6 +171,18 @@ export function taskSheetOrder(infos: readonly RoomInfo[]): RoomInfo[] {
 /** 最早的时限。只对"有时限、还没做完"那一组调用，那一组的房间至少有一个时限。 */
 function earliestDeadline(room: RoomView): Minute {
   return Math.min(...[room.vipDeadline, room.rushDeadline].filter((deadline): deadline is Minute => deadline !== null));
+}
+
+/**
+ * 刚开过门的房间（见文件开头第 6 条）：最后一条日志的结果是 cleaned 或 interrupted 时，那间房在 View 里的 RoomView；
+ * 没有日志、敲门被拒、别的动作，都是 null。
+ */
+export function justOpened(view: View): RoomView | null {
+  const entry = view.log[view.log.length - 1];
+  if (entry === undefined) return null;
+  const { outcome } = entry;
+  if (outcome.type !== 'cleaned' && outcome.type !== 'interrupted') return null;
+  return view.rooms.find((room) => room.id === outcome.room) ?? null;
 }
 
 /** 平面图房间方块第二行的说明，见文件开头第 5 条。 */

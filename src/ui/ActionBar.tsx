@@ -6,11 +6,16 @@
  * 合法才能确认；确认后不能撤销，确认之前可以取消或者换一个（docs/DESIGN.md 的"撤销"）。不合法的写出原因（illegalText）。
  * 只剩一种动作能做时（17:00 以后、14:30 起还没休息、班次结束），别的按钮不能点（preview.ts 的 canPick），
  * 没选动作时把这条原因写在预览的位置上。文字一律从语言包取。
+ *
+ * 开门看到：开门那一刻玩家的视线停在刚按的确认按钮上，手机上任务单在平面图下面看不到，做完的房间还会挪到任务单最下面、
+ * 淡显，所以没选动作时，先在预览的位置写一句"房号 开门看到：描述"（format.ts 的 openedText）。只要最后一条日志是开门的打扫
+ * 就写；选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
+ * 预览里不写：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
  */
 
-import { useText } from '../content';
-import { toClock, type Action } from '../engine';
-import { actionTitle, illegalText, planLines } from './format';
+import { useText, type UiText } from '../content';
+import { toClock, type Action, type Params, type View } from '../engine';
+import { actionTitle, illegalText, openedText, planLines } from './format';
 import { BUTTONS, buttonAction, canPick, globalReason, waitLimit, type Preview } from './preview';
 import type { ScreenProps } from './shift';
 
@@ -31,7 +36,7 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
     <section className="action-bar" aria-label={t.actions.label}>
       <div className="ab-preview" aria-live="polite" aria-label={t.preview.label}>
         {preview === null ? (
-          <p className="ab-hint">{idleText(view, params, t)}</p>
+          <Idle notes={idleNotes(view, params, t)} />
         ) : (
           <>
             <div className="ab-head">
@@ -98,9 +103,32 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
   );
 }
 
-/** 没选动作时预览位置上的字：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示。 */
-function idleText(view: ScreenProps['view'], params: ScreenProps['params'], t: ReturnType<typeof useText>): string {
-  if (view.ended !== null) return t.preview.ended(toClock(view.minute));
+/** 没选动作时预览位置上的两句，先写 opened 再写 note，为 null 的不写。 */
+interface IdleNotes {
+  /** 开门看到的描述（见文件开头）。 */
+  readonly opened: string | null;
+  /** 一句说明：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示，有开门看到时不写提示。 */
+  readonly note: string | null;
+}
+
+/**
+ * 没选动作时预览位置上的字。班次结束了只写几点还完车；有全局的原因（14:30 起只能休息、17:00 以后只能还车）时写原因，
+ * 开门看到照写；都没有时，有开门看到就只写它，没有就写提示。
+ */
+function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
+  if (view.ended !== null) return { opened: null, note: t.preview.ended(toClock(view.minute)) };
+  const opened = openedText(view, t);
   const reason = globalReason(view, params);
-  return reason === null ? t.preview.hint : illegalText(reason, t);
+  if (reason !== null) return { opened, note: illegalText(reason, t) };
+  return { opened, note: opened === null ? t.preview.hint : null };
+}
+
+/** 没选动作时预览位置上的两句：先写开门看到，再写说明。 */
+function Idle({ notes }: { readonly notes: IdleNotes }) {
+  return (
+    <>
+      {notes.opened !== null && <p className="ab-opened">{notes.opened}</p>}
+      {notes.note !== null && <p className="ab-hint">{notes.note}</p>}
+    </>
+  );
 }

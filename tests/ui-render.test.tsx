@@ -3,12 +3,12 @@
  * 文字取自语言包（src/content/zh/ui.ts）、数值取自参数。状态和已知信息怎么推的在 tests/ui-rooms.test.ts，
  * 时间轴和平面图的位置在 tests/ui-timeline.test.ts 和 tests/ui-floor-geometry.test.ts，这里只查画出来的结果。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。
+ * 这里不套 LanguageProvider，用的是 context 的默认值（中文）；切换语言和测试语言包的渲染在 tests/ui-language.test.tsx。
  */
 
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { useText } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
 import { initial, observe, PARAMS, recall, toClock, type Action, type Params, type State, type View, type World } from '../src/engine';
 import { Cart } from '../src/ui/Cart';
@@ -63,6 +63,16 @@ function count(html: string, pattern: RegExp): number {
   return [...html.matchAll(pattern)].length;
 }
 
+/** 任务单某一行已知信息那一格里的 HTML（不含 td 本身）。 */
+function factsCellOf(html: string, room: number): string {
+  const match = /<td class="ts-facts">([\s\S]*?)<\/td>/.exec(rowOf(html, room));
+  if (match?.[1] === undefined) throw new Error(`任务单 ${room} 那一行没有已知信息那一格`);
+  return match[1];
+}
+
+/** 已知信息那一格先是一条以上的已知信息，最后是房间描述：已知信息写完才接描述（index.css 让 .ts-desc 另起一行）。 */
+const FACTS_THEN_DESCRIPTION = /^(?:<span class="ts-fact [^"]*">[^<]*<\/span>)+<span class="ts-desc">[^<]*<\/span>$/;
+
 /** 平面图上某间房方块第二行的字：房型简称和说明，去掉标签，中间隔一个空格。 */
 function tagOf(html: string, room: number): string {
   const start = html.indexOf(`data-room="${room}" data-status=`);
@@ -71,12 +81,6 @@ function tagOf(html: string, room: number): string {
   if (match?.[1] === undefined) throw new Error(`${room} 的方块里没有第二行`);
   return match[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
-
-describe('语言包', () => {
-  it('useText 现在就是中文的文案表', () => {
-    expect(useText()).toBe(zhUi);
-  });
-});
 
 describe('任务单', () => {
   const world = controlledWorld({
@@ -427,5 +431,130 @@ describe('动作预览', () => {
     const endedHtml = renderScreen(world, ended);
     expect(buttonsIn(endedHtml)).toEqual({ restock: false, call: false, break: false, wait: false, finish: false });
     expect(previewTextOf(endedHtml)).toContain(zhUi.preview.ended(toClock(ended.minute)));
+  });
+});
+
+/** 平面图上某间房方块的提示文字（<title> 里的字）。 */
+function titleOf(html: string, room: number): string {
+  const match = new RegExp(`<g class="fp-room[^"]*" data-room="${room}"[^>]*><title>([\\s\\S]*?)</title>`).exec(html);
+  if (match?.[1] === undefined) throw new Error(`平面图上 ${room} 没有提示文字`);
+  return match[1];
+}
+
+describe('房间描述', () => {
+  const text1207 = zhUi.descriptions['stayover.business.normal.1'].text;
+  const text1203 = zhUi.descriptions['stayover.business.normal.2'].text;
+  const world = controlledWorld({
+    // 续住房默认是商务、普通，和这两条描述的标签对得上。1205 不写描述，是 null。
+    1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    1203: stayover({ availableFrom: 100, descriptionId: 'stayover.business.normal.2' }),
+    1205: stayover(),
+  });
+  const cleaned = play(world, initial(world), act.service(1207));
+  const opened1207 = zhUi.preview.opened(1207, text1207);
+
+  it('开工时：哪里都没有描述，也没有开门看到', () => {
+    const html = renderScreen(world, initial(world));
+    expect(html).not.toContain(text1207);
+    expect(html).not.toContain(text1203);
+    expect(html).not.toContain('ts-desc');
+    expect(html).not.toContain('ab-opened');
+  });
+
+  it('打扫完 1207、没选动作：任务单那一行、平面图的提示文字、动作栏的开门看到都有描述，动作栏不写提示', () => {
+    const html = renderScreen(world, cleaned);
+    expect(rowOf(html, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
+    expect(count(html, /class="ts-desc"/g)).toBe(1);
+    expect(titleOf(html, 1207)).toContain(text1207);
+    expect(titleOf(html, 1203)).not.toContain(text1203);
+    expect(html).toContain(`<p class="ab-opened">${opened1207}</p>`);
+    // 正文直接查，不只经 zhUi.preview.opened 算出的期望值：句子的模板丢了描述时，期望值也会跟着丢。
+    expect(previewTextOf(html)).toContain(text1207);
+    expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
+    expect(html).not.toContain(text1203);
+  });
+
+  it('任务单的描述写在已知信息那一格的最后：做完的时刻和脏乱写完才接描述', () => {
+    const cell = factsCellOf(renderScreen(world, cleaned), 1207);
+    expect(cell).toMatch(FACTS_THEN_DESCRIPTION);
+    expect(cell.endsWith(`<span class="ts-desc">${text1207}</span>`)).toBe(true);
+    expect(cell).toContain('class="ts-fact is-done"');
+    expect(cell).toContain('class="ts-fact is-mess"');
+  });
+
+  it('两间带描述的房间先后开门（两种先后都试）：任务单那一行和方块的提示文字各写自己的描述，动作栏只写刚开门那一间的', () => {
+    const text1205 = zhUi.descriptions['stayover.business.normal.2'].text;
+    const twoWorld = controlledWorld({
+      // 续住房默认是商务、普通，和这两条描述的标签对得上。
+      1205: stayover({ descriptionId: 'stayover.business.normal.2' }),
+      1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    });
+    const own = (room: 1205 | 1207): string => (room === 1205 ? text1205 : text1207);
+    const orders: readonly (readonly [1205 | 1207, 1205 | 1207])[] = [
+      [1205, 1207],
+      [1207, 1205],
+    ];
+    for (const [first, last] of orders) {
+      const label = `先开 ${first} 再开 ${last}`;
+      const html = renderScreen(twoWorld, play(twoWorld, initial(twoWorld), act.service(first), act.service(last)));
+      for (const [room, other] of orders) {
+        expect(rowOf(html, room), `${label}：${room} 那一行`).toContain(`<span class="ts-desc">${own(room)}</span>`);
+        expect(rowOf(html, room), `${label}：${room} 那一行`).not.toContain(own(other));
+        expect(titleOf(html, room), `${label}：${room} 的提示文字`).toContain(own(room));
+        expect(titleOf(html, room), `${label}：${room} 的提示文字`).not.toContain(own(other));
+      }
+      const text = previewTextOf(html);
+      expect(text, label).toContain(zhUi.preview.opened(last, own(last)));
+      expect(text, label).toContain(own(last));
+      expect(text, label).not.toContain(own(first));
+    }
+  });
+
+  it('同一个状态预览打电话：开门看到让给预览；不预览时（取消以后）又出现；任务单照样有描述', () => {
+    const previewing = renderScreen(world, cleaned, act.call());
+    expect(previewTextOf(previewing)).not.toContain(opened1207);
+    expect(previewing).not.toContain('ab-opened');
+    expect(rowOf(previewing, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
+    expect(previewTextOf(renderScreen(world, cleaned))).toContain(opened1207);
+  });
+
+  it('接着去 1203 被拒：1203 的描述没有揭晓；动作栏不再写 1207 的开门看到，改写提示；任务单 1207 那一行照样有描述', () => {
+    const refused = play(world, cleaned, act.service(1203));
+    const html = renderScreen(world, refused);
+    expect(html).not.toContain(text1203);
+    expect(rowOf(html, 1203)).not.toContain('ts-desc');
+    expect(previewTextOf(html)).not.toContain(opened1207);
+    expect(previewTextOf(html)).toContain(zhUi.preview.hint);
+    expect(rowOf(html, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
+
+    // 再打扫完没有描述的 1205：那一行没有描述，动作栏照写提示。
+    const done = play(world, refused, act.service(1205));
+    const doneHtml = renderScreen(world, done);
+    expect(observe(world, done).rooms.find((room) => room.id === 1205)?.doneAt).not.toBeNull();
+    expect(rowOf(doneHtml, 1205)).not.toContain('ts-desc');
+    expect(doneHtml).not.toContain('ab-opened');
+    expect(previewTextOf(doneHtml)).toContain(zhUi.preview.hint);
+  });
+
+  it('被 17:00 截断的房间：描述照样显示，动作栏里开门看到和"17:00 已过"的原因同时在', () => {
+    const textCut = zhUi.descriptions['departure.oneNight.disaster.1'].text;
+    const cutWorld = controlledWorld({ 1201: departure({ mess: 'disaster', descriptionId: 'departure.oneNight.disaster.1' }) });
+    const { breakEarliest, hardStop } = cutWorld.params.shift;
+    const rested = play(cutWorld, waitUntil(cutWorld, initial(cutWorld), breakEarliest), act.break());
+    // 16:30 打电话，16:32 挂断，16:33 到 1201，灾难的退房房要 48 分钟，做到 17:00 停下。
+    const cut = play(cutWorld, waitUntil(cutWorld, rested, 480), act.call(), act.service(1201));
+    expect(cut.minute).toBe(hardStop);
+    expect(observe(cutWorld, cut).rooms.find((room) => room.id === 1201)?.doneAt).toBeNull();
+    const html = renderScreen(cutWorld, cut);
+    expect(rowOf(html, 1201)).toContain(`<span class="ts-desc">${textCut}</span>`);
+    // 没做完的那一行也是已知信息写完才接描述。
+    expect(factsCellOf(html, 1201)).toMatch(FACTS_THEN_DESCRIPTION);
+    expect(titleOf(html, 1201)).toContain(textCut);
+    const text = previewTextOf(html);
+    expect(text).toContain(zhUi.preview.opened(1201, textCut));
+    expect(text).toContain(textCut);
+    expect(text).toContain(zhUi.illegal.afterHardStop('17:00'));
+    // 先写开门看到，紧接着写原因：index.css 的 .ab-opened + .ab-hint 靠这个相邻的先后，读屏软件也先读描述。
+    expect(html).toMatch(/<p class="ab-opened">[^<]*<\/p><p class="ab-hint">/);
   });
 });

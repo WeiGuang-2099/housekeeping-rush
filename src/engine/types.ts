@@ -37,6 +37,20 @@ export type Clue = StayClue | DepartureClue;
 /** 脏乱档位：整洁、普通、灾难。对应的时间系数在 params.messMultiplier。 */
 export type MessLevel = 'tidy' | 'normal' | 'disaster';
 
+/** 描述按哪种房型写：退房房，或者续住房。请勿打扰房摘牌后按续住房处理，用续住房的描述。 */
+export type DescriptionKind = 'departure' | 'stayover';
+
+/**
+ * 一条房间描述的标签：房型、线索、脏乱档位。前两样印在任务单上，脏乱档位开门时揭晓，和描述是同一刻，
+ * 所以描述不比脏乱档位多透露任何东西。线索要属于这种房型，写错了类型检查就报错。
+ */
+export type DescriptionTags =
+  | { readonly kind: 'departure'; readonly clue: DepartureClue; readonly mess: MessLevel }
+  | { readonly kind: 'stayover'; readonly clue: StayClue; readonly mess: MessLevel };
+
+/** 描述目录里的一条：编号加标签。目录在 src/content/descriptions.ts，和语言无关；generate 按标签挑（见 generate.ts）。 */
+export type DescriptionEntry = { readonly id: string } & DescriptionTags;
+
 // ---------------------------------------------------------------------------
 // World：隐藏的真相，生成时一次掷好，之后不再变化
 // ---------------------------------------------------------------------------
@@ -58,7 +72,10 @@ export interface RoomTruth {
   vipDeadline: Minute | null;
   /** 仅请勿打扰房：摘牌的时刻；null 表示整班不摘。 */
   dndLiftsAt: Minute | null;
-  /** 房间描述在内容包里的编号，开门后界面才显示；没有则为 null。 */
+  /**
+   * 房间描述在内容包里的编号。generate 按房型（请勿打扰按续住）、线索、脏乱档位从描述目录里挑；
+   * 没给目录、或者目录里没有相符的条目时为 null。开门后界面才显示。
+   */
   descriptionId: string | null;
 }
 
@@ -359,8 +376,8 @@ export interface Score {
 // ---------------------------------------------------------------------------
 
 export interface Engine {
-  /** 唯一允许使用随机数的地方。 */
-  generate(seed: string, params: Params): World;
+  /** 唯一允许使用随机数的地方。descriptions 是描述目录，不给就不挑描述（descriptionId 都是 null）。 */
+  generate(seed: string, params: Params, descriptions?: readonly DescriptionEntry[]): World;
   initial(world: World): State;
   legalActions(world: World, state: State): Action[];
   /** 纯函数，无随机数，不修改传入的 state。 */

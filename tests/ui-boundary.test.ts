@@ -3,21 +3,30 @@
  *
  * 1. 界面文字放语言包（硬约束 8）：src/ui 下的源码和 src/App.tsx、src/main.tsx 去掉注释以后不出现中文（汉字、中文标点
  *    和全角符号）。给开发者看的报错（new Error 的参数是一个字符串字面量）照项目的约定用中文写，不是界面文字，查之前去掉。
- *    只认中文：现在的界面只有中文，英文的界面文字写死在组件里查不出来，靠代码审查。
+ *    只认中文：现在的界面只有中文，英文的界面文字写死在组件里查不出来，靠代码审查。组件绕过 context、直接用中文的表，
+ *    这里也查不出来，由测试语言包的渲染测试抓（tests/ui-language.test.tsx、tests/ui-screen.property.test.tsx）。
+ *    src/content 里也只有 zh/ 下的文件有中文（同样去掉注释和报错消息），阶段 3 的 en/ 和 zh/ 对称。
  * 2. 引擎一律从对外入口导入：src/ui、src/content、src/App.tsx 和 src/main.tsx 导入的模块，按路径解析后落在 src/engine 下的，
  *    只能是 src/engine 本身（或者写全的 src/engine/index），'../engine/rules' 这类写法都会被拦下。看不出模块名的动态导入也算违规。
  * 3. 班次进行中界面只读 View：src/ui 下除了 reducer（shift.ts）以外的文件，导入子句里不出现拿得到 World、State 的名字
  *    （World、State、observe、generate、apply 这些，以及 reducer 的 ShiftModel、startShift 等），也不整体导入、不动态导入、
  *    不用 require（整体导入以后用 engine.World，按名字就查不到了）。shift.ts 持有 World 和 State，是现在唯一的例外；
  *    结算页和回放读 World，到那几项再把它们的文件加进例外。
- * 4. 语言包不依赖界面和 React：src/content 只从引擎的对外入口和 src/content 自己的文件导入。
+ * 4. 语言包不依赖界面，只有 context.ts 依赖 React：src/content 的文件只从引擎的对外入口和 src/content 自己的文件导入；
+ *    只有 context.ts 可以另外导入 react；除了入口 index.ts，src/content 的文件既不导入 context.ts，也不导入 src/content 的入口
+ *    （'..'、'.'、'./index' 这类解析到 src/content 或 src/content/index 的写法），这样数据文件不会间接把 React 拉进来。
+ * 5. 界面只经入口用语言包：src/ui、src/App.tsx 和 src/main.tsx 导入 src/content 时只经它的入口（'../content' 或写全的 index），
+ *    '../content/zh/ui' 这类写法会被拦下。
+ * 6. 语言包的源码（含注释）不出现 Unicode 的破折号字符和 emoji（CLAUDE.md 的约定）。不查连续两个连字符：代码里的 i-- 和
+ *    分隔线会误报。描述正文的写作规矩在 tests/content-descriptions.test.ts 里逐条查。
  *
- * 和 tests/engine-purity.test.ts 一样把源码当文本读进来查，共用的去注释、找导入的函数在 tests/helpers/source.ts。
+ * 和 tests/engine-purity.test.ts 一样把源码当文本读进来查，共用的去注释、找导入的函数和认中文的正则在 tests/helpers/source.ts。
  * 这些检查防的是无意中写进去的文字和依赖；故意绕开的写法（例如把中文写成转义序列）认不出，靠代码审查。
  */
 
 import { describe, expect, it } from 'vitest';
 import {
+  CHINESE,
   DYNAMIC_IMPORT,
   DYNAMIC_PATTERN,
   fileName,
@@ -45,9 +54,15 @@ const ROOT_SOURCES = import.meta.glob<string>(['../src/App.tsx', '../src/main.ts
 const ENGINE_ENTRY: readonly string[] = ['../src/engine', '../src/engine/index'];
 const ENGINE_DIR = '../src/engine/';
 const CONTENT_DIR = '../src/content/';
-
-/** 汉字（含扩展 A）、中文标点和全角符号。 */
-const CHINESE = /[　-〿㐀-䶿一-鿿＀-￯]+/g;
+/** 语言包的对外入口，按 resolveFrom 的写法（去掉后缀）：目录本身，或者写全的 index。 */
+const CONTENT_ENTRY: readonly string[] = ['../src/content', '../src/content/index'];
+/** 导入 React 的那个语言包文件，按 resolveFrom 的写法（去掉后缀）。 */
+const CONTENT_CONTEXT = '../src/content/context';
+/** 第 4 条的两个例外：只有它可以导入 react，只有入口可以导入它。键和 CONTENT_SOURCES 的一样。 */
+const CONTEXT_FILE = '../src/content/context.ts';
+const CONTENT_INDEX_FILE = '../src/content/index.ts';
+/** 语言包里允许有中文的目录（第 1 条）。 */
+const ZH_DIR = '../src/content/zh/';
 
 /** new Error(...) 的参数是一个字符串字面量（单引号、双引号或反引号括起来）时的整个调用。 */
 const ERROR_CALL = /\bnew\s+Error\s*\(\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*\)/g;
@@ -56,6 +71,19 @@ const ERROR_CALL = /\bnew\s+Error\s*\(\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.
 function uiTextIn(source: string): string[] {
   const code = stripComments(source).replace(ERROR_CALL, 'new Error()');
   return [...code.matchAll(CHINESE)].map((match) => match[0]);
+}
+
+/** 语言包的文件去掉注释和报错消息以后的中文（第 1 条）：zh/ 下的文件不算。 */
+function contentTextOutsideZh(path: string, source: string): string[] {
+  return path.startsWith(ZH_DIR) ? [] : uiTextIn(source);
+}
+
+/** Unicode 的破折号字符（U+2012 到 U+2015、U+2E3A、U+2E3B、U+FE58、U+FE63、U+FF0D）和 emoji（第 6 条）。 */
+const DASH_OR_EMOJI = /[\u2012-\u2015\u2E3A\u2E3B\uFE58\uFE63\uFF0D]|\p{Extended_Pictographic}/gu;
+
+/** 源码（含注释）里的破折号字符和 emoji，按出现的顺序。 */
+function dashesAndEmojiIn(source: string): string[] {
+  return [...source.matchAll(DASH_OR_EMOJI)].map((match) => match[0]);
 }
 
 /**
@@ -71,6 +99,11 @@ function resolveFrom(path: string, specifier: string): string | null {
     else parts.push(part);
   }
   return parts.join('/');
+}
+
+/** 去掉模块路径末尾的 .ts、.tsx、.js、.jsx：'./context.ts' 和 './context' 是同一个模块。 */
+function withoutExtension(path: string): string {
+  return path.replace(/\.(?:ts|tsx|js|jsx)$/, '');
 }
 
 /** path 的源码里绕开引擎对外入口的导入（第 2 条），按出现的顺序，写成导入时的模块名。 */
@@ -119,11 +152,31 @@ function worldAccessIn(source: string): string[] {
   return found;
 }
 
-/** 语言包的文件导入的、不在 src/content 里也不是引擎对外入口的模块（第 4 条）。 */
+/**
+ * 语言包的文件违反第 4 条的导入，按出现的顺序，写成导入时的模块名：不在 src/content 里、也不是引擎对外入口的模块
+ * （包名、看不出模块名的动态导入也算），context.ts 导入的 react 除外；入口以外的文件导入 context.ts 或 src/content 的入口。
+ */
 function contentImportsOutside(path: string, source: string): string[] {
   return importedModules(source).filter((specifier) => {
+    if (specifier === 'react' && path === CONTEXT_FILE) return false;
     const resolved = resolveFrom(path, specifier);
-    return resolved === null || !(resolved.startsWith(CONTENT_DIR) || ENGINE_ENTRY.includes(resolved));
+    if (resolved === null) return true;
+    if (ENGINE_ENTRY.includes(resolved)) return false;
+    const module = withoutExtension(resolved);
+    const isEntry = CONTENT_ENTRY.includes(module);
+    if (!(isEntry || module.startsWith(CONTENT_DIR))) return true;
+    if (path === CONTENT_INDEX_FILE) return false;
+    return isEntry || module === CONTENT_CONTEXT;
+  });
+}
+
+/** 界面和入口的文件绕开语言包入口的导入（第 5 条），按出现的顺序，写成导入时的模块名。 */
+function contentBypasses(path: string, source: string): string[] {
+  return importedModules(source).filter((specifier) => {
+    const resolved = resolveFrom(path, specifier);
+    if (resolved === null) return false;
+    const module = withoutExtension(resolved);
+    return module.startsWith(CONTENT_DIR) && !CONTENT_ENTRY.includes(module);
   });
 }
 
@@ -134,10 +187,31 @@ describe('读到了源码', () => {
   it('界面、语言包和入口的文件都读到了，内容不是空的', () => {
     // 一个文件都没读到时，下面逐个文件的检查会空过，所以先确认读到了。
     expect(Object.keys(UI_SOURCES).map(fileName)).toEqual(
-      expect.arrayContaining(['ShiftScreen.tsx', 'FloorPlan.tsx', 'Timeline.tsx', 'TaskSheet.tsx', 'Cart.tsx', 'ActionBar.tsx', 'preview.ts', 'shift.ts']),
+      expect.arrayContaining([
+        'ShiftScreen.tsx',
+        'FloorPlan.tsx',
+        'Timeline.tsx',
+        'TaskSheet.tsx',
+        'Cart.tsx',
+        'ActionBar.tsx',
+        'preview.ts',
+        'shift.ts',
+        'LanguageProvider.tsx',
+        'language.ts',
+        'storage.ts',
+      ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
-      expect.arrayContaining(['../src/content/index.ts', '../src/content/types.ts', '../src/content/zh/ui.ts']),
+      expect.arrayContaining([
+        '../src/content/index.ts',
+        '../src/content/types.ts',
+        '../src/content/languages.ts',
+        '../src/content/context.ts',
+        '../src/content/descriptions.ts',
+        '../src/content/zh/index.ts',
+        '../src/content/zh/ui.ts',
+        '../src/content/zh/descriptions.ts',
+      ]),
     );
     expect(Object.keys(ROOT_SOURCES).map(fileName)).toEqual(['App.tsx', 'main.tsx']);
     for (const [path, source] of Object.entries({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES })) {
@@ -151,8 +225,13 @@ describe('界面文字放语言包', () => {
     expect(uiTextIn(source)).toEqual([]);
   });
 
-  it('语言包里确实有中文：中文的文案表在 src/content/zh/ui.ts', () => {
+  it.each(Object.entries(CONTENT_SOURCES))('%s：语言包里只有 zh/ 下的文件有中文（去掉注释和报错消息）', (path, source) => {
+    expect(contentTextOutsideZh(path, source)).toEqual([]);
+  });
+
+  it('语言包里确实有中文：中文的文案表在 src/content/zh/ui.ts，描述的正文在 src/content/zh/descriptions.ts', () => {
     expect(uiTextIn(CONTENT_SOURCES['../src/content/zh/ui.ts'] ?? '').length).toBeGreaterThan(0);
+    expect(uiTextIn(CONTENT_SOURCES['../src/content/zh/descriptions.ts'] ?? '').length).toBeGreaterThan(0);
   });
 });
 
@@ -184,9 +263,36 @@ describe('班次进行中界面只读 View', () => {
   });
 });
 
-describe('语言包不依赖界面和 React', () => {
-  it.each(Object.entries(CONTENT_SOURCES))('%s：只从引擎的对外入口和语言包自己的文件导入', (path, source) => {
-    expect(contentImportsOutside(path, source)).toEqual([]);
+describe('语言包不依赖界面，只有 context.ts 依赖 React', () => {
+  it.each(Object.entries(CONTENT_SOURCES))(
+    '%s：只从引擎的对外入口和语言包自己的文件导入，只有 context.ts 导入 react，入口以外的文件不导入 context.ts 和入口',
+    (path, source) => {
+      expect(contentImportsOutside(path, source)).toEqual([]);
+    },
+  );
+
+  it('例外名单写的是对的文件：context.ts 确实导入了 react，入口确实导入了 context.ts', () => {
+    expect(importedModules(CONTENT_SOURCES[CONTEXT_FILE] ?? '')).toContain('react');
+    expect(importedModules(CONTENT_SOURCES[CONTENT_INDEX_FILE] ?? '')).toContain('./context');
+  });
+});
+
+describe('界面只经入口用语言包', () => {
+  it.each(Object.entries({ ...UI_SOURCES, ...ROOT_SOURCES }))('%s：导入的语言包模块都是 src/content/index.ts', (path, source) => {
+    expect(contentBypasses(path, source)).toEqual([]);
+  });
+
+  it('确实有文件从入口导入语言包：上面的检查查得到导入', () => {
+    const importers = Object.entries(UI_SOURCES).filter(([, source]) => importedModules(source).includes('../content'));
+    expect(importers.map(([path]) => fileName(path))).toEqual(
+      expect.arrayContaining(['TaskSheet.tsx', 'format.ts', 'shift.ts', 'language.ts', 'LanguageProvider.tsx']),
+    );
+  });
+});
+
+describe('语言包的源码没有破折号和 emoji', () => {
+  it.each(Object.entries(CONTENT_SOURCES))('%s：含注释也没有 Unicode 的破折号字符和 emoji', (_path, source) => {
+    expect(dashesAndEmojiIn(source)).toEqual([]);
   });
 });
 
@@ -203,11 +309,29 @@ describe('检测函数自检', () => {
     expect(uiTextIn("const message = new Error('坏了'); const text = '好了';")).toEqual(['好了']);
   });
 
+  it('语言包的中文：zh/ 以外的文件里写一句中文字符串会被抓到，报错消息里的不算；zh/ 下的不算', () => {
+    expect(contentTextOutsideZh('../src/content/languages.ts', "export const name = '中文';")).toEqual(['中文']);
+    expect(
+      contentTextOutsideZh('../src/content/languages.ts', 'throw new Error(`语言包：注册表里没有语言 ${language}`);'),
+    ).toEqual([]);
+    expect(contentTextOutsideZh('../src/content/zh/ui.ts', "export const name = '中文';")).toEqual([]);
+  });
+
+  it('破折号和 emoji：注释里的也会被抓到；i-- 和连字符的分隔线不算', () => {
+    expect(dashesAndEmojiIn('// 一句话\u2014接着说\nconst kept = 1;')).toEqual(['\u2014']);
+    expect(dashesAndEmojiIn("const label = '\u2015\uFF0D';")).toEqual(['\u2015', '\uFF0D']);
+    expect(dashesAndEmojiIn("const label = '\u{1F600}';")).toEqual(['\u{1F600}']);
+    expect(dashesAndEmojiIn('for (let i = 9; i > 0; i--) {}\n// ----------\nconst a = 1 - 2;')).toEqual([]);
+    expect(dashesAndEmojiIn('// 中文的标点：，、。不算')).toEqual([]);
+  });
+
   it('解析相对路径：../engine 从 src/ui 解析到 src/engine，./engine 从 src 也是；包名不解析', () => {
     expect(resolveFrom('../src/ui/TaskSheet.tsx', '../engine')).toBe('../src/engine');
     expect(resolveFrom('../src/App.tsx', './engine')).toBe('../src/engine');
     expect(resolveFrom('../src/content/zh/ui.ts', '../types')).toBe('../src/content/types');
     expect(resolveFrom('../src/ui/TaskSheet.tsx', './shift')).toBe('../src/ui/shift');
+    expect(resolveFrom('../src/content/zh/ui.ts', '..')).toBe('../src/content');
+    expect(resolveFrom('../src/content/languages.ts', '.')).toBe('../src/content');
     expect(resolveFrom('../src/ui/TaskSheet.tsx', 'react')).toBeNull();
   });
 
@@ -233,10 +357,11 @@ describe('检测函数自检', () => {
     expect(worldAccessIn("const engine = await import('../engine');")).toEqual([DYNAMIC_LOAD]);
     expect(worldAccessIn("const engine = require('../engine');")).toEqual([WHOLE_MODULE]);
     expect(worldAccessIn("import { type RoomStatus, type ScreenProps } from './rooms';")).toEqual([]);
+    expect(worldAccessIn("import { type LanguageState, GENERAL_POOL } from '../content';")).toEqual([]);
     expect(worldAccessIn("// import { World } from '../engine';\nimport type { View } from '../engine';")).toEqual([]);
   });
 
-  it('语言包的检查：React、界面和引擎内部文件都会被抓到；引擎对外入口和语言包自己的文件不算', () => {
+  it('语言包的检查：React（context.ts 以外）、界面和引擎内部文件都会被抓到；引擎对外入口和语言包自己的文件不算', () => {
     const source = [
       "import type { Tier } from '../engine';",
       "import type { UiText } from './types';",
@@ -246,5 +371,45 @@ describe('检测函数自检', () => {
     ].join('\n');
     expect(contentImportsOutside('../src/content/index.ts', source)).toEqual(['react', '../ui/rooms', '../engine/params']);
     expect(contentImportsOutside('../src/content/zh/ui.ts', "import type { UiText } from '../types';")).toEqual([]);
+  });
+
+  it('语言包的检查：只有 context.ts 能导入 react；入口以外的文件不能导入 context.ts 和入口，入口能导入 context.ts', () => {
+    expect(contentImportsOutside('../src/content/index.ts', "import { useContext } from 'react';")).toEqual(['react']);
+    expect(contentImportsOutside('../src/content/context.ts', "import { useContext } from 'react';")).toEqual([]);
+    expect(contentImportsOutside('../src/content/context.ts', "import { useContext } from 'react-dom';")).toEqual([
+      'react-dom',
+    ]);
+    expect(contentImportsOutside('../src/content/zh/ui.ts', "import { useText } from '../context';")).toEqual(['../context']);
+    expect(contentImportsOutside('../src/content/zh/ui.ts', "import { PACKS } from '..';")).toEqual(['..']);
+    expect(contentImportsOutside('../src/content/zh/ui.ts', "import { PACKS } from '../index';")).toEqual(['../index']);
+    expect(contentImportsOutside('../src/content/languages.ts', "import { useText } from './context.ts';")).toEqual([
+      './context.ts',
+    ]);
+    expect(contentImportsOutside('../src/content/languages.ts', "export { zhPack } from '.';")).toEqual(['.']);
+    expect(contentImportsOutside('../src/content/context.ts', "import { App } from '../ui/x';")).toEqual(['../ui/x']);
+    expect(contentImportsOutside('../src/content/index.ts', "export { useText } from './context';")).toEqual([]);
+    expect(contentImportsOutside('../src/content/languages.ts', "import { zhPack } from './zh';")).toEqual([]);
+    expect(
+      contentImportsOutside('../src/content/zh/ui.ts', "import { zhDescriptions } from './descriptions';"),
+    ).toEqual([]);
+  });
+
+  it('界面用语言包只经入口：语言包的内部文件都会被抓到；入口（含写全的 index）、引擎和包名不算', () => {
+    const source = [
+      "import { useText } from '../content';",
+      "import { useText as t } from '../content/index';",
+      "import { zhUi } from '../content/zh/ui';",
+      "import { LanguageContext } from '../content/context';",
+      "import { GENERAL_POOL } from '../content/descriptions.ts';",
+      "import { recall } from '../engine';",
+      "import { useId } from 'react';",
+    ].join('\n');
+    expect(contentBypasses('../src/ui/TaskSheet.tsx', source)).toEqual([
+      '../content/zh/ui',
+      '../content/context',
+      '../content/descriptions.ts',
+    ]);
+    expect(contentBypasses('../src/main.tsx', "import { zhPack } from './content/zh';")).toEqual(['./content/zh']);
+    expect(contentBypasses('../src/main.tsx', "import { useText } from './content';")).toEqual([]);
   });
 });

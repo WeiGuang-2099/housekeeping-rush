@@ -1,9 +1,10 @@
 /**
- * 中文的界面文字。形状见 ../types.ts，组件经 useText()（../index.ts）取。
- * 钟点由界面用 clock.ts 换好再传进来。文案里不用破折号（CLAUDE.md 的约定）。
+ * 中文的界面文字。形状见 ../types.ts，经 ./index.ts 的 zhPack 注册进 ../languages.ts，组件经 useText()（../context.ts）取。
+ * 钟点由界面用 clock.ts 换好再传进来。文案里不用破折号（CLAUDE.md 的约定）。房间描述的正文在 ./descriptions.ts。
  */
 
 import type { UiText } from '../types';
+import { zhDescriptions } from './descriptions';
 
 export const zhUi: UiText = {
   title: '客房冲刺',
@@ -75,8 +76,11 @@ export const zhUi: UiText = {
     mess: (mess, minutes) => `${mess} ${minutes} 分钟`,
     workDone: (done, total) => `已做 ${done}/${total} 分钟`,
     done: (clock) => `${clock} 完成`,
-    summary: (room, kind, clue, facts) =>
-      facts.length === 0 ? `${room} ${kind} ${clue}` : `${room} ${kind} ${clue}：${facts.join('，')}`,
+    // 开过门的在已知信息后面换一行接上房间描述（多数浏览器的提示框认换行）。
+    summary: (room, kind, clue, facts, description) => {
+      const head = facts.length === 0 ? `${room} ${kind} ${clue}` : `${room} ${kind} ${clue}：${facts.join('，')}`;
+      return description === null ? head : `${head}\n${description}`;
+    },
     pick: (room) => `预览去 ${room} 打扫`,
   },
 
@@ -100,6 +104,7 @@ export const zhUi: UiText = {
   preview: {
     label: '动作预览',
     hint: '点房间或下面的按钮，先看代价，确认以后才执行',
+    opened: (room, description) => `${room} 开门看到：${description}`,
     ended: (clock) => `${clock} 还完车，班次结束`,
     service: (room) => `去 ${room} 打扫`,
     restock: '回服务间补货',
@@ -156,4 +161,6 @@ export const zhUi: UiText = {
     breakNotTaken: '还没休息，不能收工',
     roomsLeft: (rooms) => `还有房间没做完：${rooms.join('、')}`,
   },
+
+  descriptions: zhDescriptions,
 };

@@ -1,10 +1,11 @@
 /**
- * 班次 reducer（src/ui/shift.ts）的单元测试：开一班；选一个动作预览、换一个、取消都不改动班次的状态；确认才执行
- * （apply），之后清掉预览；没有预览时确认、确认非法动作都抛错；不修改传入的 model；screenProps 只把 View、params 和
- * 正在预览的动作交给界面。
+ * 班次 reducer（src/ui/shift.ts）的单元测试：开一班（带通用内容包，每间房都挑了描述）；选一个动作预览、换一个、
+ * 取消都不改动班次的状态；确认才执行（apply），之后清掉预览；没有预览时确认、确认非法动作都抛错；不修改传入的 model；
+ * screenProps 只把 View、params 和正在预览的动作交给界面。
  */
 
 import { describe, expect, it } from 'vitest';
+import { GENERAL_POOL } from '../src/content';
 import { apply, generate, initial, observe, PARAMS, type Action } from '../src/engine';
 import { screenProps, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { act, errorOf } from './helpers/drive';
@@ -24,12 +25,18 @@ function confirmed(action: Action): ShiftMessage[] {
 }
 
 describe('startShift', () => {
-  it.each(TIERS)('%s：按种子和这一档的参数生成世界，状态是开工时的状态，没有预览', (tier) => {
+  it.each(TIERS)('%s：按种子、这一档的参数和通用内容包生成世界，状态是开工时的状态，没有预览', (tier) => {
     const model = startShift(SEED, tier);
-    expect(model.world).toStrictEqual(generate(SEED, PARAMS[tier]));
+    expect(model.world).toStrictEqual(generate(SEED, PARAMS[tier], GENERAL_POOL));
     expect(model.world.params).toBe(PARAMS[tier]);
     expect(model.state).toStrictEqual(initial(model.world));
     expect(model.selected).toBeNull();
+  });
+
+  it.each(TIERS)('%s：每间房都挑到了描述；开工时 View 里的描述都是 null（开门以后才揭晓）', (tier) => {
+    const model = startShift(SEED, tier);
+    expect(model.world.rooms.filter((room) => room.descriptionId === null)).toEqual([]);
+    expect(screenProps(model).view.rooms.map((room) => room.descriptionId)).toEqual(model.world.rooms.map(() => null));
   });
 });
 

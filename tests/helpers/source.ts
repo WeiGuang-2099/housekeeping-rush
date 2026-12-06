@@ -1,8 +1,21 @@
 /**
- * 源码静态检查共用的小工具：去掉注释、找出导入的模块名和导入子句、认出动态导入、取文件名。
+ * 源码静态检查共用的小工具：去掉注释、找出导入的模块名和导入子句、认出动态导入、取文件名，以及认中文的正则。
  * tests/engine-purity.test.ts（引擎和策略）和 tests/ui-boundary.test.ts（界面和语言包）都用，
- * 自检在 tests/engine-purity.test.ts 的"检测函数自检"里。
+ * 自检在 tests/engine-purity.test.ts 和 tests/ui-boundary.test.ts 的"检测函数自检"里。
  */
+
+/**
+ * 汉字（含扩展 A）、中文标点和全角符号：U+3000 到 U+303F、U+3400 到 U+4DBF、U+4E00 到 U+9FFF、U+FF00 到 U+FFEF。
+ * 带 g 标志，用 matchAll 或 match 取出每一段；不要用 test（带 g 的正则 test 会记着上次的位置）。
+ * tests/ui-boundary.test.ts 用它查界面源码里没有写死的中文，测试语言包的渲染测试（tests/ui-language.test.tsx 等）
+ * 用它查画出来的界面里没有中文。
+ */
+export const CHINESE = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF]+/g;
+
+/** text 里出现的每一段中文，按出现的顺序。 */
+export function chineseIn(text: string): string[] {
+  return [...text.matchAll(CHINESE)].map((match) => match[0]);
+}
 
 // 去掉注释：块注释（斜杠星号开头）和行注释（两个斜杠开头）。
 // 用一个正则从左到右扫一遍，哪种注释先出现就按哪种算：行注释里的斜杠星号不会被当成块注释的开头，

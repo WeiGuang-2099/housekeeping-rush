@@ -4,12 +4,13 @@
  * 这两样都来自 recall（只读 View 和 params），顺序和已知信息来自 rooms.ts，文字一律从语言包取。
  *
  * 房号也是按钮：点了预览去这间房打扫，和点平面图上的房间一样（能不能点按 preview.ts 的 canPick）。预览中的那一行描成强调色。
+ * 开过门的房间在已知信息那一格最后另起一行写房间描述（View 里开门前是 null），做完的房间也写，颜色淡一档。
  */
 
 import { useId } from 'react';
 import { useText } from '../content';
 import { recall, toClock, type Action } from '../engine';
-import { factText } from './format';
+import { descriptionText, factText } from './format';
 import { StatusIcon } from './icons';
 import { canPick, type Preview } from './preview';
 import { roomInfos, taskGroup, taskSheetOrder } from './rooms';
@@ -41,6 +42,7 @@ export function TaskSheet({ view, params, preview = null, onSelect }: TaskSheetP
             const { room, status } = info;
             const pick: Action = { type: 'service', room: room.id };
             const select = onSelect !== undefined && canPick(view, params, pick) ? () => onSelect(pick) : null;
+            const description = descriptionText(room.descriptionId, t);
             return (
               <tr
                 key={room.id}
@@ -74,6 +76,7 @@ export function TaskSheet({ view, params, preview = null, onSelect }: TaskSheetP
                       {factText(fact, t)}
                     </span>
                   ))}
+                  {description !== null && <span className="ts-desc">{description}</span>}
                 </td>
               </tr>
             );

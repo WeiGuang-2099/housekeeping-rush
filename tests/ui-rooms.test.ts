@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanMinutes, initial, observe, PARAMS, recall, type RoomId, type State, type View, type World } from '../src/engine';
 import {
+  justOpened,
   roomFacts,
   roomInfos,
   roomStatus,
@@ -294,6 +295,53 @@ describe('平面图方块第二行的说明', () => {
     const rush = (base: RoomInfo): RoomInfo => ({ ...base, room: { ...base.room, rushDeadline: 300 } });
     expect(roomTag(rush(info(1201)))).toEqual({ code: 'rush', deadline: 300 });
     expect(roomTag(rush(info(1202)))).toEqual({ code: 'vip', deadline: 330 });
+  });
+});
+
+describe('justOpened：刚开过门的房间', () => {
+  /** View 里某间房的 RoomView。 */
+  function roomIn(view: View, id: RoomId): View['rooms'][number] {
+    const room = view.rooms.find((candidate) => candidate.id === id);
+    if (room === undefined) throw new Error(`View 里没有房间 ${id}`);
+    return room;
+  }
+
+  it('开工时没有日志：null', () => {
+    const world = controlledWorld({ 1203: stayover() });
+    expect(justOpened(viewAt(world, initial(world)))).toBeNull();
+  });
+
+  it('最后一个动作打扫完一间房：就是那间房在 View 里的样子（同一个对象），做完的时刻和描述都在', () => {
+    const world = controlledWorld({ 1203: stayover({ descriptionId: 'stayover.business.normal.1' }), 1207: stayover() });
+    const view = viewAt(world, play(world, initial(world), act.service(1207), act.service(1203)));
+    const opened = justOpened(view);
+    expect(opened).toBe(roomIn(view, 1203));
+    expect(opened?.doneAt).not.toBeNull();
+    expect(opened?.descriptionId).toBe('stayover.business.normal.1');
+  });
+
+  it('最后一个动作做到 17:00 被截断：也是那间房', () => {
+    const world = controlledWorld({ 1201: departure({ mess: 'disaster' }) });
+    const { breakEarliest, hardStop } = world.params.shift;
+    const rested = play(world, waitUntil(world, initial(world), breakEarliest), act.break());
+    const cut = play(world, waitUntil(world, rested, hardStop - 40), act.call(), act.service(1201));
+    expect(cut.minute).toBe(hardStop);
+    const view = viewAt(world, cut);
+    expect(justOpened(view)).toBe(roomIn(view, 1201));
+    expect(roomIn(view, 1201).doneAt).toBeNull();
+  });
+
+  it('最后一个动作敲门被拒：null', () => {
+    const world = controlledWorld({ 1203: stayover({ availableFrom: 100 }) });
+    expect(justOpened(viewAt(world, play(world, initial(world), act.service(1203))))).toBeNull();
+  });
+
+  it('打扫完以后又做了别的动作（等待、打电话）：null', () => {
+    const world = controlledWorld({ 1203: stayover() });
+    const cleaned = play(world, initial(world), act.service(1203));
+    expect(justOpened(viewAt(world, cleaned))).not.toBeNull();
+    expect(justOpened(viewAt(world, play(world, cleaned, act.wait(1))))).toBeNull();
+    expect(justOpened(viewAt(world, play(world, cleaned, act.call())))).toBeNull();
   });
 });
 

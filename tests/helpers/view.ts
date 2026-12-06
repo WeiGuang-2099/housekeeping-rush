@@ -41,7 +41,7 @@ export const ROOM_VIEW_KEYS = [
 export const PLACE_KEYS = ['floor', 'door'] as const satisfies readonly (keyof Place)[];
 
 /**
- * 同一个世界，只是每间房的描述编号换成 desc-房号，各不相同。generate 给的描述都是 null：
+ * 同一个世界，只是每间房的描述编号换成 desc-房号，各不相同。不带描述目录时，generate 给的描述都是 null：
  * 看不出 View 里的描述是不是按揭晓口径取自这间房，也看不出第二个世界有没有改掉没开门房间的描述。
  */
 export function withDescriptions(world: World): World {

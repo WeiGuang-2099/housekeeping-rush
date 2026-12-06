@@ -1,7 +1,8 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价都查。
+ * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到都查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子。
+ * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -16,12 +17,26 @@ import {
   type Clue,
   type IllegalReason,
   type IllegalReasonCode,
+  type RoomId,
+  type State,
+  type World,
 } from '../src/engine';
-import { actionTitle, factText, illegalText, planLines, roomSummary, tagText } from '../src/ui/format';
+import {
+  actionTitle,
+  descriptionText,
+  factText,
+  illegalText,
+  openedText,
+  planLines,
+  roomSummary,
+  tagText,
+} from '../src/ui/format';
 import type { ActionPlan } from '../src/ui/preview';
-import { roomInfos, type RoomFact, type RoomTag } from '../src/ui/rooms';
-import { errorOf } from './helpers/drive';
-import { controlledWorld, departure } from './helpers/world';
+import { roomInfos, type RoomFact, type RoomInfo, type RoomTag } from '../src/ui/rooms';
+import { act, errorOf, play } from './helpers/drive';
+import { TEST_UI } from './helpers/language';
+import { chineseIn } from './helpers/source';
+import { controlledWorld, departure, stayover } from './helpers/world';
 
 const CLUES: readonly Clue[] = ['business', 'tourist', 'family', 'longStay', 'oneNight', 'threeNightsPlus', 'partyOrFamily'];
 
@@ -69,18 +84,76 @@ describe('tagText', () => {
   });
 });
 
+/** world 这一刻某间房的 RoomInfo，和界面一样从 View 推。 */
+function infoAt(world: World, state: State, id: RoomId): RoomInfo {
+  const view = observe(world, state);
+  const info = roomInfos(view, world.params, recall(view, world.params)).find((candidate) => candidate.room.id === id);
+  if (info === undefined) throw new Error(`没有 ${id}`);
+  return info;
+}
+
 describe('roomSummary', () => {
-  it('房号、房型全称、线索全称，加上按顺序写成文字的已知信息', () => {
+  it('房号、房型全称、线索全称，加上按顺序写成文字的已知信息；没开过门时描述是 null', () => {
     const world = controlledWorld({ 1202: departure({ vipDeadline: 270, clue: 'threeNightsPlus' }) });
-    const view = observe(world, initial(world));
-    const info = roomInfos(view, world.params, recall(view, world.params)).find((candidate) => candidate.room.id === 1202);
-    if (info === undefined) throw new Error('没有 1202');
-    expect(roomSummary(info, t)).toBe(
-      t.taskSheet.summary(1202, t.kind.departure, t.clue.threeNightsPlus, [
-        t.taskSheet.vip(toClock(270), false),
-        t.taskSheet.notDeparted,
-      ]),
-    );
+    const facts = [t.taskSheet.vip(toClock(270), false), t.taskSheet.notDeparted];
+    const summary = roomSummary(infoAt(world, initial(world), 1202), t);
+    expect(summary).toBe(t.taskSheet.summary(1202, t.kind.departure, t.clue.threeNightsPlus, facts, null));
+    // 期望值和被测的是同一个函数，所以另查 null 那一支：没有描述时不换行，也不把 null 写出来。
+    expect(summary).not.toContain('\n');
+    expect(summary).not.toContain('null');
+    // 有描述时就是没有描述的那一句接一个换行再接正文。
+    expect(t.taskSheet.summary(1202, t.kind.departure, t.clue.threeNightsPlus, facts, 'X')).toBe(`${summary}\nX`);
+  });
+
+  it('开过门以后最后一个参数是这间房的描述；中文在已知信息后面换一行接上它', () => {
+    const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
+    const text = t.descriptions['stayover.business.normal.1'].text;
+    expect(roomSummary(infoAt(world, initial(world), 1207), t)).not.toContain(text);
+    const done = play(world, initial(world), act.service(1207));
+    const info = infoAt(world, done, 1207);
+    const facts = info.facts.map((fact) => factText(fact, t));
+    expect(roomSummary(info, t)).toBe(t.taskSheet.summary(1207, t.kind.stayover, t.clue.business, facts, text));
+    expect(roomSummary(info, t).endsWith(`\n${text}`)).toBe(true);
+  });
+});
+
+describe('descriptionText', () => {
+  it('null 给 null；目录里的编号给语言包里的正文；目录里没有的编号（含原型链上的名字）给 null，不把编号当正文', () => {
+    expect(descriptionText(null, t)).toBeNull();
+    expect(descriptionText('stayover.family.disaster.2', t)).toBe(t.descriptions['stayover.family.disaster.2'].text);
+    expect(descriptionText('departure.oneNight.tidy.1', t)).toBe(t.descriptions['departure.oneNight.tidy.1'].text);
+    expect(descriptionText('desc-1201', t)).toBeNull();
+    expect(descriptionText('toString', t)).toBeNull();
+    expect(descriptionText('', t)).toBeNull();
+  });
+});
+
+describe('openedText', () => {
+  const world = controlledWorld({
+    1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    1203: stayover({ availableFrom: 100, descriptionId: 'stayover.business.normal.2' }),
+    1205: stayover(),
+  });
+  const viewOf = (state: State) => observe(world, state);
+
+  it('开工、敲门被拒、打电话之后都是 null', () => {
+    const start = initial(world);
+    expect(openedText(viewOf(start), t)).toBeNull();
+    const refused = play(world, start, act.service(1203));
+    expect(openedText(viewOf(refused), t)).toBeNull();
+    expect(openedText(viewOf(play(world, start, act.call())), t)).toBeNull();
+  });
+
+  it('打扫完有描述的房间是"房号 开门看到"加描述；做了下一个动作就没有了；打扫完没有描述的房间也是 null', () => {
+    const cleaned = play(world, initial(world), act.service(1207));
+    const text = t.descriptions['stayover.business.normal.1'].text;
+    const sentence = openedText(viewOf(cleaned), t);
+    expect(sentence).toBe(t.preview.opened(1207, text));
+    // 房号和正文直接查：句子的模板丢了它们时，上面的期望值也会跟着丢。
+    expect(sentence).toContain('1207');
+    expect(sentence).toContain(text);
+    expect(openedText(viewOf(play(world, cleaned, act.wait(1))), t)).toBeNull();
+    expect(openedText(viewOf(play(world, cleaned, act.service(1205))), t)).toBeNull();
   });
 });
 
@@ -224,5 +297,134 @@ describe('planLines', () => {
       t.preview.finishPlan('08:39'),
       t.preview.forced('17:00'),
     ]);
+  });
+});
+
+describe('换成测试语言包：文字全都取自传进来的表', () => {
+  const params = PARAMS.standard;
+  const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
+  const cleaned = play(world, initial(world), act.service(1207));
+  const view = observe(world, cleaned);
+
+  const facts: readonly RoomFact[] = [
+    { code: 'vip', deadline: 270, overdue: true },
+    { code: 'rush', deadline: 315, overdue: false },
+    { code: 'lateCheckout' },
+    { code: 'departed' },
+    { code: 'notDeparted' },
+    { code: 'comeBack', at: 165 },
+    { code: 'notKnocked' },
+    { code: 'stillHung', confirmedAt: 317 },
+    { code: 'stillHung', confirmedAt: null },
+    { code: 'lifted' },
+    { code: 'mess', level: 'disaster', minutes: 48 },
+    { code: 'workDone', minutes: 39, total: 48 },
+    { code: 'done', at: 132 },
+  ];
+  const tags: readonly RoomTag[] = [
+    { code: 'later', at: 165 },
+    { code: 'vip', deadline: 270 },
+    { code: 'rush', deadline: 315 },
+    ...CLUES.map((clue): RoomTag => ({ code: 'clue', clue })),
+  ];
+  // 编号表写成按编号的映射类型，少一个编号就过不了类型检查。
+  const reasons: { readonly [K in IllegalReasonCode]: Extract<IllegalReason, { code: K }> } = {
+    ended: { code: 'ended' },
+    mustRespond: { code: 'mustRespond' },
+    noSuchOption: { code: 'noSuchOption', option: 'b' },
+    afterHardStop: { code: 'afterHardStop', hardStop: 510 },
+    mustBreak: { code: 'mustBreak', breakLatest: 360 },
+    restockTooLate: { code: 'restockTooLate', hardStop: 510 },
+    callTooLate: { code: 'callTooLate', hardStop: 510 },
+    breakAlreadyTaken: { code: 'breakAlreadyTaken' },
+    breakTooEarly: { code: 'breakTooEarly', breakEarliest: 120, arrival: 95 },
+    badWait: { code: 'badWait', limit: 4 },
+    noPrompt: { code: 'noPrompt' },
+    unknownAction: { code: 'unknownAction' },
+    noSuchRoom: { code: 'noSuchRoom', room: 999 },
+    roomDone: { code: 'roomDone', room: 1204 },
+    notFlagged: { code: 'notFlagged', room: 1201 },
+    dndNotLifted: { code: 'dndNotLifted', room: 1305 },
+    cannotReachInTime: { code: 'cannotReachInTime', room: 1307, hardStop: 510 },
+    comeBackLater: { code: 'comeBackLater', room: 1207, comeBackAt: 165, arrival: 150 },
+    linenShort: { code: 'linenShort', room: 1202, needed: 2, cart: 1 },
+    breakNotTaken: { code: 'breakNotTaken' },
+    roomsLeft: { code: 'roomsLeft', rooms: [1201, 1305] },
+  };
+  const actions: readonly Action[] = [
+    { type: 'service', room: 1204 },
+    { type: 'restock' },
+    { type: 'call' },
+    { type: 'break' },
+    { type: 'wait', minutes: 3 },
+    { type: 'finish' },
+  ];
+  const plans: readonly ActionPlan[] = [
+    {
+      type: 'service',
+      room: 1204,
+      walk: 2,
+      arrival: 470,
+      cleaning: { from: 24, to: 48 },
+      finish: { from: 494, to: 510 },
+      cut: 'maybe',
+      refusedAt: 471,
+      linen: 0,
+      resumed: 10,
+      deadlines: [
+        { kind: 'vip', at: 480, verdict: 'late' },
+        { kind: 'rush', at: 500, verdict: 'maybeLate' },
+        { kind: 'vip', at: 505, verdict: 'onTime' },
+      ],
+    },
+    {
+      type: 'service',
+      room: 1201,
+      walk: 1,
+      arrival: 3,
+      cleaning: { from: 30, to: 30 },
+      finish: { from: 33, to: 33 },
+      cut: 'none',
+      refusedAt: null,
+      linen: 2,
+      resumed: 0,
+      deadlines: [],
+    },
+    {
+      type: 'service',
+      room: 1201,
+      walk: 1,
+      arrival: 500,
+      cleaning: { from: 30, to: 30 },
+      finish: { from: 510, to: 510 },
+      cut: 'sure',
+      refusedAt: null,
+      linen: 2,
+      resumed: 0,
+      deadlines: [],
+    },
+    { type: 'restock', walk: 3, arrival: 33, end: 38, refill: 4 },
+    { type: 'call', end: 2 },
+    { type: 'break', walk: 2, start: 120, end: 150 },
+    { type: 'wait', minutes: 4, end: 4 },
+    { type: 'finish', walk: 4, end: 9, forced: true },
+  ];
+
+  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、开门看到，结果里都没有中文', () => {
+    const texts = [
+      ...facts.map((fact) => factText(fact, TEST_UI)),
+      ...tags.map((tag) => tagText(tag, TEST_UI)),
+      ...Object.values(reasons).map((reason) => illegalText(reason, TEST_UI)),
+      ...actions.map((action) => actionTitle(action, TEST_UI)),
+      ...plans.flatMap((plan) => planLines(plan, view, params, TEST_UI)),
+      roomSummary(infoAt(world, cleaned, 1207), TEST_UI),
+    ];
+    const opened = openedText(view, TEST_UI);
+    if (opened === null) throw new Error('打扫完 1207 应当有开门看到');
+    texts.push(opened);
+    expect(texts.filter((text) => chineseIn(text).length > 0)).toEqual([]);
+    expect(opened).toBe('[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]');
+    // 同样的输入用中文的表确实有中文，上面的对照才有意义。
+    expect(chineseIn(roomSummary(infoAt(world, cleaned, 1207), t)).length).toBeGreaterThan(0);
   });
 });
