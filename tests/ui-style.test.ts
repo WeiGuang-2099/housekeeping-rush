@@ -5,7 +5,7 @@
  * 1. 14:30 的线（.tl-latest）下端不压刻度的钟点：线从轴上方几像素画起（Timeline.tsx 的行内 top），高度由样式表定，
  *    下端不低于钟点那一行的上沿（Timeline.tsx 的 tickY）；线仍然穿过轴。
  * 2. 任务单里淡显的行（还不知道摘牌的请勿打扰房、做完的房间）用 --quiet，对任务单的底色 --sheet 的对比度不低于
- *    4.5:1（WCAG 2.1 AA 的正文）；这些行的任何规则都不用 --faint。
+ *    4.5:1（WCAG 2.1 AA 的正文）；这些行的任何规则都不用 --faint。挂牌那一组下面的摘牌时段那一行也用 --quiet。
  * 3. 窄屏（600 像素宽以内）上 16:00、17:00 下面的说明不写，和旗上的字一起隐藏；10:30、14:30 和休息那一段的说明不隐藏。
  * 4. 页头下面的目标那一句和动作栏里上一个动作的结果用墨色，不设淡色；改名以前的类名 ab-opened 不再出现。
  *
@@ -170,6 +170,12 @@ describe('任务单里淡显的行读得清', () => {
   it('--quiet 对任务单的底色 --sheet 不低于 4.5:1；任务单的底色就是 --sheet', () => {
     expect(topLevel('.task-sheet', 'background')).toBe('var(--sheet)');
     expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('还挂着的那一组下面的摘牌时段那一行也用 --quiet（同一张表，底色是 --sheet）', () => {
+    const rules = rulesFor('.ts-table .ts-lift', null);
+    expect(rules).toHaveLength(1);
+    expect(rules[0]?.declarations.color).toBe('var(--quiet)');
   });
 
   it('这些行的任何规则（含描述那一行）都不用 --faint', () => {

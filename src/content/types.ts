@@ -327,6 +327,11 @@ export interface TaskSheetText {
   readonly stillHung: (clock: string) => string;
   /** 同上，本班还没确认过（confirmedAt 为 null）。 */
   readonly neverConfirmed: string;
+  /**
+   * 还不知道摘牌的请勿打扰房那一组下面的一行：摘牌只在 from 到 to 之间（params.dnd 的 liftFrom、liftTo，界面换成钟点）。
+   * 这是公开的概率表里的一条，线索手册做出来以前先写在任务单上（2026-12-10 用户定）。
+   */
+  readonly liftWindow: (from: string, to: string) => string;
   readonly lifted: string;
   readonly mess: (mess: string, minutes: number) => string;
   readonly workDone: (done: number, total: number) => string;

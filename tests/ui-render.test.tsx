@@ -23,10 +23,11 @@ import {
   type View,
   type World,
 } from '../src/engine';
+import { allRooms } from '../src/engine/layout';
 import { Cart } from '../src/ui/Cart';
 import { FloorPlan } from '../src/ui/FloorPlan';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
-import { roomInfos, taskSheetOrder } from '../src/ui/rooms';
+import { roomInfos, taskGroup, taskSheetOrder } from '../src/ui/rooms';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { TaskSheet } from '../src/ui/TaskSheet';
 import { Timeline } from '../src/ui/Timeline';
@@ -72,6 +73,13 @@ function rowOf(html: string, room: number): string {
   return match[0];
 }
 
+/** 任务单里的行，按出现的顺序：房间那一行是房号，摘牌时段那一行是 'lift'。 */
+function sheetRowsIn(html: string): (number | 'lift')[] {
+  return [...html.matchAll(/<tr class="(?:ts-row [^"]*" data-room="(\d+)"|ts-group-note")/g)].map((match) =>
+    match[1] === undefined ? 'lift' : Number(match[1]),
+  );
+}
+
 function count(html: string, pattern: RegExp): number {
   return [...html.matchAll(pattern)].length;
 }
@@ -112,7 +120,8 @@ describe('任务单', () => {
     const view = observe(world, start);
     const ordered = taskSheetOrder(roomInfos(view, world.params, recall(view, world.params)));
     expect(roomsIn(html)).toEqual(ordered.map((info) => info.room.id));
-    expect(count(html, /<tr /g)).toBe(view.rooms.length);
+    expect(count(html, /<tr class="ts-row /g)).toBe(view.rooms.length);
+    expect(count(html, /<tr /g)).toBe(view.rooms.length + 1);
     const vipRow = rowOf(html, 1202);
     for (const text of ['1202', zhUi.kind.departure, zhUi.clue.oneNight, zhUi.taskSheet.vip(toClock(270), false), zhUi.taskSheet.notDeparted]) {
       expect(vipRow).toContain(text);
@@ -146,6 +155,53 @@ describe('任务单', () => {
     const row = rowOf(render(TaskSheet, world, done), 1203);
     expect(row).toContain(zhUi.taskSheet.done(toClock(done.minute)));
     expect(row).toContain(zhUi.taskSheet.mess(zhUi.mess.normal, 15));
+  });
+
+  it('还不知道摘牌的请勿打扰房那一组下面紧跟一行摘牌时段，横跨整张表（格数和房间那一行一样），钟点从 params.dnd 读', () => {
+    const start = initial(world);
+    const html = render(TaskSheet, world, start);
+    const view = observe(world, start);
+    const ordered = taskSheetOrder(roomInfos(view, world.params, recall(view, world.params)));
+    const lastHung = ordered.map((info) => taskGroup(info.room)).lastIndexOf('hung');
+    expect(lastHung).toBeGreaterThan(0);
+    const expected: (number | 'lift')[] = ordered.map((info) => info.room.id);
+    expected.splice(lastHung + 1, 0, 'lift');
+    expect(sheetRowsIn(html)).toEqual(expected);
+    const cells = count(rowOf(html, 1201), /<t[dh][ >]/g);
+    expect(cells).toBe(5);
+    expect(html).toContain(
+      `<tr class="ts-group-note"><td colSpan="${cells}" class="ts-lift">${zhUi.taskSheet.liftWindow('11:00', '14:00')}</td></tr>`,
+    );
+    expect(zhUi.taskSheet.liftWindow('11:00', '14:00')).toBe('请勿打扰房摘牌只在 11:00 到 14:00 之间');
+    expect([toClock(world.params.dnd.liftFrom), toClock(world.params.dnd.liftTo)]).toEqual(['11:00', '14:00']);
+  });
+
+  it('做完的房间排在摘牌时段那一行的后面：那一行只跟着还挂着的那一组', () => {
+    const done = play(world, initial(world), act.service(1207));
+    const rows = sheetRowsIn(render(TaskSheet, world, done));
+    expect(rows.at(-1)).toBe(1207);
+    expect(rows.at(-2)).toBe('lift');
+    expect(rows.filter((row) => row === 'lift')).toHaveLength(1);
+  });
+
+  it('那一组空了就不写：唯一的请勿打扰房打电话得知摘牌以后，摘牌时段那一行没有了', () => {
+    const rooms = Object.fromEntries(allRooms(PARAMS.standard).map((id) => [id, stayover()]));
+    const only = controlledWorld({ ...rooms, 1205: dnd({ dndLiftsAt: 0 }) });
+    const start = initial(only);
+    expect(sheetRowsIn(render(TaskSheet, only, start))).toContain('lift');
+    const called = play(only, start, act.call());
+    const html = render(TaskSheet, only, called);
+    expect(observe(only, called).rooms.find((room) => room.id === 1205)?.dndLifted).toBe(true);
+    expect(sheetRowsIn(html)).not.toContain('lift');
+    expect(html).not.toContain('ts-lift');
+  });
+
+  it('钟点从 params.dnd 读：摘牌时段换成 120 到 300，写 10:30 到 13:30', () => {
+    const params: Params = { ...PARAMS.standard, dnd: { ...PARAMS.standard.dnd, liftFrom: 120, liftTo: 300 } };
+    const custom = controlledWorld({ 1201: stayover() }, { params });
+    const html = render(TaskSheet, custom, initial(custom));
+    expect(html).toContain(`<td colSpan="5" class="ts-lift">${zhUi.taskSheet.liftWindow('10:30', '13:30')}</td>`);
+    expect(html).not.toContain('11:00 到 14:00');
   });
 
   it('ODD_PARAMS：打电话 3 分钟，挂断的时刻从日志来', () => {
@@ -494,6 +550,13 @@ describe('动作预览', () => {
       'cart-cell is-full is-use',
       'cart-cell',
     ]);
+  });
+
+  it('预览还不知道摘牌的请勿打扰房：做不了，原因写打给主管问问，或者路过它门口能看到', () => {
+    // 受控世界里没写到的 1203 是整班不摘牌的请勿打扰房。
+    const html = renderScreen(world, initial(world), act.service(1203));
+    expect(previewTextOf(html)).toContain(zhUi.preview.cannot + zhUi.illegal.dndNotLifted(1203));
+    expect(zhUi.illegal.dndNotLifted(1203)).toBe('1203 挂着请勿打扰，还不知道摘牌：打给主管问问，或者路过它门口能看到');
   });
 
   it('预览不合法的动作：写做不了和原因，确认不能按；没有虚影和路线，目标照样描出来', () => {

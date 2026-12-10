@@ -15,11 +15,13 @@
  *    结算页本身揭晓真相是允许的（新手的路线、收工时你不知道的摘牌），不做两个世界的对照。
  * 2. 画得出来：随机合法序列的每个状态（含开工和班次结束后）都画得出来，不抛错，预览的是这一步接下来的动作
  *    （班次结束后没有，就不预览）。每间房在平面图上一个方块、在任务单上一行，布草车的实心格数等于 View 的 cart。
+ *    任务单的摘牌时段那一行：还有不知道摘牌、没做完的请勿打扰房时正好一行，紧跟在最后一个挂牌的行后面，钟点从
+ *    params.dnd 读；没有这样的房间就不写。挂牌的房间照 View 直接数，不经 rooms.ts。
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
  *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。每个状态另画一次不预览时（没选动作，
  *    或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts 和 format.ts）：开门的打扫是那一间的
  *    房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，别的时候没有。
- *    自检确认三种结果都画出来过，也有两间以上的房间同时显示着描述。
+ *    自检确认三种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述。
  * 3. 测试语言：用测试语言包（tests/helpers/language.tsx 的 inTestLanguage）画随机合法序列的每个状态，一个中文字符都没有：
  *    组件的字都取自 context 里的当前语言。
  *
@@ -252,6 +254,7 @@ describe('主界面：画得出来', () => {
       // 自检：三种结果确实都画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
       const results: Record<ResultKind, number> = { opened: 0, refused: 0, called: 0 };
       let crowded = 0;
+      let liftNotes = 0;
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
           const world = generate(seed, params, GENERAL_POOL);
@@ -261,8 +264,34 @@ describe('主界面：画得出来', () => {
             const view = observe(world, state);
             const html = screenOf(world, state, actions[index] ?? null);
             expect(count(html, /<g class="fp-room /g)).toBe(view.rooms.length);
-            expect(count(html, /<tr /g)).toBe(view.rooms.length);
+            expect(count(html, /<tr class="ts-row /g)).toBe(view.rooms.length);
             expect(count(html, /class="cart-cell is-full(?: is-use)?"/g)).toBe(view.cart);
+
+            // 摘牌时段那一行：任务单的行按出现的顺序记组名（类名里的 in-…），那一行记 lift。
+            const sheet = [...html.matchAll(/<tr class="ts-row [^"]*?\bin-(\w+)|<tr class="ts-group-note"/g)].map(
+              (match) => match[1] ?? 'lift',
+            );
+            // 还挂着的那一组：没做完、还不知道摘牌的请勿打扰房，有时限的归时限那一组（现在请勿打扰房不会有时限）。
+            const hung = view.rooms.filter(
+              (room) =>
+                room.kind === 'dnd' &&
+                !room.dndLifted &&
+                room.doneAt === null &&
+                room.vipDeadline === null &&
+                room.rushDeadline === null,
+            ).length;
+            const at = `${state.minute} 分钟`;
+            expect(sheet.filter((entry) => entry === 'hung'), at).toHaveLength(hung);
+            expect(sheet.filter((entry) => entry === 'lift'), at).toHaveLength(hung > 0 ? 1 : 0);
+            if (hung > 0) {
+              const note = sheet.indexOf('lift');
+              expect(sheet[note - 1], at).toBe('hung');
+              expect(sheet.slice(note + 1), at).not.toContain('hung');
+              expect(html, at).toContain(
+                `class="ts-lift">${zhUi.taskSheet.liftWindow(toClock(params.dnd.liftFrom), toClock(params.dnd.liftTo))}</td>`,
+              );
+              liftNotes++;
+            }
 
             // 描述逐间核对：任务单那一行和方块的提示文字写的是这间房自己的正文；没开过门的那一行没有描述，提示文字不换行。
             const rows = byRoom(html, ROW);
@@ -298,6 +327,7 @@ describe('主界面：画得出来', () => {
       );
       for (const kind of ['opened', 'refused', 'called'] as const) expect(results[kind], kind).toBeGreaterThan(0);
       expect(crowded).toBeGreaterThan(0);
+      expect(liftNotes).toBeGreaterThan(0);
     },
     TIMEOUT,
   );

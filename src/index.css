@@ -571,6 +571,13 @@ body {
   color: var(--quiet);
 }
 
+/* 还不知道摘牌的那一组下面的一行（TaskSheet.tsx）：摘牌只在几点到几点之间。和这一组一样用 --quiet，字小一号。 */
+.ts-table .ts-lift {
+  padding: 0 0 8px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
 /* 布草车 */
 
 .cart {

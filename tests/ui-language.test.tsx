@@ -425,6 +425,7 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     ['开工', start, null],
     ['预览合法的打扫', start, act.service(1207)],
     ['预览不合法的打扫', start, act.service(1201)],
+    ['预览还不知道摘牌的请勿打扰房', start, act.service(1205)],
     ['预览等待', start, act.wait(3)],
     ['开过门的房间，不预览', opened, null],
     ['敲门被拒以后', refused, null],
@@ -441,7 +442,7 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(chineseIn(testScreen(world, state, selected))).toEqual([]);
   });
 
-  it('测试语言的标记确实画出来了：游戏名、目标和计分、时间轴的说明、复制链接、上一个动作的三种结果、预览里的新句子、房间描述、提示文字里的描述，免得空过', () => {
+  it('测试语言的标记确实画出来了：游戏名、目标和计分、时间轴的说明、复制链接、任务单的摘牌时段、上一个动作的三种结果、预览里的新句子和挂牌的原因、房间描述、提示文字里的描述，免得空过', () => {
     const html = cases.map(([, state, selected]) => testScreen(world, state, selected)).join('\n');
     const markers = [
       '[title]',
@@ -458,6 +459,8 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
       '[preview.breakNextSure 14:30]',
       '[preview.finishHung ',
       '[taskSheet.summary',
+      '<td colSpan="5" class="ts-lift">[taskSheet.liftWindow 11:00 14:00]</td>',
+      '[illegal.dndNotLifted 1205]',
       '[illegal.',
       '<button type="button" class="ab-settle">[settlement.open]</button>',
     ];
