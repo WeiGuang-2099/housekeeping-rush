@@ -29,6 +29,8 @@
  * 6. 刚开过门的房间（justOpened）：最后一条日志是开门的打扫（做完，或者做到 17:00 被截断）时，就是那间房；
  *    没有日志、敲门被拒、别的动作都没有。动作栏没选动作时写"开门看到"的描述用它，不另外记状态，全由 View 推出：
  *    做了下一个动作就没有了。
+ * 7. 同样只看最后一条日志的还有两个：刚敲门被拒（justRefused），是那间房和客人说的回来时间；刚打完电话（justCalled），
+ *    是主管这次新报的已退房间和已摘牌的请勿打扰房（电话只报新的变化）。动作栏没选动作时写上一个动作的结果用它们。
  */
 
 import {
@@ -183,6 +185,31 @@ export function justOpened(view: View): RoomView | null {
   const { outcome } = entry;
   if (outcome.type !== 'cleaned' && outcome.type !== 'interrupted') return null;
   return view.rooms.find((room) => room.id === outcome.room) ?? null;
+}
+
+/** 刚敲门被拒（见文件开头第 7 条）。 */
+export interface RefusedKnock {
+  readonly room: RoomId;
+  /** 客人说的回来时间。 */
+  readonly comeBackAt: Minute;
+}
+
+/** 最后一条日志是敲门被拒时，那间房和客人说的回来时间；没有日志、别的动作都是 null。 */
+export function justRefused(view: View): RefusedKnock | null {
+  const outcome = view.log[view.log.length - 1]?.outcome;
+  return outcome?.type === 'knockRefused' ? { room: outcome.room, comeBackAt: outcome.comeBackAt } : null;
+}
+
+/** 刚打完电话（见文件开头第 7 条）：主管这次新报的房间，各按 view.rooms 的顺序，都可能是空的。 */
+export interface CallNews {
+  readonly departed: readonly RoomId[];
+  readonly lifted: readonly RoomId[];
+}
+
+/** 最后一条日志是打给主管时，这次新报的已退房间和已摘牌的请勿打扰房；没有日志、别的动作都是 null。 */
+export function justCalled(view: View): CallNews | null {
+  const outcome = view.log[view.log.length - 1]?.outcome;
+  return outcome?.type === 'called' ? { departed: outcome.newlyDeparted, lifted: outcome.newlyLifted } : null;
 }
 
 /** 平面图房间方块第二行的说明，见文件开头第 5 条。 */

@@ -13,6 +13,9 @@
  *    旗上的字可能挤在一起，所以分行（lane）：按时刻从早到晚一面一面放，放进编号最小的、和这一行已有的旗相差至少
  *    LABEL_SPAN 分钟的那一行，都放不下就另起一行。
  * 6. 小点：客人告知过回来时间、还没做完的房间，在回来时间处各一个，按 view.rooms 的顺序。
+ * 7. 刻度下面的说明（字由 Timeline.tsx 从语言包取）：还没休息时 10:30、14:30 各一句；16:00、17:00 各一句（窄屏上不写，
+ *    index.css）；休息过了，在实际休息那一段的中点写一句。休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时，16:00 的说明
+ *    不写（targetNote 为 false），免得两句叠在一起：最晚的强制休息到 16:07 才结束，中点离 16:00 只有几分钟。
  */
 
 import { SHIFT_START_OF_DAY, type Minute, type Params, type RoomId, type View } from '../engine';
@@ -24,6 +27,13 @@ import { isOverdue } from './rooms';
  * 见 index.css）；宽屏上连"贵宾"两个字一起也远远放得下，只是相隔不到 100 分钟的两面旗会分在两行。
  */
 export const LABEL_SPAN: Minute = 100;
+
+/**
+ * 休息那一段的说明（中点）和 16:00 的说明至少隔这么多分钟，两句才不重叠（见文件开头第 7 条）。这也是画面布局的长度，
+ * 不是玩法数值。按写 16:00 那句的最窄的屏幕定：601 像素宽的窗口扣掉滚动条和两边的空白，轴约 480 像素，1 分钟不到 1 像素；
+ * "休息"和"目标下班"两句的半宽加起来约 33 像素，40 分钟还留几个像素的空隙。
+ */
+export const NOTE_SPAN: Minute = 40;
 
 /** 一小时的分钟数，用来找整点。这是单位换算，不是玩法数值。 */
 const MINUTES_PER_HOUR = 60;
@@ -67,6 +77,8 @@ export interface TimelineModel {
   readonly breakLatest: Minute | null;
   /** 实际休息的那一段；还没休息为 null。 */
   readonly breakTaken: Span | null;
+  /** 16:00 下面写不写说明：休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时不写（见文件开头第 7 条）。 */
+  readonly targetNote: boolean;
   readonly flags: readonly TimelineFlag[];
   /** 旗字一共占几行，没有旗时为 0。 */
   readonly lanes: number;
@@ -81,6 +93,7 @@ export function timelineModel(view: View, params: Params, until: Minute | null =
   const { shift } = params;
   const end = Math.max(shift.hardStop, view.minute, until ?? view.minute);
   const breakEntry = view.log.find((entry) => entry.outcome.type === 'breakTaken');
+  const breakTaken = breakEntry === undefined ? null : { from: breakEntry.start + breakEntry.walk, to: breakEntry.end };
   const { flags, lanes } = placeFlags(view);
   return {
     end,
@@ -95,13 +108,19 @@ export function timelineModel(view: View, params: Params, until: Minute | null =
     hours: hourTicks(end),
     breakWindow: view.breakTaken ? null : { from: shift.breakEarliest, to: end },
     breakLatest: view.breakTaken ? null : shift.breakLatest,
-    breakTaken: breakEntry === undefined ? null : { from: breakEntry.start + breakEntry.walk, to: breakEntry.end },
+    breakTaken,
+    targetNote: breakTaken === null || Math.abs(middleOf(breakTaken) - shift.targetFinish) >= NOTE_SPAN,
     flags,
     lanes,
     comeBacks: view.rooms.flatMap((room) =>
       room.doneAt === null && room.knownAvailableFrom !== null ? [{ room: room.id, at: room.knownAvailableFrom }] : [],
     ),
   };
+}
+
+/** 一段时间的中点：休息那一段的说明写在这里。 */
+export function middleOf(span: Span): Minute {
+  return (span.from + span.to) / 2;
 }
 
 /** minute 在轴上的位置，0 到 100 的百分比；轴从 0 到 end。 */

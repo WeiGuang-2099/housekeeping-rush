@@ -7,10 +7,11 @@
  * 只剩一种动作能做时（17:00 以后、14:30 起还没休息、班次结束），别的按钮不能点（preview.ts 的 canPick），
  * 没选动作时把这条原因写在预览的位置上。文字一律从语言包取。
  *
- * 开门看到：开门那一刻玩家的视线停在刚按的确认按钮上，手机上任务单在平面图下面看不到，做完的房间还会挪到任务单最下面、
- * 淡显，所以没选动作时，先在预览的位置写一句"房号 开门看到：描述"（format.ts 的 openedText）。只要最后一条日志是开门的打扫
- * 就写；选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
- * 预览里不写：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
+ * 上一个动作的结果：开门那一刻玩家的视线停在刚按的确认按钮上，手机上任务单在平面图下面看不到，做完的房间还会挪到任务单
+ * 最下面、淡显，所以没选动作时，先在预览的位置写一句"房号 开门看到：描述"（format.ts 的 resultText）。敲门被拒、打完电话
+ * 也一样，房间的状态变了，页面上却没有一句话，所以写客人说几点以后再来、主管这次报了哪些房间。只看最后一条日志：
+ * 选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
+ * 开门看到不写进预览：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
  *
  * 看结算：确认收工还车（含 17:00 以后的强制下班）会自动进结算页（shift.ts），结算页的"回到班次"回到这里，看结束时的
  * 主界面（什么都不能点）。这时没选动作，在"HH:MM 还完车，班次结束"后面放一个"看结算"按钮，点了回结算页。
@@ -21,7 +22,7 @@
 import { useEffect, useRef } from 'react';
 import { useText, type UiText } from '../content';
 import { toClock, type Action, type Params, type View } from '../engine';
-import { actionTitle, illegalText, openedText, planLines } from './format';
+import { actionTitle, illegalText, planLines, resultText } from './format';
 import { BUTTONS, buttonAction, canPick, globalReason, waitLimit, type Preview } from './preview';
 import type { ScreenProps } from './shift';
 
@@ -124,31 +125,31 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
   );
 }
 
-/** 没选动作时预览位置上的两句，先写 opened 再写 note，为 null 的不写。 */
+/** 没选动作时预览位置上的两句，先写 result 再写 note，为 null 的不写。 */
 interface IdleNotes {
-  /** 开门看到的描述（见文件开头）。 */
-  readonly opened: string | null;
-  /** 一句说明：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示，有开门看到时不写提示。 */
+  /** 上一个动作的结果：开门看到、敲门被拒、主管报了什么（见文件开头）。 */
+  readonly result: string | null;
+  /** 一句说明：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示，有上一个动作的结果时不写提示。 */
   readonly note: string | null;
 }
 
 /**
  * 没选动作时预览位置上的字。班次结束了只写几点还完车；有全局的原因（14:30 起只能休息、17:00 以后只能还车）时写原因，
- * 开门看到照写；都没有时，有开门看到就只写它，没有就写提示。
+ * 上一个动作的结果照写；都没有时，有结果就只写它，没有就写提示。
  */
 function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
-  if (view.ended !== null) return { opened: null, note: t.preview.ended(toClock(view.minute)) };
-  const opened = openedText(view, t);
+  if (view.ended !== null) return { result: null, note: t.preview.ended(toClock(view.minute)) };
+  const result = resultText(view, t);
   const reason = globalReason(view, params);
-  if (reason !== null) return { opened, note: illegalText(reason, t) };
-  return { opened, note: opened === null ? t.preview.hint : null };
+  if (reason !== null) return { result, note: illegalText(reason, t) };
+  return { result, note: result === null ? t.preview.hint : null };
 }
 
-/** 没选动作时预览位置上的两句：先写开门看到，再写说明。 */
+/** 没选动作时预览位置上的两句：先写上一个动作的结果，再写说明。 */
 function Idle({ notes }: { readonly notes: IdleNotes }) {
   return (
     <>
-      {notes.opened !== null && <p className="ab-opened">{notes.opened}</p>}
+      {notes.result !== null && <p className="ab-result">{notes.result}</p>}
       {notes.note !== null && <p className="ab-hint">{notes.note}</p>}
     </>
   );

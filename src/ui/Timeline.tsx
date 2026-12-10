@@ -3,7 +3,9 @@
  * 这里只管画：横向位置按轴上的百分比放；字用 HTML 写，窄屏上也不缩小。文字一律从语言包取。
  *
  * 从上到下：指针上方的"现在"；时限小旗的字（可能分几行）；轴（浅色带、14:30 的线、刻度、休息过的那一段、小点、指针）；
- * 刻度的钟点；最下一行是说明：还没休息时 10:30 下面写"可以休息"、14:30 下面写"只能休息"，休息过了在那一段下面写"休息"。
+ * 刻度的钟点；最下一行是说明：还没休息时 10:30 下面写"可以休息"、14:30 下面写"没休息就只能休息"，休息过了在那一段下面
+ * 写"休息"；16:00、17:00 下面写"目标下班""强制下班"，窄屏上不写（index.css，同旗上的字），16:00 那句离"休息"太近时
+ * 也不写（timelineModel.ts 的 targetNote）。
  * 预览一个合法的动作时，指针前方画一段虚影到最晚做完的时刻（docs/DESIGN.md）：到最早做完之前是实的虚线，
  * 最早到最晚之间（打扫时间的范围）淡一些；"现在"后面接着写"预览到"最晚的时刻。
  */
@@ -14,7 +16,7 @@ import { toClock, type Minute } from '../engine';
 import { FlagIcon } from './icons';
 import { planEnd, type Preview } from './preview';
 import type { ScreenProps } from './shift';
-import { percentOf, timelineModel, type TickRole } from './timelineModel';
+import { middleOf, percentOf, timelineModel, type TickRole } from './timelineModel';
 
 export interface TimelineProps extends ScreenProps {
   /** 正在预览的动作；没有、或者不合法时不画虚影。 */
@@ -44,10 +46,11 @@ export function Timeline({ view, params, preview = null }: TimelineProps) {
   const nowPercent = percentOf(model.now, model.end);
   const nowAlign = nowPercent < EDGE ? 'start' : nowPercent > 100 - EDGE ? 'end' : 'center';
 
-  // 还没休息时，10:30 和 14:30 两个刻度下面的说明。
-  const notes: Partial<Record<TickRole, string>> = {};
+  // 刻度下面的说明：还没休息时 10:30 和 14:30 各一句；16:00（离休息那一段的说明太近时不写）和 17:00 各一句。
+  const notes: Partial<Record<TickRole, string>> = { hardStop: t.timeline.hardStop };
   if (model.breakWindow !== null) notes.breakEarliest = t.timeline.breakWindow;
   if (model.breakLatest !== null) notes.breakLatest = t.timeline.breakLatest;
+  if (model.targetNote) notes.targetFinish = t.timeline.targetFinish;
 
   return (
     <section className="timeline" aria-label={t.timeline.label}>
@@ -87,7 +90,7 @@ export function Timeline({ view, params, preview = null }: TimelineProps) {
             <span
               className="tl-note"
               data-role="breakTaken"
-              style={{ left: at((model.breakTaken.from + model.breakTaken.to) / 2), top: noteY }}
+              style={{ left: at(middleOf(model.breakTaken)), top: noteY }}
             >
               {t.timeline.breakTaken}
             </span>

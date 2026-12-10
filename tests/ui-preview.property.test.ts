@@ -11,12 +11,14 @@
  *    - 打扫：步行分钟数相同。敲门被拒时，回来的时刻就是 refusedAt（预览说过客人可能在）；做完时，完成时刻在 finish 的
  *      范围里，这次打扫的分钟数在 cleaning 的范围里，预览没说一定做不完，布草少了 linen 份；被 17:00 截断时，预览说过
  *      可能或一定做不完，停在 17:00，布草少了 linen 份。时限：赶得上的确实不晚于时限做完，赶不上的确实没有。
+ *      之后只能休息：说一定的，做完以后按 illegalReasonForView 确实只能休息（打电话的原因是 mustBreak）；说不会的确实不是。
  *    - 别的动作：结束的时刻就是预览的 end，步行分钟数相同；补货以后车是满的，补回的份数是容量减原来的份数；
  *      休息从到达服务间开始；17:00 起的还车标成强制下班。
  * 3. 不泄露：hideDifferently 造的第二个世界（只改玩家还不知道的隐藏信息，种子也换掉）上，前缀的每一步、每个探测动作的
  *    预览完全相同，JSON 也相同。
  * 4. 自检（fc.sample 配固定种子）：三档和 ODD_PARAMS 各自的随机轨迹都走到了 SITUATIONS 列的情形
- *    （被拒、做完、截断、可能做不完、一定做不完、三种时限判断、客人可能在却进了门、每种别的动作、强制下班）。
+ *    （被拒、做完、截断、可能做不完、一定做不完、三种时限判断、之后一定和可能只能休息、客人可能在却进了门、每种别的动作、
+ *    强制下班）。
  *    只有一种例外：ODD_PARAMS 房间多、打扫久、17:00（hardStop）又早，光打扫就超过一整班，谁都做不完，
  *    不会在 17:00 前收工，所以它不要求"收工还车"（"强制下班"照样要走到，收工还车的预览在那里照样核对）。
  *
@@ -54,6 +56,8 @@ const SITUATIONS = [
   '赶得上',
   '可能赶不上',
   '赶不上',
+  '之后只能休息',
+  '之后可能只能休息',
   '客人可能在却进了门',
   '补货',
   '打电话',
@@ -132,6 +136,12 @@ function check(world: World, state: State, action: Action): { problems: string[]
     }
     if (plan.cut === 'maybe') situations.push('可能做不完');
     if (plan.cut === 'sure') situations.push('一定做不完');
+    // 做完这一步以后是不是只能休息，按规则问：打电话的原因是 mustBreak 就是只能休息。
+    const breakOnly = illegalReasonForView(observe(world, next), params, { type: 'call' })?.code === 'mustBreak';
+    if (plan.breakNext === 'sure' && !breakOnly) problem('预览说之后只能休息，结果不是');
+    if (plan.breakNext === 'none' && breakOnly) problem('预览说之后不会只能休息，结果只能休息');
+    if (plan.breakNext === 'sure') situations.push('之后只能休息');
+    if (plan.breakNext === 'maybe') situations.push('之后可能只能休息');
     for (const deadline of plan.deadlines) {
       const onTime = cleaned && next.minute <= deadline.at;
       if (deadline.verdict === 'onTime' && !onTime) problem(`预览说赶得上 ${deadline.at}，结果没有`);

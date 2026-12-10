@@ -8,6 +8,8 @@ import { zhDescriptions } from './descriptions';
 
 export const zhUi: UiText = {
   title: '客房冲刺',
+  goal: (vipLate, unfinished) =>
+    `成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
   tier: { standard: '标准档', tight: '紧档', weekend: '周末档' },
   kind: { departure: '退房', stayover: '续住', dnd: '请勿打扰' },
   kindShort: { departure: '退', stayover: '续', dnd: '勿扰' },
@@ -35,7 +37,9 @@ export const zhUi: UiText = {
     label: '时间轴',
     now: (clock) => `现在 ${clock}`,
     breakWindow: '可以休息',
-    breakLatest: '只能休息',
+    breakLatest: '没休息就只能休息',
+    targetFinish: '目标下班',
+    hardStop: '强制下班',
     breakTaken: '休息',
     vip: '贵宾',
     rush: '催房',
@@ -105,6 +109,14 @@ export const zhUi: UiText = {
     label: '动作预览',
     hint: '点房间或下面的按钮，先看代价，确认以后才执行',
     opened: (room, description) => `${room} 开门看到：${description}`,
+    refused: (room, comeBackAt) => `${room} 客人在房里，说 ${comeBackAt} 以后再来`,
+    called: (departed, lifted) => {
+      const news = [
+        ...(departed.length > 0 ? [`${departed.join('、')} 已退`] : []),
+        ...(lifted.length > 0 ? [`${lifted.join('、')} 已摘牌`] : []),
+      ];
+      return news.length === 0 ? '主管报：没有新的已退房间，也没有新摘牌的请勿打扰房' : `主管报：${news.join('，')}`;
+    },
     ended: (clock) => `${clock} 还完车，班次结束`,
     service: (room) => `去 ${room} 打扫`,
     restock: '回服务间补货',
@@ -118,7 +130,9 @@ export const zhUi: UiText = {
     finishAt: (from, to) => (from === to ? `${from} 做完` : `${from} 到 ${to} 之间做完`),
     cutMaybe: (clock) => `可能在 ${clock} 前做不完，做不完就停在 ${clock}`,
     cutSure: (clock) => `${clock} 前做不完，到 ${clock} 停下`,
-    mayBeRefused: (clock) => `还没敲过门，客人可能在：在的话敲门以后 ${clock} 就回来，会知道几点再来`,
+    mayBeRefused: (clock) => `还没敲过门，客人可能在房里：在的话 ${clock} 敲完门这一步就结束，客人会说几点以后再来`,
+    breakNextSure: (clock) => `这一步 ${clock} 前结束不了，还没休息，接下来只能休息`,
+    breakNextMaybe: (clock) => `这一步可能 ${clock} 前结束不了，那样接下来只能休息`,
     linen: (used, left) => `用 ${used} 份布草，车里剩 ${left} 份`,
     noLinen: '接着做不再用布草',
     vip: '贵宾',
@@ -129,10 +143,13 @@ export const zhUi: UiText = {
     restockPlan: (clock, capacity) => `${clock} 补完，车里补满 ${capacity} 份`,
     callPlan: (clock) => `${clock} 挂断，主管报这一刻已退的房间和已摘牌的请勿打扰房`,
     breakPlan: (start, end) => `${start} 开始休息，${end} 休息完`,
+    breakRule: '每班必须休息一次，休息过才能收工',
     waitPlan: (minutes, clock) => `等 ${minutes} 分钟，到 ${clock}`,
     waitPick: '等几分钟',
     finishPlan: (clock) => `${clock} 还完车，下班`,
     forced: (clock) => `${clock} 已过，这是强制下班`,
+    finishHung: (rooms, penalty) =>
+      `${rooms.join('、')} 还不知道摘牌：不挡收工；收工时已经摘牌却没做的，每间罚 ${penalty} 分钟`,
     cannot: '做不了：',
     confirm: '确认',
     cancel: '取消',
@@ -188,6 +205,7 @@ export const zhUi: UiText = {
     noPenalty: '没有',
     penalties: '罚时',
     unfinishedNote: '没做完的房间按真相算：收工时已经摘牌的请勿打扰房，你不知道也算',
+    hungNote: (rooms) => `${rooms.join('、')} 到你收工时还挂着请勿打扰，不算没做完`,
     equivalentFinish: '等效下班时间',
     walked: '步行',
     minutes: (minutes) => `${minutes} 分钟`,

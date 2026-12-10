@@ -9,6 +9,8 @@
  *
  * 页头在难度档后面画复制链接（CopyLink.tsx）。属性里没有种子，复制链接只是一个回调（onCopyLink），主界面不知道
  * 复制的是什么（docs/DESIGN.md 技术架构的"网址"）；不给回调就不画按钮，页头里只有游戏名和难度档。
+ * 页头下面常驻一句目标和计分（语言包的 goal，罚时的分钟数从 params.penalties 读）：整班都在，不被动作栏的字替掉，
+ * 手机上也在第一屏。
  * 班次结束以后从结算页回来看结束时的主界面，动作栏里有"看结算"（ActionBar.tsx），点了调 onSettlement；属性里只有
  * 这个回调，没有结算数据。不给就不画。
  *
@@ -69,6 +71,7 @@ export function ShiftScreen({
         <span className="shift-tier">{t.tier[params.tier]}</span>
         {onCopyLink !== undefined && <CopyLink onCopy={onCopyLink} />}
       </header>
+      <p className="shift-goal">{t.goal(params.penalties.vipLate, params.penalties.unfinished)}</p>
       <Timeline view={view} params={params} preview={preview} />
       <div className="shift-body">
         <FloorPlan view={view} params={params} preview={preview} onSelect={onSelect} />

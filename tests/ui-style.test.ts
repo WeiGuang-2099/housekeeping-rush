@@ -6,6 +6,8 @@
  *    下端不低于钟点那一行的上沿（Timeline.tsx 的 tickY）；线仍然穿过轴。
  * 2. 任务单里淡显的行（还不知道摘牌的请勿打扰房、做完的房间）用 --quiet，对任务单的底色 --sheet 的对比度不低于
  *    4.5:1（WCAG 2.1 AA 的正文）；这些行的任何规则都不用 --faint。
+ * 3. 窄屏（600 像素宽以内）上 16:00、17:00 下面的说明不写，和旗上的字一起隐藏；10:30、14:30 和休息那一段的说明不隐藏。
+ * 4. 页头下面的目标那一句和动作栏里上一个动作的结果用墨色，不设淡色；改名以前的类名 ab-opened 不再出现。
  *
  * 样式表只有顶层规则和一层 @media（自检查这一点），解析只认这两种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -178,5 +180,38 @@ describe('任务单里淡显的行读得清', () => {
     for (const rule of rowRules) {
       expect(Object.values(rule.declarations).join(';'), rule.selectors.join(', ')).not.toContain('--faint');
     }
+  });
+});
+
+describe('窄屏上 16:00、17:00 下面的说明不写', () => {
+  it('600 像素宽以内：16:00、17:00 的说明和旗上的字在同一条规则里隐藏', () => {
+    const rules = rulesFor(".tl-note[data-role='targetFinish']", NARROW);
+    expect(rules).toHaveLength(1);
+    expect(rules[0]?.selectors).toEqual(expect.arrayContaining(['.tl-flag-word', ".tl-note[data-role='hardStop']"]));
+    expect(rules[0]?.declarations.display).toBe('none');
+  });
+
+  it('别的说明不隐藏：没有哪条规则隐藏全部说明，也没有隐藏 10:30、14:30 和休息那一段的说明', () => {
+    for (const role of ['breakEarliest', 'breakLatest', 'breakTaken']) {
+      expect(rulesFor(`.tl-note[data-role='${role}']`), role).toEqual([]);
+    }
+    for (const rule of rulesFor('.tl-note')) {
+      expect(rule.declarations.display).toBeUndefined();
+    }
+  });
+});
+
+describe('要读的两句用墨色', () => {
+  it('页头下面的目标那一句：顶层和窄屏的规则都不设颜色（跟着页面的墨色）', () => {
+    expect(rulesFor('.shift-goal').length).toBeGreaterThanOrEqual(1);
+    for (const rule of rulesFor('.shift-goal')) {
+      expect(rule.declarations.color).toBeUndefined();
+    }
+    expect(topLevel('body', 'color')).toBe('var(--ink)');
+  });
+
+  it('动作栏里上一个动作的结果是墨色；改名以前的 ab-opened 不再出现', () => {
+    expect(topLevel('.ab-result', 'color')).toBe('var(--ink)');
+    expect(css).not.toContain('ab-opened');
   });
 });

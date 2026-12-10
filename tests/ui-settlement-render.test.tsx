@@ -6,8 +6,9 @@
  *
  * 1. 结算页：页头、结论（早、晚、一样，图标所在的那一节带编号的类名）、结论前面的图标（早是对勾、晚是向下的箭头、一样是
  *    等号，三种各查一次）、结论下面三句、成绩表的列（colgroup：行头一列，你、新手两列）、行和格子（还完车和等效下班时间
- *    分开写，强制下班的说明挂在那一边，罚时的格子带房号，一类都没罚过时只有一行罚时）、表下的说明、三个按钮、显示切换、
- *    DOM 的顺序（成绩表在轨迹图前面）。
+ *    分开写，强制下班的说明挂在那一边，罚时的格子带房号，一类都没罚过时只有一行罚时）、表下的说明（没做完的按真相算；
+ *    你收工时还挂着请勿打扰的房间不算没做完，只按你的 hungAtQuit 写，空的不写）、三个按钮、显示切换、DOM 的顺序（成绩表在
+ *    轨迹图前面）。
  * 2. 轨迹图：两条线的点就是 routeDrawing 的点；结的编号、提示文字；等待的圆点；截断的结、被拒的叉；图例只列画了的（只有
  *    截断的结时不列"打扫"，截断的钟点从参数读，ODD_PARAMS 是 16:30）；shown 为 you、novice 时只画那一边；深度冻结的
  *    结算数据照样画得出来。
@@ -64,17 +65,7 @@ const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 function pageOf(game: Game): { readonly settlement: Settlement; readonly params: Params; readonly html: string } {
   const settlement = settle(game.world, game.state);
   const params = game.world.params;
-  const html = renderToStaticMarkup(
-    <SettlementScreen
-      settlement={settlement}
-      params={params}
-      onBack={ignore}
-      onReplay={ignore}
-      onNewShift={ignore}
-      onCopyLink={copyNothing}
-    />,
-  );
-  return { settlement, params, html };
+  return { settlement, params, html: screenOf(settlement, params) };
 }
 
 /** 成绩表一行的 HTML。 */
@@ -94,6 +85,25 @@ function cellOf(html: string, name: string, side: Side): string {
 /** 成绩表的行，按出现的顺序。 */
 function rowsIn(html: string): string[] {
   return [...html.matchAll(/<tr class="st-row" data-row="(\w+)">/g)].map((match) => match[1] ?? '');
+}
+
+/** 表下的说明，按出现的顺序。 */
+function notesIn(html: string): string[] {
+  return [...html.matchAll(/<p class="st-note">([^<]*)<\/p>/g)].map((match) => match[1] ?? '');
+}
+
+/** 结算数据直接画成结算页（不经局面，用来改动结算数据里的一项）。 */
+function screenOf(settlement: Settlement, params: Params): string {
+  return renderToStaticMarkup(
+    <SettlementScreen
+      settlement={settlement}
+      params={params}
+      onBack={ignore}
+      onReplay={ignore}
+      onNewShift={ignore}
+      onCopyLink={copyNothing}
+    />,
+  );
 }
 
 /** 结论那一句（h2 里图标后面的字）。 */
@@ -221,9 +231,8 @@ describe('结算页：leadGame（你比新手早）', () => {
     );
   });
 
-  it('成绩表的行：还完车、贵宾超时、等效下班时间、步行；没有催房、没做完、罚时那一行，也没有表下的说明', () => {
+  it('成绩表的行：还完车、贵宾超时、等效下班时间、步行；没有催房、没做完、罚时那一行', () => {
     expect(rowsIn(html)).toEqual(['returned', 'vipLate', 'equivalentFinish', 'walked']);
-    expect(html).not.toContain('class="st-note"');
     expect(rowOf(html, 'vipLate')).toContain(`<th scope="row">${text.penaltyKind.vipLate}</th>`);
     expect(html).toContain(
       `<thead><tr><td></td><th scope="col" data-side="you">${text.you}</th><th scope="col" data-side="novice">${text.novice}</th></tr></thead>`,
@@ -236,6 +245,14 @@ describe('结算页：leadGame（你比新手早）', () => {
       expect(cellOf(html, 'equivalentFinish', side)).toBe(toClock(settlement[side].score.equivalentFinish));
     }
     expect(cellOf(html, 'returned', 'novice')).not.toBe(cellOf(html, 'equivalentFinish', 'novice'));
+  });
+
+  it('表下只有一句：你收工时还挂着请勿打扰的房间（受控世界里没写到的房间）不算没做完；没有"按真相算"那一句', () => {
+    expect(you.hungAtQuit).toEqual([1202, 1203, 1204, 1205, 1206, 1207, 1208, 1301, 1302, 1303, 1304, 1305, 1306]);
+    expect(notesIn(html)).toEqual([text.hungNote(you.hungAtQuit)]);
+    expect(html).toContain(
+      '<p class="st-note">1202、1203、1204、1205、1206、1207、1208、1301、1302、1303、1304、1305、1306 到你收工时还挂着请勿打扰，不算没做完</p>',
+    );
   });
 
   it('你的贵宾超时那一格是没有，新手的是 1 间 1307、罚 30 分钟；你的步行是 18 分钟', () => {
@@ -361,6 +378,10 @@ describe('结算页：别的结论和局面', () => {
     expect(cellOf(html, 'unfinished', 'you')).toBe(text.penalty([301, 302], 100));
     expect(cellOf(html, 'unfinished', 'novice')).toBe(text.noPenalty);
     expect(html).toContain(`<p class="st-note">${text.unfinishedNote}</p>`);
+    expect(notesIn(html)).toEqual([
+      text.unfinishedNote,
+      text.hungNote([303, 304, 305, 306, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510]),
+    ]);
   });
 
   it('forcedGame（ODD_PARAMS）：底图是 5 楼和 3 楼；你一步没走，没有你的线，图例没有你的线，有你在服务间的等待圆点', () => {
@@ -386,20 +407,35 @@ describe('结算页：别的结论和局面', () => {
     expect(cellOf(html, 'rushLate', 'novice')).toBe(text.noPenalty);
   });
 
-  it('dndGame：没做完那一行你的格子是 1 间 1207、罚 45 分钟，新手的是没有；表下有说明', () => {
-    const { html } = pageOf(dndGame());
+  it('dndGame：没做完那一行你的格子是 1 间 1207、罚 45 分钟，新手的是没有；表下两句，还挂着的名单里没有收工时已经摘牌的 1207', () => {
+    const { settlement, html } = pageOf(dndGame());
     expect(cellOf(html, 'unfinished', 'you')).toBe(text.penalty([1207], 45));
     expect(cellOf(html, 'unfinished', 'novice')).toBe(text.noPenalty);
     expect(html).toContain(`<p class="st-note">${text.unfinishedNote}</p>`);
+    expect(settlement.you.hungAtQuit).not.toContain(1207);
+    expect(notesIn(html)).toEqual([text.unfinishedNote, text.hungNote(settlement.you.hungAtQuit)]);
   });
 
-  it('cleanGame：只有一行罚时，两格都是没有；没有表下的说明', () => {
-    const { html } = pageOf(cleanGame());
+  it('还挂着的那一句只按你的 hungAtQuit 写：你的是空的就不写（新手的不是空的也不写），你的只有一间就只写那一间', () => {
+    const { settlement, params } = pageOf(dndGame());
+    expect(settlement.novice.hungAtQuit.length).toBeGreaterThan(0);
+    const none = screenOf({ ...settlement, you: { ...settlement.you, hungAtQuit: [] } }, params);
+    expect(notesIn(none)).toEqual([text.unfinishedNote]);
+    const one = screenOf({ ...settlement, you: { ...settlement.you, hungAtQuit: [1305] } }, params);
+    expect(notesIn(one)).toEqual([text.unfinishedNote, text.hungNote([1305])]);
+    expect(text.hungNote([1305])).toBe('1305 到你收工时还挂着请勿打扰，不算没做完');
+    const youOnly = screenOf({ ...settlement, novice: { ...settlement.novice, hungAtQuit: [] } }, params);
+    expect(notesIn(youOnly)).toEqual([text.unfinishedNote, text.hungNote(settlement.you.hungAtQuit)]);
+  });
+
+  it('cleanGame：只有一行罚时，两格都是没有；表下没有"按真相算"那一句，只有还挂着的那一句', () => {
+    const { settlement, html } = pageOf(cleanGame());
     expect(rowsIn(html)).toEqual(['returned', 'penalties', 'equivalentFinish', 'walked']);
     expect(rowOf(html, 'penalties')).toContain(`<th scope="row">${text.penalties}</th>`);
     expect(cellOf(html, 'penalties', 'you')).toBe(text.noPenalty);
     expect(cellOf(html, 'penalties', 'novice')).toBe(text.noPenalty);
-    expect(html).not.toContain('class="st-note"');
+    expect(notesIn(html)).toEqual([text.hungNote(settlement.you.hungAtQuit)]);
+    expect(settlement.you.hungAtQuit).toEqual([1202, 1203, 1204, 1205, 1206, 1207, 1208, 1301, 1302, 1303, 1304, 1305, 1306, 1307]);
   });
 
   it('cutGame：你的 1201 是截断的结（is-cut），提示文字是 cutTitle；图例有 17:00 停下、没做完', () => {
@@ -460,18 +496,7 @@ describe('结算页：别的结论和局面', () => {
     const game = dndGame();
     const { html } = pageOf(game);
     const frozen = deepFreeze(settle(game.world, game.state));
-    expect(
-      renderToStaticMarkup(
-        <SettlementScreen
-          settlement={frozen}
-          params={game.world.params}
-          onBack={ignore}
-          onReplay={ignore}
-          onNewShift={ignore}
-          onCopyLink={copyNothing}
-        />,
-      ),
-    ).toBe(html);
+    expect(screenOf(frozen, game.world.params)).toBe(html);
   });
 });
 

@@ -428,6 +428,9 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     ['预览等待', start, act.wait(3)],
     ['开过门的房间，不预览', opened, null],
     ['敲门被拒以后', refused, null],
+    ['打完电话以后', play(world, start, act.call()), null],
+    ['预览休息', waitUntil(world, start, breakEarliest), act.break()],
+    ['预览打扫，14:30 前结束不了', waitUntil(world, start, breakLatest - 3), act.service(1207)],
     ['14:30 起只能休息', waitUntil(world, start, breakLatest), null],
     ['17:00 以后', late, null],
     ['17:00 以后预览还车', late, act.finish()],
@@ -438,13 +441,22 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(chineseIn(testScreen(world, state, selected))).toEqual([]);
   });
 
-  it('测试语言的标记确实画出来了：游戏名、复制链接、开门看到、房间描述、提示文字里的描述，免得空过', () => {
+  it('测试语言的标记确实画出来了：游戏名、目标和计分、时间轴的说明、复制链接、上一个动作的三种结果、预览里的新句子、房间描述、提示文字里的描述，免得空过', () => {
     const html = cases.map(([, state, selected]) => testScreen(world, state, selected)).join('\n');
     const markers = [
       '[title]',
       '[tier.standard]',
+      `<p class="shift-goal">[goal ${world.params.penalties.vipLate} ${world.params.penalties.unfinished}]</p>`,
+      '>[timeline.breakLatest]<',
+      '>[timeline.targetFinish]<',
+      '>[timeline.hardStop]<',
       '[link.copy]',
       '[preview.opened 1207 [descriptions.',
+      '<p class="ab-result">[preview.refused 1203 10:15]</p>',
+      '<p class="ab-result">[preview.called 1201,1202 ]</p>',
+      '[preview.breakRule]',
+      '[preview.breakNextSure 14:30]',
+      '[preview.finishHung ',
       '[taskSheet.summary',
       '[illegal.',
       '<button type="button" class="ab-settle">[settlement.open]</button>',
@@ -536,6 +548,7 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.noPenalty]',
       '[settlement.penalties]',
       '[settlement.unfinishedNote]',
+      '<p class="st-note">[settlement.hungNote ',
       '[settlement.equivalentFinish]',
       '[settlement.walked]',
       '[settlement.minutes ',

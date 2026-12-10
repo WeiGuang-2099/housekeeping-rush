@@ -33,6 +33,11 @@ export interface DescriptionText {
 export interface UiText {
   /** 游戏名，主界面顶上。 */
   readonly title: string;
+  /**
+   * 主界面页头下面常驻的一句：目标和计分。vipLate、unfinished 是 params.penalties 里贵宾超时、收工时没做完的
+   * 每间罚多少分钟（阶段 1 没有催房，不写催房）。
+   */
+  readonly goal: (vipLate: number, unfinished: number) => string;
   /** 难度档的名字，主界面顶上。 */
   readonly tier: Readonly<Record<Tier, string>>;
   /** 房型的全称，任务单上用。 */
@@ -103,6 +108,8 @@ export interface SettlementText {
   readonly penalties: string;
   /** 有没做完的房间时，表下的说明：请勿打扰房按真相算。 */
   readonly unfinishedNote: string;
+  /** 你没做、到你收工时还挂着请勿打扰的房间（按 world.rooms 的顺序）：不算没做完。有这样的房间时写在表下。 */
+  readonly hungNote: (rooms: readonly RoomId[]) => string;
   readonly equivalentFinish: string;
   readonly walked: string;
   /** 步行那一格：多少分钟。 */
@@ -152,6 +159,13 @@ export interface PreviewText {
   readonly hint: string;
   /** 还没选动作、上一个动作开门打扫了一间房时，写在提示的位置上：开门看到的房间描述。 */
   readonly opened: (room: RoomId, description: string) => string;
+  /** 同上，上一个动作敲门被拒：客人说几点以后再来（comeBackAt 是钟点）。 */
+  readonly refused: (room: RoomId, comeBackAt: string) => string;
+  /**
+   * 同上，上一个动作打给主管：这次新报的已退房间和已摘牌的请勿打扰房（各按 view.rooms 的顺序），两样都可能是空的。
+   * 电话只报新的变化，已经知道的不再报。
+   */
+  readonly called: (departed: readonly RoomId[], lifted: readonly RoomId[]) => string;
   /** 班次已经结束（还完车）。clock 是还完车的时刻。 */
   readonly ended: (clock: string) => string;
   /** 各个动作的标题。 */
@@ -172,8 +186,14 @@ export interface PreviewText {
   /** 17:00 前可能做不完、一定做不完。clock 是 17:00。 */
   readonly cutMaybe: (clock: string) => string;
   readonly cutSure: (clock: string) => string;
-  /** 没敲过门，客人可能在：在的话敲门以后几点就回来。 */
+  /** 没敲过门，客人可能在：在的话几点敲完门，这一步就结束（人留在门口），客人会说几点以后再来。 */
   readonly mayBeRefused: (clock: string) => string;
+  /**
+   * 还没休息时，这一步结束的时刻一定、可能不早于 14:30（clock 是 params.shift.breakLatest）：到了那一刻，
+   * 接下来只能休息。
+   */
+  readonly breakNextSure: (clock: string) => string;
+  readonly breakNextMaybe: (clock: string) => string;
   /** 布草：这一步用几份、用完车里剩几份；接着做的房间不再用布草。 */
   readonly linen: (used: number, left: number) => string;
   readonly noLinen: string;
@@ -187,14 +207,20 @@ export interface PreviewText {
   readonly restockPlan: (clock: string, capacity: number) => string;
   /** 打电话：几点挂断，主管报的是挂断那一刻的房态。 */
   readonly callPlan: (clock: string) => string;
-  /** 休息：几点开始（到达服务间的时刻），几点休息完。 */
+  /** 休息：几点开始（到达服务间的时刻），几点休息完；休息的规矩（每班必须休息一次，休息过才能收工）。 */
   readonly breakPlan: (start: string, end: string) => string;
+  readonly breakRule: string;
   /** 等待：等几分钟，到几点；选分钟数的那一排按钮的说明。 */
   readonly waitPlan: (minutes: number, clock: string) => string;
   readonly waitPick: string;
   /** 收工还车：几点还完车；17:00 以后是强制下班，clock 是 17:00。 */
   readonly finishPlan: (clock: string) => string;
   readonly forced: (clock: string) => string;
+  /**
+   * 收工还车时还不知道摘牌的请勿打扰房（recall 的 stillHung，按 view.rooms 的顺序）：不挡收工；收工时已经摘牌却没做的，
+   * 每间罚 penalty 分钟（params.penalties.unfinished）。
+   */
+  readonly finishHung: (rooms: readonly RoomId[], penalty: number) => string;
   /** 不合法时原因前面的字。 */
   readonly cannot: string;
   readonly confirm: string;
@@ -244,6 +270,9 @@ export interface TimelineText {
   readonly breakWindow: string;
   /** 14:30 那条线的说明：还没休息的话，从这里起只能休息。 */
   readonly breakLatest: string;
+  /** 16:00、17:00 两个刻度下面的说明：目标下班时间、强制下班时间。窄屏上不写。 */
+  readonly targetFinish: string;
+  readonly hardStop: string;
   /** 已经休息过的那一段。 */
   readonly breakTaken: string;
   /** 小旗上房号后面的字：贵宾时限。窄屏上只留房号。 */

@@ -10,7 +10,9 @@
 import { describe, expect, it } from 'vitest';
 import { cleanMinutes, initial, observe, PARAMS, recall, type RoomId, type State, type View, type World } from '../src/engine';
 import {
+  justCalled,
   justOpened,
+  justRefused,
   roomFacts,
   roomInfos,
   roomStatus,
@@ -342,6 +344,62 @@ describe('justOpened：刚开过门的房间', () => {
     expect(justOpened(viewAt(world, cleaned))).not.toBeNull();
     expect(justOpened(viewAt(world, play(world, cleaned, act.wait(1))))).toBeNull();
     expect(justOpened(viewAt(world, play(world, cleaned, act.call())))).toBeNull();
+  });
+});
+
+describe('justRefused：刚敲门被拒', () => {
+  // 1203 的客人 100 才出门，回来时间按 15 分钟向上取整是 105；1201 开工前已退。
+  const world = controlledWorld({ 1201: departure(), 1203: stayover({ availableFrom: 100 }) });
+
+  it('最后一个动作敲门被拒：房号和客人说的回来时间（就是 View 里那间房的 knownAvailableFrom）', () => {
+    const refused = play(world, initial(world), act.service(1203));
+    expect(justRefused(viewAt(world, refused))).toEqual({ room: 1203, comeBackAt: 105 });
+    expect(comeBackOf(world, refused, 1203)).toBe(105);
+  });
+
+  it('开工时、打扫完、打电话、被拒以后又做了别的动作（等待）：null', () => {
+    const start = initial(world);
+    expect(justRefused(viewAt(world, start))).toBeNull();
+    expect(justRefused(viewAt(world, play(world, start, act.call())))).toBeNull();
+    expect(justRefused(viewAt(world, play(world, start, act.call(), act.service(1201))))).toBeNull();
+    expect(justRefused(viewAt(world, play(world, start, act.service(1203), act.wait(1))))).toBeNull();
+  });
+});
+
+describe('justCalled：刚打完电话', () => {
+  // 1201 开工前已退，1202 在 50 退房，1203 延迟退房（12:00）；1305 在 1 摘牌，1306 在 60 摘牌；没写到的整班不摘牌。
+  const world = controlledWorld({
+    1201: departure(),
+    1202: departure({ availableFrom: 50 }),
+    1203: departure({ availableFrom: 210, lateCheckout: true }),
+    1305: dnd({ dndLiftsAt: 1 }),
+    1306: dnd({ dndLiftsAt: 60 }),
+  });
+
+  it('只列这通电话新报的房间，各按 view.rooms 的顺序；已经知道的不再报；什么都没报也不是 null', () => {
+    const first = play(world, initial(world), act.call());
+    expect(justCalled(viewAt(world, first))).toEqual({ departed: [1201], lifted: [1305] });
+    const again = play(world, first, act.call());
+    expect(justCalled(viewAt(world, again))).toEqual({ departed: [], lifted: [] });
+    const later = play(world, waitUntil(world, again, 60), act.call());
+    expect(justCalled(viewAt(world, later))).toEqual({ departed: [1202], lifted: [1306] });
+    const lunch = play(world, waitUntil(world, later, 210), act.call());
+    expect(justCalled(viewAt(world, lunch))).toEqual({ departed: [1203], lifted: [] });
+  });
+
+  it('一通电话同时报两间已退：按 view.rooms 的顺序', () => {
+    const both = play(world, waitUntil(world, initial(world), 50), act.call());
+    expect(justCalled(viewAt(world, both))).toEqual({ departed: [1201, 1202], lifted: [1305] });
+  });
+
+  it('开工时、打完电话以后又做了别的动作（等待、打扫）、敲门被拒：null', () => {
+    const start = initial(world);
+    expect(justCalled(viewAt(world, start))).toBeNull();
+    const called = play(world, start, act.call());
+    expect(justCalled(viewAt(world, play(world, called, act.wait(1))))).toBeNull();
+    expect(justCalled(viewAt(world, play(world, called, act.service(1201))))).toBeNull();
+    const knockWorld = controlledWorld({ 1203: stayover({ availableFrom: 100 }) });
+    expect(justCalled(viewAt(knockWorld, play(knockWorld, initial(knockWorld), act.service(1203))))).toBeNull();
   });
 });
 

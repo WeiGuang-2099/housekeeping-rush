@@ -1,6 +1,7 @@
 /**
  * 动作预览（src/ui/preview.ts）的单元测试：每种动作的步行、到达、完成时刻、打扫时间的范围、客人可能在、17:00 截断、
- * 布草、时限判断；不合法时给 illegalReasonForView 的原因；哪些控件能点、全局的原因、等待的上限；数值从参数读。
+ * 之后只能休息、布草、时限判断；不合法时给 illegalReasonForView 的原因；哪些控件能点、全局的原因、等待的上限；
+ * 数值从参数读。
  * 和 apply 逐一核对在 tests/ui-preview.property.test.ts。
  *
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。标准档：同层每个门位 1 分钟，跨层先走到
@@ -9,7 +10,17 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { illegalReasonForView, initial, observe, type Action, type State, type View, type World } from '../src/engine';
+import {
+  illegalReasonForView,
+  initial,
+  observe,
+  PARAMS,
+  type Action,
+  type Params,
+  type State,
+  type View,
+  type World,
+} from '../src/engine';
 import {
   BUTTONS,
   buttonAction,
@@ -56,6 +67,7 @@ describe('打扫', () => {
       finish: { from: 14, to: 26 },
       cut: 'none',
       refusedAt: 3,
+      breakNext: 'none',
       linen: 1,
       resumed: 0,
       deadlines: [],
@@ -153,6 +165,59 @@ describe('打扫', () => {
       { kind: 'vip', at: 270, verdict: 'onTime' },
       { kind: 'rush', at: 40, verdict: 'maybeLate' },
     ]);
+  });
+
+  it('之后只能休息（还没休息）：最早做完不早于 14:30 是一定，最晚做完早于 14:30 是不会，其余是可能；边界两侧都查', () => {
+    // 1204 退房房在门位 2，走 2 分钟，24 到 48 分钟：在 t 出发，t + 26 到 t + 50 做完。14:30 是 360。
+    const world = controlledWorld({ 1204: departure() });
+    const called = play(world, initial(world), act.call());
+    const breakNextAt = (minute: number) => {
+      const plan = planAt(world, waitUntil(world, called, minute), act.service(1204));
+      return plan.type === 'service' ? [plan.finish.from, plan.finish.to, plan.breakNext] : [];
+    };
+    expect(world.params.shift.breakLatest).toBe(360);
+    expect(breakNextAt(309)).toEqual([335, 359, 'none']);
+    expect(breakNextAt(310)).toEqual([336, 360, 'maybe']);
+    expect(breakNextAt(333)).toEqual([359, 383, 'maybe']);
+    expect(breakNextAt(334)).toEqual([360, 384, 'sure']);
+  });
+
+  it('之后只能休息：客人可能在的话，被拒时这一步就结束了，最早的结束时刻是被拒的时刻', () => {
+    // 同在门位 2：续住房没敲过门，在 356 出发，358 到，359 被拒，370 到 382 做完；退房房 382 到 406 做完。
+    const world = controlledWorld({ 1203: departure(), 1204: stayover() });
+    const ready = waitUntil(world, play(world, initial(world), act.call()), 356);
+    expect(planAt(world, ready, act.service(1204))).toMatchObject({ refusedAt: 359, finish: { from: 370, to: 382 }, breakNext: 'maybe' });
+    expect(planAt(world, ready, act.service(1203))).toMatchObject({ refusedAt: null, finish: { from: 382, to: 406 }, breakNext: 'sure' });
+    // 晚一分钟出发，被拒也在 14:30（含）以后：一定。
+    const later = waitUntil(world, ready, 357);
+    expect(planAt(world, later, act.service(1204))).toMatchObject({ refusedAt: 360, breakNext: 'sure' });
+  });
+
+  it('之后只能休息：休息过了一律不会，做完多晚都一样', () => {
+    const world = controlledWorld({ 1204: departure() });
+    const state = play(world, restedAt(world, 332), act.call());
+    expect(state.minute).toBe(334);
+    expect(planAt(world, state, act.service(1204))).toMatchObject({ finish: { from: 360, to: 384 }, breakNext: 'none' });
+  });
+
+  it('之后只能休息：17:00 起只能收工还车，先于只能休息；一定做不完（停在 17:00）就不会，可能做不完只是可能', () => {
+    // 三档和 ODD_PARAMS 里，还没休息时出发的打扫最晚也在 17:00 前很久做完（tests/helpers/params.ts 算过），走不到截断。
+    // 这里把 breakLatest 挪到 500（16:50）才走得到：还没休息、16:50 以前出发，做到 17:00 被截断。
+    const params: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 500 } };
+    const world = controlledWorld({ 1201: departure() }, { params });
+    const called = play(world, initial(world), act.call());
+    // 16:40 出发：走 1 分钟，491 到，515 到 539 都晚于 17:00，停在 17:00。
+    expect(planAt(world, waitUntil(world, called, 490), act.service(1201))).toMatchObject({
+      cut: 'sure',
+      finish: { from: 510, to: 510 },
+      breakNext: 'none',
+    });
+    // 16:30 出发：481 到，505 到 529；505 在 16:50 到 17:00 之间，529 停在 17:00。
+    expect(planAt(world, waitUntil(world, called, 480), act.service(1201))).toMatchObject({
+      cut: 'maybe',
+      finish: { from: 505, to: 510 },
+      breakNext: 'maybe',
+    });
   });
 
   it('时限遇上一定做不完是赶不上，遇上可能做不完是可能赶不上', () => {
@@ -322,6 +387,21 @@ describe('数值从参数读', () => {
     expect(planAt(world, called, act.service(301))).toMatchObject({ walk: 5, cleaning: { from: 30, to: 60 }, linen: 3 });
     expect(planAt(world, called, act.restock())).toMatchObject({ walk: 0, end: called.minute + ODD_PARAMS.cart.restockMinutes });
     expect(waitLimit(observe(world, called), world.params)).toBe(ODD_PARAMS.waitStepMinutes);
+  });
+
+  it('ODD_PARAMS：之后只能休息看的是参数的 breakLatest（300）和敲门的分钟数（2）', () => {
+    const world = controlledWorld({ 503: stayover() }, { params: ODD_PARAMS });
+    // 503 走 4 分钟；在 294 出发，298 到，300 被拒：最早的结束恰好是 300，一定。早一分钟出发是可能。
+    const { breakLatest } = ODD_PARAMS.shift;
+    const start = breakLatest - 4 - ODD_PARAMS.knockRefusedMinutes;
+    expect(planAt(world, waitUntil(world, initial(world), start), act.service(503))).toMatchObject({
+      refusedAt: breakLatest,
+      breakNext: 'sure',
+    });
+    expect(planAt(world, waitUntil(world, initial(world), start - 1), act.service(503))).toMatchObject({
+      refusedAt: breakLatest - 1,
+      breakNext: 'maybe',
+    });
   });
 });
 

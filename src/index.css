@@ -97,6 +97,18 @@ body {
   font-size: 14px;
 }
 
+/* 页头下面常驻的一句：目标和计分（ShiftScreen.tsx）。纸色底上 --quiet 不到 4.5:1，这一句要读，用墨色。 */
+.shift-goal {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .shift-goal {
+    font-size: 13px;
+  }
+}
+
 /*
  * 复制链接：页头右边的按钮。按钮下面那一行提示（role="status"，平常为空）绝对定位在按钮下方、靠右，不占布局：
  * 提示出现、消失时按钮不挪，页头的高度也不变。提示可以折行，最宽到屏幕宽度减去两边的空白，不出现横向滚动；
@@ -306,8 +318,13 @@ body {
     padding: 4px 24px 0;
   }
 
-  /* 窄屏上旗字只留房号（timelineModel.ts 的 LABEL_SPAN 按这个宽度定），刻度字也小一号，16:00 和 17:00 才不挤在一起。 */
-  .tl-flag-word {
+  /*
+   * 窄屏上旗字只留房号（timelineModel.ts 的 LABEL_SPAN 按这个宽度定），刻度字也小一号，16:00 和 17:00 才不挤在一起。
+   * 16:00、17:00 下面的说明也不写：两句挤在一起，17:00 那句还会伸出时间轴。
+   */
+  .tl-flag-word,
+  .tl-note[data-role='targetFinish'],
+  .tl-note[data-role='hardStop'] {
     display: none;
   }
 
@@ -715,14 +732,14 @@ body {
   font-size: 14px;
 }
 
-/* 开门看到：没选动作时写在提示的上面，后面的提示或原因紧贴着它。 */
-.ab-opened {
+/* 上一个动作的结果（开门看到、敲门被拒、主管报了什么）：没选动作时写在提示的上面，后面的提示或原因紧贴着它。 */
+.ab-result {
   margin: 10px 0 0;
   color: var(--ink);
   font-size: 14px;
 }
 
-.ab-opened + .ab-hint {
+.ab-result + .ab-hint {
   margin-top: 2px;
 }
 
@@ -872,7 +889,7 @@ body {
   .ab-lines,
   .ab-cannot,
   .ab-hint,
-  .ab-opened {
+  .ab-result {
     font-size: 13px;
   }
 

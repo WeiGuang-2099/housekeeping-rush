@@ -11,7 +11,18 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { zhUi } from '../src/content/zh/ui';
-import { initial, observe, PARAMS, recall, toClock, type Action, type Params, type State, type View, type World } from '../src/engine';
+import {
+  initial,
+  observe,
+  PARAMS,
+  recall,
+  toClock,
+  type Action,
+  type Params,
+  type State,
+  type View,
+  type World,
+} from '../src/engine';
 import { Cart } from '../src/ui/Cart';
 import { FloorPlan } from '../src/ui/FloorPlan';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
@@ -19,7 +30,8 @@ import { roomInfos, taskSheetOrder } from '../src/ui/rooms';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { TaskSheet } from '../src/ui/TaskSheet';
 import { Timeline } from '../src/ui/Timeline';
-import { act, play, waitUntil } from './helpers/drive';
+import { percentOf, timelineModel } from '../src/ui/timelineModel';
+import { act, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, TIERS } from './helpers/play';
 import { controlledWorld, departure, dnd, stayover } from './helpers/world';
@@ -170,17 +182,62 @@ describe('布草车', () => {
   });
 });
 
+/** 时间轴上刻度下面（或休息那一段下面）的说明：data-role 到字的对照，按出现的顺序。 */
+function notesIn(html: string): Record<string, string> {
+  return Object.fromEntries(
+    [...html.matchAll(/<span class="tl-note" data-role="(\w+)"[^>]*>([^<]*)<\/span>/g)].map((match) => [match[1], match[2]]),
+  );
+}
+
 describe('时间轴', () => {
-  it('开工时：现在 08:30，刻度的钟点，贵宾时限的小旗，休息的两条说明', () => {
+  it('开工时：现在 08:30，刻度的钟点，贵宾时限的小旗；10:30、14:30、16:00、17:00 下面各一句说明', () => {
     const world = controlledWorld({ 1202: departure({ vipDeadline: 270 }), 1304: departure({ vipDeadline: 330 }) });
     const html = render(Timeline, world, initial(world));
     expect(html).toContain(zhUi.timeline.now(toClock(0)));
     for (const clock of ['08:30', '10:30', '14:30', '16:00', '17:00']) expect(html).toContain(`>${clock}<`);
     expect(roomsIn(html)).toEqual([1202, 1304]);
     expect(html).toContain(zhUi.timeline.vipTitle(1202, toClock(270), false));
-    expect(html).toContain(zhUi.timeline.breakWindow);
-    expect(html).toContain(zhUi.timeline.breakLatest);
+    expect(notesIn(html)).toEqual({
+      breakEarliest: zhUi.timeline.breakWindow,
+      breakLatest: zhUi.timeline.breakLatest,
+      targetFinish: zhUi.timeline.targetFinish,
+      hardStop: zhUi.timeline.hardStop,
+    });
     expect(html).not.toContain(`>${zhUi.timeline.breakTaken}<`);
+  });
+
+  it('说明的字：14:30 写没休息就只能休息，16:00 写目标下班，17:00 写强制下班，四句两两不同', () => {
+    expect(zhUi.timeline.breakLatest).toBe('没休息就只能休息');
+    expect(zhUi.timeline.targetFinish).toBe('目标下班');
+    expect(zhUi.timeline.hardStop).toBe('强制下班');
+    const notes = [zhUi.timeline.breakWindow, zhUi.timeline.breakLatest, zhUi.timeline.targetFinish, zhUi.timeline.hardStop];
+    expect(new Set(notes).size).toBe(notes.length);
+  });
+
+  it('16:00、17:00 的说明在它们的刻度下面：和刻度的钟点同一个横向位置', () => {
+    const world = controlledWorld({});
+    const html = render(Timeline, world, initial(world));
+    for (const [role, clock] of [
+      ['targetFinish', '16:00'],
+      ['hardStop', '17:00'],
+    ] as const) {
+      const label = new RegExp(`<span class="tl-tick-label mono" style="left:([\\d.]+%)[^"]*">${clock}</span>`).exec(html);
+      const note = new RegExp(`<span class="tl-note" data-role="${role}" style="left:([\\d.]+%)`).exec(html);
+      expect(note?.[1], role).toBe(label?.[1]);
+      expect(note?.[1], role).toBeDefined();
+    }
+  });
+
+  it('休息得很晚（中点离 16:00 不到 NOTE_SPAN 分钟）：不写 16:00 的说明，免得和"休息"叠在一起；17:00 照写', () => {
+    // 1307 灾难级退房房在 13 楼门位 4，走 8 分钟、做 48 分钟：351 出发，407 做完，已过 14:30，只能休息；
+    // 走回服务间 8 分钟，415 到 445 休息，中点 430，离 16:00（450）20 分钟。
+    const world = controlledWorld({ 1307: departure({ mess: 'disaster' }) });
+    const done = play(world, waitUntil(world, play(world, initial(world), act.call()), 351), act.service(1307));
+    expect(done.minute).toBe(407);
+    const rested = play(world, done, act.break());
+    expect(last(rested)).toMatchObject({ start: 407, walk: 8, end: 445 });
+    const notes = notesIn(render(Timeline, world, rested));
+    expect(notes).toEqual({ hardStop: zhUi.timeline.hardStop, breakTaken: zhUi.timeline.breakTaken });
   });
 
   it('ODD_PARAMS：刻度的钟点从参数换算', () => {
@@ -191,6 +248,17 @@ describe('时间轴', () => {
       expect(html).toContain(`>${toClock(minute)}<`);
     }
     expect(html).not.toContain('>17:00<');
+  });
+
+  it('"休息"写在实际休息那一段的中点（16:00 那句让不让开按这个位置算）：休息得很晚的那一次是 430 处', () => {
+    const world = controlledWorld({ 1307: departure({ mess: 'disaster' }) });
+    const done = play(world, waitUntil(world, play(world, initial(world), act.call()), 351), act.service(1307));
+    const rested = play(world, done, act.break());
+    const html = render(Timeline, world, rested);
+    const model = timelineModel(observe(world, rested), world.params);
+    expect(model.breakTaken).toEqual({ from: 415, to: 445 });
+    const note = /<span class="tl-note" data-role="breakTaken" style="left:([\d.]+)%/.exec(html);
+    expect(Number(note?.[1])).toBeCloseTo(percentOf(430, model.end), 9);
   });
 
   it('休息过了：不再写可以休息和只能休息，改写休息；指针上方是现在的时刻；敲门被拒的房间在回来时间处有小点', () => {
@@ -204,6 +272,12 @@ describe('时间轴', () => {
     expect(html).not.toContain(zhUi.timeline.breakWindow);
     expect(html).not.toContain(zhUi.timeline.breakLatest);
     expect(html).toContain(`>${zhUi.timeline.breakTaken}<`);
+    // 10:30 休息的中点离 16:00 很远，16:00、17:00 的说明照写。
+    expect(notesIn(html)).toEqual({
+      targetFinish: zhUi.timeline.targetFinish,
+      hardStop: zhUi.timeline.hardStop,
+      breakTaken: zhUi.timeline.breakTaken,
+    });
     const comeBack = observe(world, rested).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
     if (comeBack === null) throw new Error('1203 没有回来时间');
     expect(html).toContain(zhUi.timeline.comeBackTitle(1203, toClock(comeBack)));
@@ -272,6 +346,51 @@ describe('主界面', () => {
     for (const part of ['class="timeline"', 'class="floor-plan"', 'class="task-sheet"', 'class="cart"', 'class="action-bar"']) {
       expect(html).toContain(part);
     }
+  });
+});
+
+/** 页头下面那一句目标和计分（整个 p 元素）。 */
+function goalOf(params: Params): string {
+  return `<p class="shift-goal">${zhUi.goal(params.penalties.vipLate, params.penalties.unfinished)}</p>`;
+}
+
+describe('页头下面的目标和计分', () => {
+  it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
+    '%s：紧跟在页头后面、时间轴前面，贵宾超时和没做完的每间罚时从参数读',
+    (_name, params) => {
+      const world = controlledWorld({}, { params });
+      const html = renderScreen(world, initial(world));
+      expect(html).toContain(`</header>${goalOf(params)}<section class="timeline"`);
+      expect(html.split('class="shift-goal"').length - 1).toBe(1);
+    },
+  );
+
+  it('分钟数真的写进去了：ODD_PARAMS 罚 35 和 50，和标准档的 30、45 不同；钉住中文的样子', () => {
+    expect(zhUi.goal(35, 50)).toContain('35');
+    expect(zhUi.goal(35, 50)).toContain('50');
+    expect(zhUi.goal(35, 50)).not.toBe(zhUi.goal(50, 35));
+    expect(zhUi.goal(30, 45)).toBe('成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 30 分钟，收工时没做完的房间每间罚 45 分钟');
+  });
+
+  it('整班都在，不被替掉：开过门、敲门被拒、打过电话、预览动作、17:00 以后、班次结束以后都是同一句', () => {
+    const world = controlledWorld({
+      1201: departure(),
+      1203: stayover({ availableFrom: 100 }),
+      1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    });
+    const start = initial(world);
+    const opened = play(world, start, act.service(1207));
+    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+    const late = waitUntil(world, rested, world.params.shift.hardStop);
+    const screens = [
+      renderScreen(world, opened),
+      renderScreen(world, play(world, start, act.service(1203))),
+      renderScreen(world, play(world, start, act.call())),
+      renderScreen(world, start, act.service(1201)),
+      renderScreen(world, late),
+      renderScreen(world, play(world, late, act.finish())),
+    ];
+    for (const html of screens) expect(html).toContain(`</header>${goalOf(world.params)}`);
   });
 });
 
@@ -411,6 +530,49 @@ describe('动作预览', () => {
     expect(previewTextOf(html)).toContain(zhUi.preview.restockPlan(toClock(state.minute + 1 + 5), world.params.cart.capacity));
   });
 
+  it('打完电话、没选动作：动作栏写主管这次报了哪些房间，不写提示；预览动作时让给预览', () => {
+    // 这个世界里 1201、1202 开工前已退，没写到的房间整班不摘牌。
+    const called = play(world, initial(world), act.call());
+    const html = renderScreen(world, called);
+    expect(html).toContain(`<p class="ab-result">${zhUi.preview.called([1201, 1202], [])}</p>`);
+    expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
+    expect(renderScreen(world, called, act.wait(1))).not.toContain('ab-result');
+    // 马上再打一次：没有新的变化，也写一句。
+    expect(renderScreen(world, play(world, called, act.call()))).toContain(
+      `<p class="ab-result">${zhUi.preview.called([], [])}</p>`,
+    );
+  });
+
+  it('预览休息：步行、几点开始到几点，加一句休息的规矩', () => {
+    const state = waitUntil(world, initial(world), world.params.shift.breakEarliest);
+    const text = previewTextOf(renderScreen(world, state, act.break()));
+    expect(text).toContain(zhUi.preview.breakPlan('10:30', '11:00'));
+    expect(text).toContain(zhUi.preview.breakRule);
+  });
+
+  it('预览打扫：还没休息、到 14:30（含）才结束时，写接下来只能休息；早上出发不写', () => {
+    // 1204 续住房在门位 2：357 出发，359 到，360 被拒，或者 371 到 383 做完，都不早于 14:30。
+    const html = renderScreen(world, waitUntil(world, initial(world), 357), act.service(1204));
+    expect(previewTextOf(html)).toContain(zhUi.preview.breakNextSure('14:30'));
+    const early = previewTextOf(renderScreen(world, initial(world), act.service(1204)));
+    expect(early).not.toContain(zhUi.preview.breakNextSure('14:30'));
+    expect(early).not.toContain(zhUi.preview.breakNextMaybe('14:30'));
+  });
+
+  it('预览收工还车：还不知道摘牌的请勿打扰房写在最后，不挡收工，每间罚多少从参数读', () => {
+    const finishWorld = controlledWorld({ 1201: stayover() });
+    const done = play(finishWorld, initial(finishWorld), act.service(1201));
+    const rested = play(finishWorld, waitUntil(finishWorld, done, 119), act.break());
+    const hung = observe(finishWorld, rested)
+      .rooms.filter((room) => room.id !== 1201)
+      .map((room) => room.id);
+    const text = previewTextOf(renderScreen(finishWorld, rested, act.finish()));
+    // 休息完人就在服务间，不用走路，还车 returnCartMinutes 分钟。
+    expect(text).toContain(zhUi.preview.finishPlan(toClock(rested.minute + finishWorld.params.shift.returnCartMinutes)));
+    expect(text).toContain(zhUi.preview.finishHung(hung, finishWorld.params.penalties.unfinished));
+    expect(text.trim().endsWith(zhUi.preview.finishHung(hung, finishWorld.params.penalties.unfinished))).toBe(true);
+  });
+
   it('14:30 起还没休息：只有休息能点，房间和房号都不能点，提示写原因', () => {
     const state = waitUntil(world, initial(world), world.params.shift.breakLatest);
     const html = renderScreen(world, state);
@@ -498,12 +660,12 @@ describe('房间描述', () => {
   const cleaned = play(world, initial(world), act.service(1207));
   const opened1207 = zhUi.preview.opened(1207, text1207);
 
-  it('开工时：哪里都没有描述，也没有开门看到', () => {
+  it('开工时：哪里都没有描述，也没有上一个动作的结果', () => {
     const html = renderScreen(world, initial(world));
     expect(html).not.toContain(text1207);
     expect(html).not.toContain(text1203);
     expect(html).not.toContain('ts-desc');
-    expect(html).not.toContain('ab-opened');
+    expect(html).not.toContain('ab-result');
   });
 
   it('打扫完 1207、没选动作：任务单那一行、平面图的提示文字、动作栏的开门看到都有描述，动作栏不写提示', () => {
@@ -512,7 +674,7 @@ describe('房间描述', () => {
     expect(count(html, /class="ts-desc"/g)).toBe(1);
     expect(titleOf(html, 1207)).toContain(text1207);
     expect(titleOf(html, 1203)).not.toContain(text1203);
-    expect(html).toContain(`<p class="ab-opened">${opened1207}</p>`);
+    expect(html).toContain(`<p class="ab-result">${opened1207}</p>`);
     // 正文直接查，不只经 zhUi.preview.opened 算出的期望值：句子的模板丢了描述时，期望值也会跟着丢。
     expect(previewTextOf(html)).toContain(text1207);
     expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
@@ -558,26 +720,29 @@ describe('房间描述', () => {
   it('同一个状态预览打电话：开门看到让给预览；不预览时（取消以后）又出现；任务单照样有描述', () => {
     const previewing = renderScreen(world, cleaned, act.call());
     expect(previewTextOf(previewing)).not.toContain(opened1207);
-    expect(previewing).not.toContain('ab-opened');
+    expect(previewing).not.toContain('ab-result');
     expect(rowOf(previewing, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
     expect(previewTextOf(renderScreen(world, cleaned))).toContain(opened1207);
   });
 
-  it('接着去 1203 被拒：1203 的描述没有揭晓；动作栏不再写 1207 的开门看到，改写提示；任务单 1207 那一行照样有描述', () => {
+  it('接着去 1203 被拒：1203 的描述没有揭晓；动作栏不再写 1207 的开门看到，改写客人说几点以后再来；任务单 1207 那一行照样有描述', () => {
     const refused = play(world, cleaned, act.service(1203));
     const html = renderScreen(world, refused);
     expect(html).not.toContain(text1203);
     expect(rowOf(html, 1203)).not.toContain('ts-desc');
     expect(previewTextOf(html)).not.toContain(opened1207);
-    expect(previewTextOf(html)).toContain(zhUi.preview.hint);
+    const comeBack = observe(world, refused).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
+    if (comeBack === null) throw new Error('1203 没有回来时间');
+    expect(html).toContain(`<p class="ab-result">${zhUi.preview.refused(1203, toClock(comeBack))}</p>`);
+    expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
     expect(rowOf(html, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
 
-    // 再打扫完没有描述的 1205：那一行没有描述，动作栏照写提示。
+    // 再打扫完没有描述的 1205：那一行没有描述，也没有上一个动作的结果，动作栏写提示。
     const done = play(world, refused, act.service(1205));
     const doneHtml = renderScreen(world, done);
     expect(observe(world, done).rooms.find((room) => room.id === 1205)?.doneAt).not.toBeNull();
     expect(rowOf(doneHtml, 1205)).not.toContain('ts-desc');
-    expect(doneHtml).not.toContain('ab-opened');
+    expect(doneHtml).not.toContain('ab-result');
     expect(previewTextOf(doneHtml)).toContain(zhUi.preview.hint);
   });
 
@@ -599,7 +764,7 @@ describe('房间描述', () => {
     expect(text).toContain(zhUi.preview.opened(1201, textCut));
     expect(text).toContain(textCut);
     expect(text).toContain(zhUi.illegal.afterHardStop('17:00'));
-    // 先写开门看到，紧接着写原因：index.css 的 .ab-opened + .ab-hint 靠这个相邻的先后，读屏软件也先读描述。
-    expect(html).toMatch(/<p class="ab-opened">[^<]*<\/p><p class="ab-hint">/);
+    // 先写开门看到，紧接着写原因：index.css 的 .ab-result + .ab-hint 靠这个相邻的先后，读屏软件也先读描述。
+    expect(html).toMatch(/<p class="ab-result">[^<]*<\/p><p class="ab-hint">/);
   });
 });

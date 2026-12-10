@@ -5,6 +5,7 @@
  * 2. 两边的成绩和 score 一致：你的是 score(world, state)，新手的是从开工经 runShift 做一班再 score；lead 是两者之差。
  * 3. 各类罚时落在哪几间房（逐间探测）：贵宾超时、催房超时、没做完的房间，含 17:00 截断的和收工时已经摘牌、你却不知道的
  *    请勿打扰房；按 world.rooms 的顺序；间数乘每间罚时等于 score 的这一类（ODD_PARAMS 的每间罚时和三档都不同）。
+ *    收工时还挂着请勿打扰、不算没做完的房间（hungAtQuit）：摘牌时刻和收工时刻的边界两侧，自己收工和强制下班各一组。
  * 4. 早、晚、一样三种结论和边界；成绩表要列的罚时。
  * 5. 纯函数：深度冻结的 world 和 state 照样算，同样的输入结果相同，不修改传入的对象；房间对不上时抛 score 的报错。
  *
@@ -12,9 +13,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { initial, runShift, score, type State, type World } from '../src/engine';
+import { initial, runShift, score, type RoomId, type State, type World } from '../src/engine';
 import { penaltyRows, PENALTY_KINDS, settle, verdictOf, type Settlement } from '../src/ui/settlement';
-import { act, errorOf, play, waitUntil, withRush } from './helpers/drive';
+import { act, errorOf, last, play, waitUntil, withRush } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
 import {
@@ -28,7 +29,7 @@ import {
   NOVICE_GHOST,
   refusedGame,
 } from './helpers/settlement';
-import { controlledWorld, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, stayover } from './helpers/world';
 
 /** 三类都没罚过。 */
 const NO_ROOMS = { vipLate: [], rushLate: [], unfinished: [] };
@@ -179,6 +180,57 @@ describe('各类罚时落在哪几间房', () => {
   });
 });
 
+/** 受控世界里整班不摘牌的请勿打扰房（没写到的房间都是），按 world.rooms 的顺序。 */
+function neverLifted(world: World): RoomId[] {
+  return world.rooms.filter((room) => room.kind === 'dnd' && room.dndLiftsAt === null).map((room) => room.id);
+}
+
+describe('收工时还挂着请勿打扰、不算没做完的房间（hungAtQuit）', () => {
+  it('leadGame：两边都正好是整班不摘牌的请勿打扰房，按 world.rooms 的顺序；做完的 1201、1307 不在里面', () => {
+    const { world, state } = leadGame();
+    const result = settle(world, state);
+    expect(result.you.hungAtQuit).toEqual([1202, 1203, 1204, 1205, 1206, 1207, 1208, 1301, 1302, 1303, 1304, 1305, 1306]);
+    expect(result.you.hungAtQuit).toEqual(neverLifted(world));
+    expect(result.novice.hungAtQuit).toEqual(neverLifted(world));
+  });
+
+  it('dndGame：200 摘牌、收工时刻 200 的 1207 算没做完，不在里面；新手做完了 1207，也不在里面', () => {
+    const { world, state } = dndGame();
+    const result = settle(world, state);
+    expect(result.you.penaltyRooms.unfinished).toEqual([1207]);
+    expect(result.you.hungAtQuit).not.toContain(1207);
+    expect(result.you.hungAtQuit).toEqual(neverLifted(world));
+    expect(result.novice.hungAtQuit).toEqual(neverLifted(world));
+  });
+
+  it('边界：dndGame 的走法，1207 晚 1 分钟（201）摘牌，收工时还挂着：在里面，不算没做完，没有罚时', () => {
+    const world = controlledWorld({ 1201: stayover(), 1207: dnd({ dndLiftsAt: 201 }) });
+    let state = play(world, initial(world), act.service(1201));
+    state = play(world, waitUntil(world, state, 119), act.break());
+    state = play(world, waitUntil(world, state, 200), act.finish());
+    expect(last(state)).toMatchObject({ start: 200, end: 205 });
+    const result = settle(world, state);
+    expect(result.you.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(result.you.hungAtQuit).toContain(1207);
+    expect(result.you.hungAtQuit).toEqual(world.rooms.filter((room) => room.kind === 'dnd').map((room) => room.id));
+  });
+
+  it('强制下班（ODD_PARAMS）：收工时刻是 17:00（480）；480 摘牌的 303 算没做完，481 摘牌的 304 还挂着；没做的退房房、续住房一律算没做完', () => {
+    const world = controlledWorld(
+      { 301: departure({ vipDeadline: 250 }), 302: stayover(), 303: dnd({ dndLiftsAt: 480 }), 304: dnd({ dndLiftsAt: 481 }) },
+      { params: ODD_PARAMS },
+    );
+    let state = play(world, waitUntil(world, initial(world), 100), act.break());
+    state = play(world, waitUntil(world, state, 480), act.finish());
+    expect(state.ended).toBe('hardStop');
+    const result = settle(world, state);
+    expect(result.you.forced).toBe(true);
+    expect(result.you.penaltyRooms.unfinished).toEqual([301, 302, 303]);
+    expect(result.you.hungAtQuit).toEqual([304, ...neverLifted(world)]);
+    expect(result.you.hungAtQuit).not.toContain(303);
+  });
+});
+
 describe('结论和成绩表的行', () => {
   it('verdictOf 的边界：1 是早 1 分钟，0 是一样，-1 是晚 1 分钟', () => {
     expect(verdictOf(1)).toStrictEqual({ code: 'ahead', minutes: 1 });
@@ -191,6 +243,7 @@ describe('结论和成绩表的行', () => {
     const card = (rooms: Partial<Settlement['you']['penaltyRooms']>): Settlement['you'] => ({
       score: score(leadGame().world, leadGame().state),
       penaltyRooms: { ...NO_ROOMS, ...rooms },
+      hungAtQuit: [],
       forced: false,
       log: [],
     });

@@ -8,11 +8,16 @@
  *    lead 是两者之差。两边每一类的间数乘 params.penalties 的这一类，等于 score.penalties 的这一类（ODD_PARAMS 的每间罚时
  *    和三档都不同）；每类的房号按 world.rooms 的顺序、不重复；贵宾超时的房间都有贵宾时限，催房超时的都有催房时限，
  *    没做完的房间在那一边的终态里都没做完。forced 等于 ended 为 'hardStop'；日志和终态的日志逐条相同。
+ *    收工时还挂着请勿打扰的房间（hungAtQuit）按真相直接算，不经逐间探测：没做的请勿打扰房里，整班不摘牌或者摘牌时刻晚于
+ *    收工时刻（强制下班是 17:00，否则是收工还车那一步的开始）的那些，按 world.rooms 的顺序；它和没做完的房间不相交，
+ *    两者合起来正好是终态里没做的房间。生成的世界里请勿打扰房在 11:00 到 14:00 之间摘牌，还有能做的房间时又不能提前
+ *    收工，"收工以后才摘牌"几乎碰不到，它和收工时刻两侧的边界由 tests/ui-settlement.test.ts 的受控局面查。
  * 3. 新手的那一半不取决于你怎么玩：同一个世界上四种轨迹的结算，新手那一半的 JSON 相同。
  * 4. 画得出来（UI_RUNS，即 RUNS 的五分之一）：终态经 settlementProps 画出结算页，不抛错；HTML 里两边的结、叉的个数等于
  *    两边 routeOf 的个数；结论那一句是 verdictText(verdictOf(lead))。
  * 5. 自检（fc.sample 配固定种子，三档）：样本里早、晚、一样都出现了（全知给早，随机序列给晚，新手从第 0 步做给一样）；
- *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）。
+ *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）；有还挂着的房间
+ *    （第 2 条的 hungAtQuit 不总是空的）。
  *
  * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。
  */
@@ -92,6 +97,18 @@ function checkCard(world: World, card: ScoreCard, final: State, label: string): 
   }
   expect(card.forced, label).toBe(final.ended === 'hardStop');
   expect(card.log, label).toStrictEqual(final.log);
+  const quitAt = final.ended === 'hardStop' ? world.params.shift.hardStop : final.log[final.log.length - 1]?.start;
+  expect(quitAt, label).toBeDefined();
+  const hung = world.rooms
+    .filter((room, index) => {
+      const notDone = final.rooms[index]?.doneAt === null;
+      return room.kind === 'dnd' && notDone && (room.dndLiftsAt === null || room.dndLiftsAt > (quitAt ?? 0));
+    })
+    .map((room) => room.id);
+  expect(card.hungAtQuit, `${label} 还挂着`).toEqual(hung);
+  const undone = final.rooms.filter((room) => room.doneAt === null).map((room) => room.id);
+  const byId = (a: number, b: number): number => a - b;
+  expect([...card.hungAtQuit, ...card.penaltyRooms.unfinished].sort(byId), `${label} 没做的`).toEqual(undone.sort(byId));
 }
 
 describe('结算：班次结束以后才有', () => {
@@ -189,11 +206,12 @@ describe('结算页：画得出来', () => {
 
 describe('结算：自检', () => {
   it.each(TIERS)(
-    '%s：固定种子的样本里早、晚、一样都出现了，罚过贵宾超时，没做完的房间里有请勿打扰房',
+    '%s：固定种子的样本里早、晚、一样都出现了，罚过贵宾超时，没做完的房间里有请勿打扰房，有还挂着的房间',
     (tier) => {
       const verdicts = new Set<VerdictCode>();
       let vipLate = 0;
       let unfinishedDnd = 0;
+      let hung = 0;
       const samples = fc.sample(fc.tuple(seedArb, picksArb, takeOverArb), { numRuns: SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks, takeOverAt] of samples) {
         const world = generate(seed, PARAMS[tier]);
@@ -204,12 +222,14 @@ describe('结算：自检', () => {
             if (card.penaltyRooms.vipLate.length > 0) vipLate++;
             const dnd = card.penaltyRooms.unfinished.filter((id) => world.rooms.find((room) => room.id === id)?.kind === 'dnd');
             if (dnd.length > 0) unfinishedDnd++;
+            if (card.hungAtQuit.length > 0) hung++;
           }
         }
       }
       expect([...verdicts].sort()).toEqual(['ahead', 'behind', 'even']);
       expect(vipLate).toBeGreaterThan(0);
       expect(unfinishedDnd).toBeGreaterThan(0);
+      expect(hung).toBeGreaterThan(0);
     },
     TIMEOUT,
   );

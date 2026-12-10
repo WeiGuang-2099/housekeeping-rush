@@ -1,15 +1,16 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论和成绩单、route.ts 的两边、显示切换和三种记号），
- * 按编号从语言包取文案，时刻用 clock.ts 换成钟点。不是组件，不调用 useText，文案表 t 由调用它的组件传进来
- * （组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了类型检查。
+ * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论和成绩单、route.ts 的两边、
+ * 显示切换和三种记号），按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。不是组件，不调用 useText，
+ * 文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了
+ * 类型检查。
  */
 
 import { isDescriptionId, type UiText } from '../content';
-import { toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
+import { recall, toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
 import type { ActionPlan, DeadlineCheck } from './preview';
-import { justOpened, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
+import { justCalled, justOpened, justRefused, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
 import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
 import type { PenaltyKind, ScoreCard, Verdict } from './settlement';
 
@@ -88,6 +89,21 @@ export function openedText(view: View, t: UiText): string | null {
   if (room === null) return null;
   const description = descriptionText(room.descriptionId, t);
   return description === null ? null : t.preview.opened(room.id, description);
+}
+
+/**
+ * 动作栏没选动作时写在提示位置上的一句：上一个动作的结果（只看最后一条日志，rooms.ts 的 justOpened、justRefused、
+ * justCalled）。开门打扫了一间有描述的房间写开门看到（openedText）；敲门被拒写客人说几点以后再来；打给主管写这次新报的
+ * 已退房间和已摘牌的请勿打扰房，什么都没报也写一句。别的动作、开工时、开门的房间没有描述时都是 null。
+ */
+export function resultText(view: View, t: UiText): string | null {
+  const opened = openedText(view, t);
+  if (opened !== null) return opened;
+  const refused = justRefused(view);
+  if (refused !== null) return t.preview.refused(refused.room, toClock(refused.comeBackAt));
+  const called = justCalled(view);
+  if (called !== null) return t.preview.called(called.departed, called.lifted);
+  return null;
 }
 
 /** 非法动作的原因写成一句话：按编号取语言包里的句子，原因里的时刻换成钟点。 */
@@ -178,8 +194,10 @@ function deadlineText(check: DeadlineCheck, t: UiText): string {
 
 /**
  * 合法动作的预览写成几句话，按显示的顺序（preview.ts 的计划）：
- * 打扫是步行、接着做（有的话）、打扫多久、几点做完或者 17:00 前做不完、客人可能在（有的话）、布草、这间房的时限；
- * 补货、休息、收工还车是步行和各自几点完；打电话是几点挂断；等待是等几分钟、到几点。
+ * 打扫是步行、接着做（有的话）、打扫多久、几点做完或者 17:00 前做不完、客人可能在（有的话）、之后只能休息（一定或可能的话）、
+ * 布草、这间房的时限；补货是步行和几点补完；休息是步行、几点开始到几点、休息的规矩；收工还车是步行、几点还完车、
+ * 强制下班（17:00 起）、还不知道摘牌的请勿打扰房（有的话，名单是 recall 的 stillHung，罚时是 params.penalties.unfinished）；
+ * 打电话是几点挂断；等待是等几分钟、到几点。
  */
 export function planLines(plan: ActionPlan, view: View, params: Params, t: UiText): string[] {
   const text = t.preview;
@@ -193,6 +211,9 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
       else lines.push(text.finishAt(toClock(plan.finish.from), toClock(plan.finish.to)));
       if (plan.cut === 'maybe') lines.push(text.cutMaybe(hardStop));
       if (plan.refusedAt !== null) lines.push(text.mayBeRefused(toClock(plan.refusedAt)));
+      const breakLatest = toClock(params.shift.breakLatest);
+      if (plan.breakNext === 'sure') lines.push(text.breakNextSure(breakLatest));
+      if (plan.breakNext === 'maybe') lines.push(text.breakNextMaybe(breakLatest));
       lines.push(plan.linen > 0 ? text.linen(plan.linen, view.cart - plan.linen) : text.noLinen);
       for (const check of plan.deadlines) lines.push(deadlineText(check, t));
       return lines;
@@ -202,12 +223,18 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
     case 'call':
       return [text.callPlan(toClock(plan.end))];
     case 'break':
-      return [text.walk(plan.walk, toClock(plan.start)), text.breakPlan(toClock(plan.start), toClock(plan.end))];
+      return [
+        text.walk(plan.walk, toClock(plan.start)),
+        text.breakPlan(toClock(plan.start), toClock(plan.end)),
+        text.breakRule,
+      ];
     case 'wait':
       return [text.waitPlan(plan.minutes, toClock(plan.end))];
     case 'finish': {
       const lines = [text.walk(plan.walk, toClock(view.minute + plan.walk)), text.finishPlan(toClock(plan.end))];
       if (plan.forced) lines.push(text.forced(hardStop));
+      const hung = recall(view, params).stillHung.map((dnd) => dnd.room);
+      if (hung.length > 0) lines.push(text.finishHung(hung, params.penalties.unfinished));
       return lines;
     }
   }

@@ -10,6 +10,9 @@
  *    阶段 2 的老手和全知放进 Worker 时，结算改成异步（先显示你的成绩，幽灵的算完再补）。
  * 3. 罚在哪几间房，用 score 逐间探测（penaltyRoomsOf），口径就是 score，不另写一份，也不改引擎。和 src/sim/run.ts 的
  *    countRooms（每间罚 1 分钟再算一遍）是同一个思路，score 的口径改了，两处要一起看。
+ *    收工时还挂着请勿打扰、不算没做完的房间（hungAtQuit）也从这个结果推：没做完、又不在没做完的罚时里的房间。score 的口径
+ *    是退房房和续住房没做完一律算，请勿打扰房按真相、摘牌时刻不晚于收工时刻的才算，所以剩下的正好是整班没摘牌或者
+ *    收工以后才摘牌的请勿打扰房。
  * 4. 不从 src/sim 导入，界面不依赖批量模拟器。src/ui 里拿 World 和 State 的只有 shift.ts 和这个文件，界面里导入策略的
  *    只有这个文件，只导入新手（tests/ui-boundary.test.ts 的第 3、9 条）。结算页和轨迹图的组件只拿 Settlement 和 params。
  * 5. 纯函数：没有随机数，不读系统时间；不修改 world 和 state（runShift 对只看 View 的策略，只冻结它自己新建的 View 和
@@ -39,6 +42,11 @@ export interface ScoreCard {
    * 就是 score.penalties 的这一类。
    */
   readonly penaltyRooms: Readonly<Record<PenaltyKind, readonly RoomId[]>>;
+  /**
+   * 没做、到收工时刻还挂着请勿打扰（按真相）的房间，按 world.rooms 的顺序：它们不算没做完（见文件开头第 3 条）。
+   * 结算页在表下写一句。
+   */
+  readonly hungAtQuit: readonly RoomId[];
   /** 17:00 起才还车（ended 为 'hardStop'）。 */
   readonly forced: boolean;
   /** 这一班的日志：数组复制一份，条目和 State 共用。轨迹图从它画。 */
@@ -92,9 +100,15 @@ export function penaltyRows(settlement: Settlement): PenaltyKind[] {
 
 /** 一个结束的班次的成绩单。score 的报错原样抛出。 */
 function cardOf(world: World, final: State): ScoreCard {
+  // 先照原样计分：score 的报错（见 settle）从这一次抛出，不从逐间探测里抛出。
+  const result = score(world, final);
+  const penaltyRooms = penaltyRoomsOf(world, final);
   return {
-    score: score(world, final),
-    penaltyRooms: penaltyRoomsOf(world, final),
+    score: result,
+    penaltyRooms,
+    hungAtQuit: final.rooms
+      .filter((progress) => progress.doneAt === null && !penaltyRooms.unfinished.includes(progress.id))
+      .map((progress) => progress.id),
     forced: final.ended === 'hardStop',
     log: [...final.log],
   };

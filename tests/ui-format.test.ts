@@ -1,8 +1,9 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价、房间描述和开门看到、复制链接的结果，
+ * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、收工时还不知道摘牌的
+ * 请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么）、复制链接的结果，
  * 以及结算页的两边、结论、显示切换、罚时的格子、强制下班的说明和三种记号的提示文字都查。
- * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子。
+ * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处钉住中文的样子）。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
 
@@ -20,6 +21,7 @@ import {
   type IllegalReasonCode,
   type RoomId,
   type State,
+  type View,
   type World,
 } from '../src/engine';
 import {
@@ -34,6 +36,7 @@ import {
   openedText,
   penaltyCell,
   planLines,
+  resultText,
   roomSummary,
   shownText,
   sideName,
@@ -44,11 +47,11 @@ import {
 import type { ActionPlan } from '../src/ui/preview';
 import { roomInfos, type RoomFact, type RoomInfo, type RoomTag } from '../src/ui/rooms';
 import type { ScoreCard } from '../src/ui/settlement';
-import { act, errorOf, play } from './helpers/drive';
+import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
 import { chineseIn } from './helpers/source';
-import { controlledWorld, departure, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, stayover } from './helpers/world';
 
 const CLUES: readonly Clue[] = ['business', 'tourist', 'family', 'longStay', 'oneNight', 'threeNightsPlus', 'partyOrFamily'];
 
@@ -169,6 +172,61 @@ describe('openedText', () => {
   });
 });
 
+describe('resultText：动作栏里上一个动作的结果', () => {
+  // 1201 开工前已退，1202 在 50 退房；1305 在 1 摘牌；1203 的客人 100 才出门；1207 有描述。没写到的房间整班不摘牌。
+  const world = controlledWorld({
+    1201: departure(),
+    1202: departure({ availableFrom: 50 }),
+    1203: stayover({ availableFrom: 100 }),
+    1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    1305: dnd({ dndLiftsAt: 1 }),
+  });
+  const viewOf = (state: State) => observe(world, state);
+  const start = initial(world);
+
+  it('开工、等待、补货、休息之后都是 null', () => {
+    expect(resultText(viewOf(start), t)).toBeNull();
+    expect(resultText(viewOf(play(world, start, act.wait(1))), t)).toBeNull();
+    const restocked = play(world, start, act.service(1203), act.restock());
+    expect(last(restocked).outcome.type).toBe('restocked');
+    expect(resultText(viewOf(restocked), t)).toBeNull();
+    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+    expect(resultText(viewOf(rested), t)).toBeNull();
+  });
+
+  it('开门打扫完有描述的房间：就是 openedText 的开门看到', () => {
+    const cleaned = play(world, start, act.service(1207));
+    const opened = openedText(viewOf(cleaned), t);
+    expect(opened).not.toBeNull();
+    expect(resultText(viewOf(cleaned), t)).toBe(opened);
+  });
+
+  it('敲门被拒：房号和客人说的回来时间换成钟点；做了下一个动作就没有了', () => {
+    const refused = play(world, start, act.service(1203));
+    expect(last(refused).outcome).toEqual({ type: 'knockRefused', room: 1203, comeBackAt: 105 });
+    expect(resultText(viewOf(refused), t)).toBe(t.preview.refused(1203, '10:15'));
+    expect(resultText(viewOf(play(world, refused, act.wait(1))), t)).toBeNull();
+  });
+
+  it('打电话：主管这次新报的已退房间和摘牌的请勿打扰房；马上再打一次，没有新的；50 以后再打，只报 1202 已退', () => {
+    const first = play(world, start, act.call());
+    expect(resultText(viewOf(first), t)).toBe(t.preview.called([1201], [1305]));
+    const again = play(world, first, act.call());
+    expect(resultText(viewOf(again), t)).toBe(t.preview.called([], []));
+    const later = play(world, waitUntil(world, again, 50), act.call());
+    expect(resultText(viewOf(later), t)).toBe(t.preview.called([1202], []));
+    expect(resultText(viewOf(play(world, later, act.wait(1))), t)).toBeNull();
+  });
+
+  it('钉住中文的样子：敲门被拒写客人在房里；主管报的已退和摘牌各一段，房号用顿号连；什么都没报也写一句', () => {
+    expect(t.preview.refused(1203, '10:15')).toBe('1203 客人在房里，说 10:15 以后再来');
+    expect(t.preview.called([1303, 1206], [1305])).toBe('主管报：1303、1206 已退，1305 已摘牌');
+    expect(t.preview.called([1303], [])).toBe('主管报：1303 已退');
+    expect(t.preview.called([], [1305])).toBe('主管报：1305 已摘牌');
+    expect(t.preview.called([], [])).toBe('主管报：没有新的已退房间，也没有新摘牌的请勿打扰房');
+  });
+});
+
 describe('illegalText', () => {
   it('21 个编号各取对应的那一句，时刻换成钟点；编号表少一个就过不了类型检查', () => {
     const cases: { readonly [K in IllegalReasonCode]: readonly [Extract<IllegalReason, { code: K }>, string] } = {
@@ -235,6 +293,7 @@ describe('planLines', () => {
       finish: { from: 26, to: 50 },
       cut: 'none',
       refusedAt: 3,
+      breakNext: 'none',
       linen: 2,
       resumed: 0,
       deadlines: [
@@ -261,6 +320,7 @@ describe('planLines', () => {
       arrival: 470,
       cleaning: { from: 20, to: 20 },
       refusedAt: null,
+      breakNext: 'none',
       linen: 0,
       resumed: 10,
     } as const;
@@ -289,7 +349,50 @@ describe('planLines', () => {
     ]);
   });
 
-  it('补货、打电话、休息、等待、收工还车（含强制下班）', () => {
+  it('打扫：之后一定、可能只能休息时，在客人可能在的后面、布草的前面写一句，钟点是参数的 breakLatest', () => {
+    const maybe: ActionPlan = {
+      type: 'service',
+      room: 1204,
+      walk: 2,
+      arrival: 340,
+      cleaning: { from: 12, to: 24 },
+      finish: { from: 352, to: 364 },
+      cut: 'none',
+      refusedAt: 341,
+      breakNext: 'maybe',
+      linen: 1,
+      resumed: 0,
+      deadlines: [{ kind: 'vip', at: 360, verdict: 'maybeLate' }],
+    };
+    expect(planLines(maybe, view, params, t)).toEqual([
+      t.preview.walk(2, '14:10'),
+      t.preview.cleaning(12, 24),
+      t.preview.finishAt('14:22', '14:34'),
+      t.preview.mayBeRefused('14:11'),
+      t.preview.breakNextMaybe('14:30'),
+      t.preview.linen(1, view.cart - 1),
+      t.preview.maybeLate(t.preview.vip, '14:30'),
+    ]);
+    const sure: ActionPlan = { ...maybe, refusedAt: null, breakNext: 'sure' };
+    expect(planLines(sure, view, params, t)).toEqual([
+      t.preview.walk(2, '14:10'),
+      t.preview.cleaning(12, 24),
+      t.preview.finishAt('14:22', '14:34'),
+      t.preview.breakNextSure('14:30'),
+      t.preview.linen(1, view.cart - 1),
+      t.preview.maybeLate(t.preview.vip, '14:30'),
+    ]);
+    // 钟点从参数读：ODD_PARAMS 的 breakLatest 是 300（13:30）。
+    expect(toClock(ODD_PARAMS.shift.breakLatest)).toBe('13:30');
+    expect(planLines(sure, view, ODD_PARAMS, t)).toContain(t.preview.breakNextSure('13:30'));
+    expect(planLines(maybe, view, ODD_PARAMS, t)).toContain(t.preview.breakNextMaybe('13:30'));
+    // 一定和可能是两句不同的话，钟点确实写进去了。
+    expect(t.preview.breakNextSure('14:30')).not.toBe(t.preview.breakNextMaybe('14:30'));
+    expect(t.preview.breakNextSure('14:30')).toContain('14:30');
+    expect(t.preview.breakNextMaybe('14:30')).toContain('14:30');
+  });
+
+  it('补货、打电话、休息（加休息的规矩）、等待', () => {
     expect(planLines({ type: 'restock', walk: 3, arrival: 33, end: 38, refill: 4 }, view, params, t)).toEqual([
       t.preview.walk(3, '09:03'),
       t.preview.restockPlan('09:08', params.cart.capacity),
@@ -298,17 +401,53 @@ describe('planLines', () => {
     expect(planLines({ type: 'break', walk: 2, start: 120, end: 150 }, view, params, t)).toEqual([
       t.preview.walk(2, '10:30'),
       t.preview.breakPlan('10:30', '11:00'),
+      t.preview.breakRule,
     ]);
     expect(planLines({ type: 'wait', minutes: 4, end: 4 }, view, params, t)).toEqual([t.preview.waitPlan(4, '08:34')]);
-    expect(planLines({ type: 'finish', walk: 4, end: 9, forced: false }, view, params, t)).toEqual([
+  });
+
+  it('收工还车（含强制下班）：没有还不知道摘牌的请勿打扰房时只写步行、还车和强制下班', () => {
+    // 把每间请勿打扰房都改成已知摘牌，recall 的 stillHung 就是空的。
+    const known: View = { ...view, rooms: view.rooms.map((room) => ({ ...room, dndLifted: true })) };
+    expect(recall(known, params).stillHung).toEqual([]);
+    expect(planLines({ type: 'finish', walk: 4, end: 9, forced: false }, known, params, t)).toEqual([
       t.preview.walk(4, '08:34'),
       t.preview.finishPlan('08:39'),
     ]);
-    expect(planLines({ type: 'finish', walk: 4, end: 9, forced: true }, view, params, t)).toEqual([
+    expect(planLines({ type: 'finish', walk: 4, end: 9, forced: true }, known, params, t)).toEqual([
       t.preview.walk(4, '08:34'),
       t.preview.finishPlan('08:39'),
       t.preview.forced('17:00'),
     ]);
+  });
+
+  it('收工还车：还不知道摘牌的请勿打扰房（recall 的 stillHung）写在最后，不挡收工，每间罚多少从参数读；电话报了摘牌的不在里面', () => {
+    // 1305 在 1 摘牌，开工打电话得知；没写到的 14 间整班不摘牌，一直不知道。
+    const world = controlledWorld({ 1305: dnd({ dndLiftsAt: 1 }) });
+    const called = observe(world, play(world, initial(world), act.call()));
+    const hung = called.rooms.filter((room) => room.id !== 1305).map((room) => room.id);
+    expect(recall(called, params).stillHung.map((dnd) => dnd.room)).toEqual(hung);
+    expect(planLines({ type: 'finish', walk: 0, end: 7, forced: false }, called, params, t)).toEqual([
+      t.preview.walk(0, '08:32'),
+      t.preview.finishPlan('08:37'),
+      t.preview.finishHung(hung, params.penalties.unfinished),
+    ]);
+    expect(planLines({ type: 'finish', walk: 0, end: 7, forced: true }, called, params, t)).toEqual([
+      t.preview.walk(0, '08:32'),
+      t.preview.finishPlan('08:37'),
+      t.preview.forced('17:00'),
+      t.preview.finishHung(hung, params.penalties.unfinished),
+    ]);
+    // 罚时从参数读：ODD_PARAMS 每间没做完罚 50 分钟（标准档 45）。
+    const odd = controlledWorld({}, { params: ODD_PARAMS });
+    const oddView = observe(odd, initial(odd));
+    const oddLines = planLines({ type: 'finish', walk: 0, end: 7, forced: false }, oddView, ODD_PARAMS, t);
+    expect(oddLines.at(-1)).toBe(t.preview.finishHung(oddView.rooms.map((room) => room.id), 50));
+    expect(ODD_PARAMS.penalties.unfinished).toBe(50);
+    // 钉住中文的样子：房号用顿号连，罚时的分钟数写进去。
+    expect(t.preview.finishHung([1203, 1305], 45)).toBe(
+      '1203、1305 还不知道摘牌：不挡收工；收工时已经摘牌却没做的，每间罚 45 分钟',
+    );
   });
 });
 
@@ -321,7 +460,7 @@ describe('copyNoteText', () => {
   });
 });
 
-/** 一张成绩单：只有 penaltyRooms、score.penalties 和 forced 对写成文字有用，其余照样填上。 */
+/** 一张成绩单：只有 penaltyRooms、score.penalties 和 forced 对写成文字有用，其余照样填上（hungAtQuit 由结算页直接写）。 */
 function cardWith(
   penaltyRooms: Partial<ScoreCard['penaltyRooms']>,
   penalties: Partial<ScoreCard['score']['penalties']> = {},
@@ -338,6 +477,7 @@ function cardWith(
       failed: false,
     },
     penaltyRooms: { vipLate: [], rushLate: [], unfinished: [], ...penaltyRooms },
+    hungAtQuit: [],
     forced,
     log: [],
   };
@@ -463,6 +603,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       finish: { from: 494, to: 510 },
       cut: 'maybe',
       refusedAt: 471,
+      breakNext: 'maybe',
       linen: 0,
       resumed: 10,
       deadlines: [
@@ -480,6 +621,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       finish: { from: 33, to: 33 },
       cut: 'none',
       refusedAt: null,
+      breakNext: 'sure',
       linen: 2,
       resumed: 0,
       deadlines: [],
@@ -493,6 +635,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       finish: { from: 510, to: 510 },
       cut: 'sure',
       refusedAt: null,
+      breakNext: 'none',
       linen: 2,
       resumed: 0,
       deadlines: [],
@@ -504,7 +647,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     { type: 'finish', walk: 4, end: 9, forced: true },
   ];
 
-  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、开门看到、复制链接的结果，结果里都没有中文', () => {
+  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、上一个动作的三种结果、复制链接的结果，结果里都没有中文', () => {
     const texts = [
       ...facts.map((fact) => factText(fact, TEST_UI)),
       copyNoteText('copied', TEST_UI),
@@ -518,6 +661,20 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     const opened = openedText(view, TEST_UI);
     if (opened === null) throw new Error('打扫完 1207 应当有开门看到');
     texts.push(opened);
+    // 敲门被拒、打完电话的两句：1203 的客人 100 才出门；1201 开工前已退。
+    const knockWorld = controlledWorld({ 1201: departure(), 1203: stayover({ availableFrom: 100 }) });
+    const refused = resultText(observe(knockWorld, play(knockWorld, initial(knockWorld), act.service(1203))), TEST_UI);
+    const called = resultText(observe(knockWorld, play(knockWorld, initial(knockWorld), act.call())), TEST_UI);
+    if (refused === null || called === null) throw new Error('敲门被拒、打完电话应当各有一句结果');
+    texts.push(refused, called);
+    expect(refused).toBe('[preview.refused 1203 10:15]');
+    expect(called).toBe('[preview.called 1201 ]');
+    // 预览里新加的几句确实写出来了：之后一定、可能只能休息，休息的规矩，收工时还不知道摘牌的请勿打扰房。
+    const lines = plans.flatMap((plan) => planLines(plan, view, params, TEST_UI));
+    for (const marker of ['[preview.breakNextMaybe 14:30]', '[preview.breakNextSure 14:30]', '[preview.breakRule]']) {
+      expect(lines, marker).toContain(marker);
+    }
+    expect(lines.filter((line) => line.startsWith('[preview.finishHung '))).toHaveLength(1);
     // 结算页：两边、三种结论、三种切换、罚时的格子、强制下班、三种记号的提示文字。
     const center = { x: 0, y: 0 };
     const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 }, true);

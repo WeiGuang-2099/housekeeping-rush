@@ -1,13 +1,14 @@
 /**
  * 时间轴上画什么（src/ui/timelineModel.ts）的单元测试：刻度和整点从参数和开工时刻来，休息的浅色带、14:30 的线和
- * 休息过的那一段，时限的小旗和分行，回来时间的小点，以及 17:00 以后轴的右端。
+ * 休息过的那一段，16:00 下面写不写说明（休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时不写，两侧的边界），
+ * 时限的小旗和分行，回来时间的小点，以及 17:00 以后轴的右端。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts），没有时限。
  */
 
 import { describe, expect, it } from 'vitest';
-import { fromClock, initial, observe, PARAMS, type Minute, type State, type View, type World } from '../src/engine';
-import { LABEL_SPAN, percentOf, timelineModel, type TimelineFlag } from '../src/ui/timelineModel';
-import { act, play, waitUntil } from './helpers/drive';
+import { fromClock, initial, observe, PARAMS, type LogEntry, type Minute, type State, type View, type World } from '../src/engine';
+import { LABEL_SPAN, middleOf, NOTE_SPAN, percentOf, timelineModel, type TimelineFlag } from '../src/ui/timelineModel';
+import { act, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
 import { controlledWorld, departure, stayover } from './helpers/world';
@@ -94,6 +95,101 @@ describe('休息', () => {
     expect(model.breakWindow).toBeNull();
     expect(model.breakLatest).toBeNull();
     expect(model.breakTaken).toEqual({ from: shift.breakEarliest, to: shift.breakEarliest + shift.breakMinutes });
+  });
+});
+
+/**
+ * 开工时的 View，改成在服务间从 from 休息到 to（日志里只有这一条休息，不经 apply）：用来把休息那一段摆在 16:00 说明的
+ * 边界两侧。timelineModel 只读这条日志的开始、步行和结束，和 View 的 breakTaken。
+ */
+function restedView(world: World, from: Minute, to: Minute): View {
+  const view = observe(world, initial(world));
+  const service = world.params.layout.servicePoint;
+  const entry: LogEntry = {
+    start: from,
+    end: to,
+    from: service,
+    to: service,
+    action: { type: 'break' },
+    outcome: { type: 'breakTaken' },
+    walk: 0,
+    noticedLifted: [],
+  };
+  return { ...view, minute: to, breakTaken: true, log: [entry] };
+}
+
+describe('16:00 下面写不写说明（targetNote）', () => {
+  it('还没休息时写；10:30 休息过了也写（中点 10:45 离 16:00 远）', () => {
+    const world = controlledWorld({});
+    const { shift } = world.params;
+    expect(modelAt(world, initial(world)).targetNote).toBe(true);
+    const rested = play(world, waitUntil(world, initial(world), shift.breakEarliest), act.break());
+    const model = modelAt(world, rested);
+    expect(model.breakTaken).toEqual({ from: shift.breakEarliest, to: shift.breakEarliest + shift.breakMinutes });
+    expect(model.targetNote).toBe(true);
+  });
+
+  it('休息得很晚（走法合法）：1307 灾难级退房房 407 做完，走回服务间 415 到 445 休息，中点 430 离 16:00 只有 20 分钟，不写', () => {
+    const world = controlledWorld({ 1307: departure({ mess: 'disaster' }) });
+    const done = play(world, waitUntil(world, play(world, initial(world), act.call()), 351), act.service(1307));
+    const rested = play(world, done, act.break());
+    expect(last(rested)).toMatchObject({ start: 407, walk: 8, end: 445 });
+    const model = modelAt(world, rested);
+    expect(model.breakTaken).toEqual({ from: 415, to: 445 });
+    expect(model.targetNote).toBe(false);
+  });
+
+  it('边界：中点离 16:00 正好 NOTE_SPAN 分钟时写，差 1 分钟就不写；早一侧和晚一侧都查', () => {
+    const world = controlledWorld({});
+    const { targetFinish, breakMinutes } = world.params.shift;
+    expect(NOTE_SPAN).toBe(40);
+    const noteAt = (middle: Minute): boolean => {
+      const from = middle - breakMinutes / 2;
+      return timelineModel(restedView(world, from, from + breakMinutes), world.params).targetNote;
+    };
+    expect(noteAt(targetFinish - NOTE_SPAN)).toBe(true);
+    expect(noteAt(targetFinish - NOTE_SPAN + 1)).toBe(false);
+    expect(noteAt(targetFinish)).toBe(false);
+    expect(noteAt(targetFinish + NOTE_SPAN - 1)).toBe(false);
+    expect(noteAt(targetFinish + NOTE_SPAN)).toBe(true);
+  });
+
+  it('从参数读 16:00：ODD_PARAMS 的目标下班是 400，中点 360 写、361 不写（标准档的 16:00 是 450，这两个都写）', () => {
+    const odd = controlledWorld({}, { params: ODD_PARAMS });
+    const standard = controlledWorld({});
+    expect(ODD_PARAMS.shift.targetFinish).toBe(400);
+    for (const [world, middle, expected] of [
+      [odd, 360, true],
+      [odd, 361, false],
+      [standard, 360, true],
+      [standard, 361, true],
+    ] as const) {
+      const from = middle - 10;
+      expect(timelineModel(restedView(world, from, from + 20), world.params).targetNote, `${middle}`).toBe(expected);
+    }
+  });
+
+  it('中点按到达服务间的时刻算（开始加步行），不按动作开始的时刻：走 8 分钟，两种算法差 4 分钟，正好落在边界两侧', () => {
+    const world = controlledWorld({});
+    /** 动作 start 开始、走 8 分钟、休息到 end。 */
+    const walkedModel = (start: Minute, end: Minute) => {
+      const view = restedView(world, start, end);
+      return timelineModel({ ...view, log: view.log.map((entry) => ({ ...entry, walk: 8 })) }, world.params);
+    };
+    // 388 开始，396 到 426 休息：中点 411，离 16:00 39 分钟，不写（按开始算是 407，离 43 分钟，会写）。
+    const early = walkedModel(388, 426);
+    expect(early.breakTaken).toEqual({ from: 396, to: 426 });
+    expect(early.targetNote).toBe(false);
+    // 467 开始，475 到 505 休息：中点 490，离 16:00 40 分钟，写（按开始算是 486，离 36 分钟，不会写）。
+    const late = walkedModel(467, 505);
+    expect(late.breakTaken).toEqual({ from: 475, to: 505 });
+    expect(late.targetNote).toBe(true);
+  });
+
+  it('middleOf：两端的平均，可以是半分钟', () => {
+    expect(middleOf({ from: 415, to: 445 })).toBe(430);
+    expect(middleOf({ from: 120, to: 150 })).toBe(135);
+    expect(middleOf({ from: 100, to: 121 })).toBe(110.5);
   });
 });
 

@@ -12,8 +12,10 @@
  *    读屏软件切屏后从这里读起。
  * 4. 成绩表两列（你、新手），行依次是：还完车（强制下班的那一格后面写明）；罚时（两边至少一边罚过的类，每类一行，格子写
  *    间数、房号和分钟数，没罚过写"没有"；一类都没有时只列一行"罚时 没有 没有"）；等效下班时间（加粗）；步行。还完车加
- *    各行罚时正好是等效下班时间，表就是一道加法。有"没做完的房间"那一行时，表下说明请勿打扰房按真相算。钟点一律用
- *    clock.ts 的 toClock，几乎什么都没做的班次里等效下班时间会过 24 点，toClock 写成 25:10 这样，照写。
+ *    各行罚时正好是等效下班时间，表就是一道加法。有"没做完的房间"那一行时，表下说明请勿打扰房按真相算；你没做、到你收工时
+ *    还挂着请勿打扰的房间（settlement.ts 的 hungAtQuit），表下再写一句它们不算没做完（只写你的：新手的那一格自己说明了
+ *    它罚了哪几间）。钟点一律用 clock.ts 的 toClock，几乎什么都没做的班次里等效下班时间会过 24 点，toClock 写成 25:10
+ *    这样，照写。
  *    列宽由 colgroup 定：行头一列固定宽，你、新手两列等宽（index.css 用 table-layout: fixed），罚时的格子再长也只在自己
  *    那一列里换行，钟点和步行的分钟数不拆行。
  * 5. 轨迹图显示哪几条线是这一页自己的状态（两条都看、只看你、只看新手），只影响画面，和班次无关，不进 reducer。
@@ -82,6 +84,7 @@ export function SettlementScreen({ settlement, params, onBack, onReplay, onNewSh
         <aside className="st-side">
           <ScoreTable settlement={settlement} params={params} rows={rows} />
           {rows.includes('unfinished') && <p className="st-note">{t.settlement.unfinishedNote}</p>}
+          {you.hungAtQuit.length > 0 && <p className="st-note">{t.settlement.hungNote(you.hungAtQuit)}</p>}
           <div className="st-actions">
             <button type="button" className="st-replay st-button" onClick={onReplay}>
               {t.settlement.replay}

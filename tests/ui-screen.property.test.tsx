@@ -17,8 +17,9 @@
  *    （班次结束后没有，就不预览）。每间房在平面图上一个方块、在任务单上一行，布草车的实心格数等于 View 的 cart。
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
  *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。每个状态另画一次不预览时（没选动作，
- *    或者取消了预览）的动作栏：最后一条日志是开门的打扫时，开门看到是那一间的房号和它自己的正文，别的时候没有。
- *    自检确认开门看到画出来过，也有两间以上的房间同时显示着描述。
+ *    或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts 和 format.ts）：开门的打扫是那一间的
+ *    房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，别的时候没有。
+ *    自检确认三种结果都画出来过，也有两间以上的房间同时显示着描述。
  * 3. 测试语言：用测试语言包（tests/helpers/language.tsx 的 inTestLanguage）画随机合法序列的每个状态，一个中文字符都没有：
  *    组件的字都取自 context 里的当前语言。
  *
@@ -32,7 +33,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL, isDescriptionId } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
-import { generate, observe, PARAMS, type Action, type Params, type RoomView, type State, type View, type World } from '../src/engine';
+import {
+  generate,
+  observe,
+  PARAMS,
+  toClock,
+  type Action,
+  type Params,
+  type RoomView,
+  type State,
+  type View,
+  type World,
+} from '../src/engine';
 import { ActionBar } from '../src/ui/ActionBar';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { screenProps } from '../src/ui/shift';
@@ -125,11 +137,11 @@ function texts(html: string, pattern: RegExp): string[] {
   return [...html.matchAll(pattern)].map((match) => unescapeHtml(match[1] ?? ''));
 }
 
-/** 任务单的每一行，平面图每个方块的提示文字，任务单一行里的描述，动作栏的开门看到。 */
+/** 任务单的每一行，平面图每个方块的提示文字，任务单一行里的描述，动作栏里上一个动作的结果。 */
 const ROW = /<tr[^>]*\bdata-room="(\d+)"[^>]*>([\s\S]*?)<\/tr>/g;
 const TITLE = /<g class="fp-room[^"]*" data-room="(\d+)"[^>]*><title>([\s\S]*?)<\/title>/g;
 const DESCRIPTION = /<span class="ts-desc">([\s\S]*?)<\/span>/g;
-const OPENED = /<p class="ab-opened">([\s\S]*?)<\/p>/g;
+const RESULT = /<p class="ab-result">([\s\S]*?)<\/p>/g;
 
 /** 这间房该显示的描述正文：View 里的编号换成中文正文，开门前（编号为 null）是 null。按目录直接取，不经界面的函数。 */
 function descriptionOf(room: RoomView): string | null {
@@ -139,12 +151,46 @@ function descriptionOf(room: RoomView): string | null {
   return zhUi.descriptions[id].text;
 }
 
-/** 刚开过门的房间：最后一条日志是开门的打扫（做完，或者做到 17:00 截断）时就是那一间，否则没有。照规则直接推，不用 rooms.ts。 */
-function lastOpened(view: View): RoomView | null {
+/** 上一个动作的结果是哪一种，自检用。 */
+type ResultKind = 'opened' | 'refused' | 'called';
+
+/** 上一个动作的结果：哪一种，整句，以及句子里必须原样出现的几段（房号、描述的正文、钟点）。 */
+interface ExpectedResult {
+  readonly kind: ResultKind;
+  readonly text: string;
+  readonly parts: readonly string[];
+}
+
+/**
+ * 不预览时动作栏该写的上一个动作的结果，照最后一条日志直接推，不用 rooms.ts 和 format.ts：开门的打扫（做完，或者做到
+ * 17:00 截断）写那一间的房号和描述（没有描述就不写），敲门被拒写房号和回来时间，打电话写这通电话新报的房间；别的没有。
+ * 整句由语言包的模板造，模板丢了房号或正文时期望值也会跟着丢，所以另外直接查 parts。
+ */
+function expectedResult(view: View): ExpectedResult | null {
   const outcome = view.log[view.log.length - 1]?.outcome;
-  if (outcome === undefined || (outcome.type !== 'cleaned' && outcome.type !== 'interrupted')) return null;
-  const id = outcome.room;
-  return view.rooms.find((room) => room.id === id) ?? null;
+  if (outcome === undefined) return null;
+  switch (outcome.type) {
+    case 'cleaned':
+    case 'interrupted': {
+      const id = outcome.room;
+      const room = view.rooms.find((candidate) => candidate.id === id);
+      if (room === undefined) throw new Error(`View 里没有刚开门的 ${id}`);
+      const text = descriptionOf(room);
+      return text === null ? null : { kind: 'opened', text: zhUi.preview.opened(id, text), parts: [String(id), text] };
+    }
+    case 'knockRefused': {
+      const clock = toClock(outcome.comeBackAt);
+      return { kind: 'refused', text: zhUi.preview.refused(outcome.room, clock), parts: [String(outcome.room), clock] };
+    }
+    case 'called':
+      return {
+        kind: 'called',
+        text: zhUi.preview.called(outcome.newlyDeparted, outcome.newlyLifted),
+        parts: [...outcome.newlyDeparted, ...outcome.newlyLifted].map(String),
+      };
+    default:
+      return null;
+  }
 }
 
 describe('主界面：不泄露', () => {
@@ -201,10 +247,10 @@ describe('主界面：不泄露', () => {
 
 describe('主界面：画得出来', () => {
   it.each(PARAM_SETS)(
-    '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart，描述逐间是这间房自己的，不预览时开门看到的是刚开门那一间',
+    '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart，描述逐间是这间房自己的，不预览时上一个动作的结果照最后一条日志写',
     (_name, params) => {
-      // 自检：开门看到确实画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
-      let opened = 0;
+      // 自检：三种结果确实都画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
+      const results: Record<ResultKind, number> = { opened: 0, refused: 0, called: 0 };
       let crowded = 0;
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
@@ -238,23 +284,19 @@ describe('主界面：画得出来', () => {
             }
             if (described >= 2) crowded++;
 
-            // 不预览时（没选动作，或者取消了预览）动作栏的开门看到：最后一条日志是开门的打扫时，是那一间的房号和它自己的正文。
-            const idle = texts(idleBarOf(world, state), OPENED);
-            const openedRoom = lastOpened(view);
-            const openedText = openedRoom === null ? null : descriptionOf(openedRoom);
-            if (openedRoom === null || openedText === null) {
-              expect(idle, `${state.minute} 分钟`).toEqual([]);
-            } else {
-              expect(idle, `${state.minute} 分钟`).toEqual([zhUi.preview.opened(openedRoom.id, openedText)]);
-              expect(idle[0], `${state.minute} 分钟`).toContain(String(openedRoom.id));
-              expect(idle[0], `${state.minute} 分钟`).toContain(openedText);
-              opened++;
+            // 不预览时（没选动作，或者取消了预览）动作栏里上一个动作的结果，照最后一条日志直接推。
+            const idle = texts(idleBarOf(world, state), RESULT);
+            const expected = expectedResult(view);
+            expect(idle, `${state.minute} 分钟`).toEqual(expected === null ? [] : [expected.text]);
+            if (expected !== null) {
+              for (const part of expected.parts) expect(idle[0], `${state.minute} 分钟`).toContain(part);
+              results[expected.kind]++;
             }
           }
         }),
         { numRuns: UI_RUNS },
       );
-      expect(opened).toBeGreaterThan(0);
+      for (const kind of ['opened', 'refused', 'called'] as const) expect(results[kind], kind).toBeGreaterThan(0);
       expect(crowded).toBeGreaterThan(0);
     },
     TIMEOUT,

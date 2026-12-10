@@ -19,6 +19,9 @@
  *      布草：第一次开门时扣这间房的份数（退房房和其他房型各按 params.rooms），接着做被截断的房间不扣。
  *      时限：这间房的贵宾和催房时限各判一次：最晚的做完时刻不晚于时限、也不会被拒、不会被截断，是赶得上；
  *      一定做不完或者最早的做完时刻也晚于时限，是赶不上；其余是可能赶不上。
+ *      之后只能休息（breakNext）：还没休息时，这一步结束的时刻（被拒时是 refusedAt，否则是做完或被截断的时刻）
+ *      落在 14:30（breakLatest，含）到 17:00（不含）之间，接下来就只能休息（规则里 17:00 起只能收工还车，先于这一条）。
+ *      最早到最晚的结束时刻全在这一段里是一定，全不在是不会，其余是可能。
  *    - 补货、休息、收工还车：走回服务间 walkMinutes 分钟，再花各自的分钟数（params）。补货补满到容量。
  *      休息的开始时刻是到达服务间的时刻。17:00 起收工还车是强制下班。
  *    - 打电话：callMinutes 分钟。等待：选的分钟数。
@@ -67,6 +70,9 @@ export interface DeadlineCheck {
 /** 17:00 前做不做得完。 */
 export type CutRisk = 'none' | 'maybe' | 'sure';
 
+/** 这一步结束以后是不是只能休息（见文件开头第 3 条）。 */
+export type BreakNext = 'none' | 'maybe' | 'sure';
+
 /** 去一间房打扫。 */
 export interface ServicePlan {
   readonly type: 'service';
@@ -79,8 +85,10 @@ export interface ServicePlan {
   /** 做完的时刻，最早到最晚；做不完的停在 17:00。 */
   readonly finish: Span;
   readonly cut: CutRisk;
-  /** 客人可能在：在的话敲门以后回来的时刻。客人一定不在时为 null。 */
+  /** 客人可能在：在的话敲完门、这一步结束的时刻。客人一定不在时为 null。 */
   readonly refusedAt: Minute | null;
+  /** 这一步结束以后是不是只能休息。 */
+  readonly breakNext: BreakNext;
   /** 这一步用几份布草；接着做的房间是 0。 */
   readonly linen: number;
   /** 接着做的房间已经做了的分钟数；没做过是 0。 */
@@ -181,7 +189,7 @@ function planOf(view: View, params: Params, action: Action): ActionPlan {
 }
 
 function servicePlan(view: View, params: Params, room: RoomView): ServicePlan {
-  const { hardStop } = params.shift;
+  const { hardStop, breakLatest } = params.shift;
   const walk = walkMinutes(view.place, room.place, params);
   const arrival = view.minute + walk;
   const levels: readonly MessLevel[] = room.mess === null ? MESS_LEVELS : [room.mess];
@@ -192,6 +200,15 @@ function servicePlan(view: View, params: Params, room: RoomView): ServicePlan {
   const finish = { from: Math.min(arrival + cleaning.from, hardStop), to: Math.min(arrival + cleaning.to, hardStop) };
   const guestMayBeIn = room.kind !== 'departure' && room.knownAvailableFrom === null && room.mess === null;
   const refusedAt = guestMayBeIn ? arrival + params.knockRefusedMinutes : null;
+  // 这一步最早、最晚在什么时刻结束：被拒是 refusedAt，进了门是做完（或被截断）的时刻。
+  const endsFrom = refusedAt === null ? finish.from : Math.min(refusedAt, finish.from);
+  const endsTo = finish.to;
+  const breakNext: BreakNext =
+    view.breakTaken || endsTo < breakLatest || endsFrom >= hardStop
+      ? 'none'
+      : endsFrom >= breakLatest && endsTo < hardStop
+        ? 'sure'
+        : 'maybe';
   const spec = room.kind === 'departure' ? params.rooms.departure : params.rooms.stayover;
   const deadlines: DeadlineCheck[] = [];
   const judge = (kind: 'vip' | 'rush', at: Minute): void => {
@@ -210,6 +227,7 @@ function servicePlan(view: View, params: Params, room: RoomView): ServicePlan {
     finish,
     cut,
     refusedAt,
+    breakNext,
     linen: room.workDone === 0 ? spec.linen : 0,
     resumed: room.workDone,
     deadlines,
