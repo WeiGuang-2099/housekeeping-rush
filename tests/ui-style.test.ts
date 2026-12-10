@@ -1,0 +1,182 @@
+/**
+ * 样式表（src/index.css）里几处显示修正的静态检查。渲染测试只看得到类名和行内样式，看不到样式表，这几处就照样式表和
+ * Timeline.tsx 的源码查：
+ *
+ * 1. 14:30 的线（.tl-latest）下端不压刻度的钟点：线从轴上方几像素画起（Timeline.tsx 的行内 top），高度由样式表定，
+ *    下端不低于钟点那一行的上沿（Timeline.tsx 的 tickY）；线仍然穿过轴。
+ * 2. 任务单里淡显的行（还不知道摘牌的请勿打扰房、做完的房间）用 --quiet，对任务单的底色 --sheet 的对比度不低于
+ *    4.5:1（WCAG 2.1 AA 的正文）；这些行的任何规则都不用 --faint。
+ *
+ * 样式表只有顶层规则和一层 @media（自检查这一点），解析只认这两种。真的画出来是什么样（重叠、折行、横向滚动）留给
+ * npm run dev 的手动检查。
+ */
+
+import { describe, expect, it } from 'vitest';
+import timelineSource from '../src/ui/Timeline.tsx?raw';
+
+/** 用到的 node:fs 的那一个函数。项目不装 @types/node，类型只写这一个；Node 22.3 起有 process.getBuiltinModule。 */
+interface NodeFs {
+  readFileSync(path: URL, encoding: 'utf8'): string;
+}
+const node = globalThis as unknown as { readonly process: { getBuiltinModule(id: 'node:fs'): NodeFs } };
+
+/** 样式表的原文。Vitest 把 .css 的导入（带 ?raw 也一样）换成空字符串，所以直接从磁盘读。 */
+const css = node.process.getBuiltinModule('node:fs').readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+
+/** 样式表里的一条规则：所在的 @media 条件（顶层为 null）、选择器（逗号分开、空白合并）和声明。 */
+interface CssRule {
+  readonly media: string | null;
+  readonly selectors: readonly string[];
+  readonly declarations: Readonly<Record<string, string>>;
+}
+
+/** 解析样式表：去掉注释，按大括号切出顶层规则和 @media 里的规则。遇到别的 @ 规则或更深的嵌套就抛错。 */
+function rulesOf(source: string): CssRule[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules: CssRule[] = [];
+  let media: string | null = null;
+  let index = 0;
+  for (;;) {
+    const open = text.indexOf('{', index);
+    const close = text.indexOf('}', index);
+    if (close !== -1 && (open === -1 || close < open)) {
+      if (media === null) throw new Error(`样式表在 ${close} 处多了一个右大括号`);
+      media = null;
+      index = close + 1;
+      continue;
+    }
+    if (open === -1) break;
+    const prelude = text.slice(index, open).trim().replace(/\s+/g, ' ');
+    if (prelude.startsWith('@media')) {
+      if (media !== null) throw new Error('样式表里有嵌套的 @media');
+      media = prelude.slice('@media'.length).trim();
+      index = open + 1;
+      continue;
+    }
+    if (prelude.startsWith('@')) throw new Error(`样式表里有不认识的 @ 规则：${prelude}`);
+    const end = text.indexOf('}', open);
+    const body = text.slice(open + 1, end);
+    if (body.includes('{')) throw new Error(`样式表里有更深的嵌套：${prelude}`);
+    const declarations: Record<string, string> = {};
+    for (const declaration of body.split(';')) {
+      const colon = declaration.indexOf(':');
+      if (colon === -1) continue;
+      declarations[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
+    }
+    rules.push({ media, selectors: prelude.split(',').map((selector) => selector.trim()), declarations });
+    index = end + 1;
+  }
+  if (media !== null) throw new Error('样式表的 @media 没有收尾');
+  return rules;
+}
+
+const RULES = rulesOf(css);
+const NARROW = '(max-width: 600px)';
+
+/** 选择器里带 selector 的规则（media 为 undefined 时不论在哪）。 */
+function rulesFor(selector: string, media?: string | null): CssRule[] {
+  return RULES.filter((rule) => rule.selectors.includes(selector) && (media === undefined || rule.media === media));
+}
+
+/** 顶层唯一一条带 selector 的规则里 property 的值。 */
+function topLevel(selector: string, property: string): string {
+  const rules = rulesFor(selector, null);
+  expect(rules, selector).toHaveLength(1);
+  const value = rules[0]?.declarations[property];
+  if (value === undefined) throw new Error(`${selector} 没有写 ${property}`);
+  return value;
+}
+
+/** 像素数：'20px' 是 20。 */
+function pixels(value: string): number {
+  const match = /^(-?\d+(?:\.\d+)?)px$/.exec(value);
+  if (match?.[1] === undefined) throw new Error(`不是像素：${value}`);
+  return Number(match[1]);
+}
+
+/** :root 里一个颜色变量的六位十六进制值。 */
+function rootColor(name: string): string {
+  const value = topLevel(':root', name);
+  if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`${name} 不是六位十六进制颜色：${value}`);
+  return value;
+}
+
+/** WCAG 2.1 的相对亮度。 */
+function luminance(hex: string): number {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((at) => {
+    const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.1 的对比度，1 到 21。 */
+function contrast(a: string, b: string): number {
+  const [high = 0, low = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** Timeline.tsx 里一个"axisY 加减几"的写法的偏移：pattern 的第一组是正负号，第二组是像素。 */
+function offsetIn(pattern: RegExp): number {
+  const match = pattern.exec(timelineSource);
+  if (match?.[1] === undefined || match[2] === undefined) throw new Error(`Timeline.tsx 里找不到 ${pattern}`);
+  return (match[1] === '-' ? -1 : 1) * Number(match[2]);
+}
+
+describe('解析样式表（自检）', () => {
+  it('只有顶层规则和一层 @media；认得出 :root 的颜色、.tl-latest 和窄屏里的规则', () => {
+    expect(RULES.length).toBeGreaterThan(100);
+    expect(rootColor('--quiet')).toBe('#7a756c');
+    expect(rulesFor('.tl-latest', null)).toHaveLength(1);
+    expect(rulesFor('.tl-flag-word', NARROW)).toHaveLength(1);
+    expect(() => rulesOf('a { color: red; } }')).toThrow('多了一个右大括号');
+    expect(() => rulesOf('@media (x) { @media (y) { a { color: red; } } }')).toThrow('嵌套的 @media');
+    expect(() => rulesOf('@supports (x) { a { color: red; } }')).toThrow('不认识的 @ 规则');
+  });
+
+  it('对比度的算法：黑对白是 21，同色是 1；--faint 对白底约 2.5', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrast('#7a756c', '#7a756c')).toBe(1);
+    expect(contrast(rootColor('--faint'), '#ffffff')).toBeCloseTo(2.5, 1);
+  });
+});
+
+describe('14:30 的线不压刻度的钟点', () => {
+  it('线从轴上方画起、穿过轴，下端不低于钟点那一行的上沿', () => {
+    const top = offsetIn(/className="tl-latest" style=\{\{[^}]*top: axisY ([-+]) (\d+)/);
+    const labelTop = offsetIn(/const tickY = axisY ([-+]) (\d+);/);
+    const height = pixels(topLevel('.tl-latest', 'height'));
+    expect(top).toBe(-12);
+    expect(labelTop).toBe(8);
+    expect(top).toBeLessThan(0);
+    expect(top + height).toBeGreaterThan(0);
+    expect(top + height).toBeLessThanOrEqual(labelTop);
+  });
+});
+
+describe('任务单里淡显的行读得清', () => {
+  const dimmed = ['.ts-row.in-hung', '.ts-row.in-done', '.ts-row.in-hung .ts-fact', '.ts-row.in-done .ts-fact'];
+
+  it('还不知道摘牌的请勿打扰房和做完的房间：整行和已知信息都用 --quiet', () => {
+    for (const selector of dimmed) {
+      const rules = rulesFor(selector, null);
+      expect(rules, selector).toHaveLength(1);
+      expect(rules[0]?.declarations.color, selector).toBe('var(--quiet)');
+    }
+  });
+
+  it('--quiet 对任务单的底色 --sheet 不低于 4.5:1；任务单的底色就是 --sheet', () => {
+    expect(topLevel('.task-sheet', 'background')).toBe('var(--sheet)');
+    expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('这些行的任何规则（含描述那一行）都不用 --faint', () => {
+    const rowRules = RULES.filter((rule) =>
+      rule.selectors.some((selector) => selector.startsWith('.ts-row.in-hung') || selector.startsWith('.ts-row.in-done')),
+    );
+    expect(rowRules.length).toBeGreaterThanOrEqual(2);
+    for (const rule of rowRules) {
+      expect(Object.values(rule.declarations).join(';'), rule.selectors.join(', ')).not.toContain('--faint');
+    }
+  });
+});

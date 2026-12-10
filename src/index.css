@@ -199,9 +199,10 @@ body {
   background: var(--fill);
 }
 
+/* 从轴上方 12 像素画起（Timeline.tsx），20 像素高，下端正好停在刻度钟点那一行的上沿，不压字。 */
 .tl-latest {
   width: 2px;
-  height: 24px;
+  height: 20px;
   margin-left: -1px;
   background: var(--quiet);
 }
@@ -530,11 +531,15 @@ body {
   font-weight: 600;
 }
 
+/*
+ * 还不知道摘牌的请勿打扰房和做完的房间淡显：整行用 --quiet，比别的行的墨色淡。--faint 对白底只有约 2.5:1，收尾时要读的
+ * 正是这几行；--quiet 对 --sheet 约 4.5:1。已知信息平常就是 --quiet；这几行的贵宾时限照样淡显，不用墨色。
+ */
 .ts-row.in-hung,
 .ts-row.in-done,
 .ts-row.in-hung .ts-fact,
 .ts-row.in-done .ts-fact {
-  color: var(--faint);
+  color: var(--quiet);
 }
 
 /* 房间描述：开过门以后在已知信息下面另起一行。做完的那几行淡一档，但还读得清。 */
