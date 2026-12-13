@@ -601,13 +601,18 @@ describe('复制链接和 App 也从 context 取字', () => {
         '[title]',
         '[tier.weekend]',
         '[home.start]',
+        '[home.pickTitle]',
+        '[home.intro]',
+        '[home.facts.floors.term]',
+        '[home.facts.clockOut.text]',
         '[guide.timeTitle]',
         '[guide.roomsTitle]',
         '[guide.notesTitle]',
         '[floorPlan.legend.locked]',
       ];
       for (const marker of markers) expect(html, marker).toContain(marker);
-      expect(html.includes('[home.pickTitle]'), String(picking)).toBe(picking);
+      // 难度那一格的标题两种首页都有；单选按钮只有能选的才有。
+      expect(html.includes('<fieldset'), String(picking)).toBe(picking);
     }
   });
 });

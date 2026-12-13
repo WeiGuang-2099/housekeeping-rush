@@ -1,7 +1,7 @@
 /**
- * 首页（src/ui/HomeScreen.tsx）和"怎么玩"（src/ui/Guide.tsx）画出来的样子：能选难度和不能选的两种首页、三档的说明、
- * 开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读（ODD_PARAMS 也跑）；
- * 点击这条路；接线。
+ * 首页（src/ui/HomeScreen.tsx）和"怎么玩"（src/ui/Guide.tsx）画出来的样子：派房单的表头（四格、难度那一格能选和不能选
+ * 两种、开工）、三档的说明、开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读
+ * （ODD_PARAMS 也跑）；点击这条路；接线。
  */
 
 import type { FormEvent } from 'react';
@@ -12,7 +12,7 @@ import { zhUi } from '../src/content/zh/ui';
 import { PARAMS, toClock, type Params, type Tier } from '../src/engine';
 import { ICON_INSET, ICON_SIZE, ID_BASELINE, TAG_BASELINE, TEXT_INSET } from '../src/ui/FloorPlan';
 import { ROOM_HEIGHT, ROOM_WIDTH } from '../src/ui/floorGeometry';
-import { entryText, flagText, guideNotes, guideRoomText, tierNote } from '../src/ui/format';
+import { entryText, flagText, guideNotes, guideRoomText, homeFacts, tierNote } from '../src/ui/format';
 import { Guide, sampleRooms } from '../src/ui/Guide';
 import { HomeScreen, TIERS as HOME_TIERS } from '../src/ui/HomeScreen';
 import { StatusIcon } from '../src/ui/icons';
@@ -35,11 +35,26 @@ function guideHtml(params: Params): string {
   return renderToStaticMarkup(<Guide params={params} />);
 }
 
-/** 首页最下面的表单（不含 form 标签本身）。 */
+/** 首页表头的表单（不含 form 标签本身）。 */
 function formOf(html: string): string {
   const match = /<form class="home-start">([\s\S]*)<\/form>/.exec(html);
   if (match?.[1] === undefined) throw new Error('首页没有开工的表单');
   return match[1];
+}
+
+/** 表头里四格后面的部分：难度那一格和开工按钮。 */
+function afterFacts(form: string): string {
+  const end = form.indexOf('</dl>');
+  if (end === -1) throw new Error('表头没有那四格');
+  return form.slice(end + '</dl>'.length);
+}
+
+/** 照 homeFacts 写出来的四格。 */
+function factsHtml(params: Params): string {
+  const cells = homeFacts(params, zhUi).map(
+    (fact) => `<div><dt>${fact.term}</dt><dd${fact.clock ? ' class="mono"' : ''}>${fact.text}</dd></div>`,
+  );
+  return `<dl class="home-facts">${cells.join('')}</dl>`;
 }
 
 describe('首页', () => {
@@ -49,56 +64,66 @@ describe('首页', () => {
   });
 
   it.each(PARAM_SETS)(
-    '%s：从上到下是游戏名（tabindex 为 -1）、开场那一段、怎么玩、开工的表单；开场那一段的楼层和房间数从参数读',
+    '%s：一张派房单，从上到下是游戏名（tabindex 为 -1）、表头的表单、开场那一段、怎么玩',
     (_name, params) => {
-      const rooms = params.layout.floors.reduce((count, floor) => count + floor.rooms.length, 0);
-      const intro = zhUi.home.intro(
-        toClock(0),
-        params.layout.floors.map((floor) => floor.floor),
-        rooms,
-      );
       for (const picking of [true, false]) {
         const html = homeHtml(params, picking);
-        expect(
-          html.startsWith(
-            `<main class="home"><header class="home-header"><h1 tabindex="-1">${zhUi.title}</h1><p class="home-intro">${intro}</p></header>${guideHtml(params)}<form class="home-start">`,
-          ),
-        ).toBe(true);
-        expect(html.endsWith('</form></main>')).toBe(true);
+        expect(html.startsWith(`<main class="home"><div class="home-sheet"><h1 tabindex="-1">${zhUi.title}</h1><form class="home-start">`)).toBe(
+          true,
+        );
+        expect(html.endsWith(`</form><p class="home-intro">${zhUi.home.intro}</p>${guideHtml(params)}</div></main>`)).toBe(true);
       }
     },
   );
 
-  it('开场那一段：中文钉住开头；ODD_PARAMS 写 3、5 楼一共 16 间房', () => {
-    expect(zhUi.home.intro('08:30', [12, 13], 15).startsWith('08:30 接班，12、13 楼一共 15 间房。')).toBe(true);
-    expect(homeHtml(ODD_PARAMS, false)).toContain('08:30 接班，3、5 楼一共 16 间房。');
+  it.each(PARAM_SETS)('%s：表头先是四格，照 homeFacts：楼层、房间、接班、下班；接班写开工的钟点，用等宽字', (_name, params) => {
+    for (const picking of [true, false]) expect(formOf(homeHtml(params, picking)).startsWith(factsHtml(params))).toBe(true);
+    const facts = homeFacts(params, zhUi);
+    expect(facts.map((fact) => [fact.term, fact.clock])).toEqual([
+      ['楼层', false],
+      ['房间', false],
+      ['接班', true],
+      ['下班', false],
+    ]);
+    expect(facts[2]?.text).toBe(toClock(0));
   });
 
-  it.each(TIERS)('能选难度（%s）：三档各一个单选按钮，按顺序，选中的是这一班的档；下面一行是这一档的说明；没有"这一班"那一行', (tier) => {
-    const form = formOf(homeHtml(PARAMS[tier], true));
-    const radios = [...form.matchAll(/<input type="radio" name="tier"( checked="")? value="(\w+)"\/>/g)];
-    expect(radios.map((match) => match[2])).toEqual(['standard', 'tight', 'weekend']);
-    expect(radios.filter((match) => match[1] !== undefined).map((match) => match[2])).toEqual([tier]);
-    expect(form.startsWith(`<fieldset class="home-tiers"><legend>${zhUi.home.pickTitle}</legend>`)).toBe(true);
-    for (const other of TIERS) expect(form).toContain(`value="${other}"`);
-    for (const other of TIERS) expect(form).toContain(`/>${zhUi.tier[other]}</label>`);
-    expect(form).toContain(`</fieldset><p class="home-note">${tierNote(PARAMS[tier], zhUi)}</p>`);
-    expect(form).not.toContain('home-link');
-    expect(form.endsWith(`<button class="home-go" type="submit">${zhUi.home.start}</button>`)).toBe(true);
+  it('表头四格钉住中文：标准档写 12、13 楼 15 间；ODD_PARAMS 写 3、5 楼 16 间（楼层和房间数从参数读）', () => {
+    expect(homeFacts(PARAMS.standard, zhUi).map((fact) => fact.text)).toEqual(['12、13', '15 间', '08:30', '推车回服务间']);
+    expect(homeFacts(ODD_PARAMS, zhUi).map((fact) => fact.text)).toEqual(['3、5', '16 间', '08:30', '推车回服务间']);
   });
 
-  it.each(TIERS)('不能选难度（%s，网址带了种子）：没有单选按钮，写"这一班：某档"，下面是这一档的说明，再是开工', (tier) => {
-    expect(formOf(homeHtml(PARAMS[tier], false))).toBe(
-      `<p class="home-link">${zhUi.home.linkTier(zhUi.tier[tier])}</p><p class="home-note">${tierNote(PARAMS[tier], zhUi)}</p><button class="home-go" type="submit">${zhUi.home.start}</button>`,
+  it('开场那一段钉住中文：开工时不知道什么，由你排什么，和谁比；不再写楼层和房间数（挪进了表头）', () => {
+    expect(zhUi.home.intro).toBe(
+      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，拿成绩和一个只挑最近房间的新手比。',
     );
   });
 
-  it('三档的说明：布草车份数、贵宾间数从参数读，周末档多写客人出门晚和开工时在房里的多（钉住中文）', () => {
+  it.each(TIERS)('能选难度（%s）：难度那一格是三档各一个单选按钮，按顺序，选中的是这一班的档；下面一行是这一档的说明；最后是开工', (tier) => {
+    const cell = afterFacts(formOf(homeHtml(PARAMS[tier], true)));
+    const radios = [...cell.matchAll(/<input type="radio" name="tier"( checked="")? value="(\w+)"\/>/g)];
+    expect(radios.map((match) => match[2])).toEqual(['standard', 'tight', 'weekend']);
+    expect(radios.filter((match) => match[1] !== undefined).map((match) => match[2])).toEqual([tier]);
+    expect(cell.startsWith(`<fieldset class="home-tiers"><legend>${zhUi.home.pickTitle}</legend><label class="home-tier">`)).toBe(true);
+    for (const other of TIERS) expect(cell).toContain(`value="${other}"/>${zhUi.tier[other]}</label>`);
+    expect(cell.endsWith(
+      `</label><p class="home-note">${tierNote(PARAMS[tier], zhUi)}</p></fieldset><button class="home-go" type="submit">${zhUi.home.start}</button>`,
+    )).toBe(true);
+    expect(cell).not.toContain('home-value');
+  });
+
+  it.each(TIERS)('不能选难度（%s，网址带了种子）：难度那一格没有单选按钮，只写这一班的档名和说明，再是开工', (tier) => {
+    expect(afterFacts(formOf(homeHtml(PARAMS[tier], false)))).toBe(
+      `<div class="home-tiers"><p class="home-label">${zhUi.home.pickTitle}</p><p class="home-value">${zhUi.tier[tier]}</p><p class="home-note">${tierNote(PARAMS[tier], zhUi)}</p></div><button class="home-go" type="submit">${zhUi.home.start}</button>`,
+    );
+  });
+
+  it('三档的说明：布草车份数、贵宾间数从参数读，周末档多写客人出门晚和开工时在房里的多（钉住中文）；难度那一格的标题', () => {
     expect(tierNote(PARAMS.standard, zhUi)).toBe('布草车 8 份，2 间贵宾');
     expect(tierNote(PARAMS.tight, zhUi)).toBe('布草车 6 份，2 间贵宾');
     expect(tierNote(PARAMS.weekend, zhUi)).toBe('布草车 6 份，3 间贵宾，客人出门晚 30 分钟，开工时在房里的客人更多');
     expect(tierNote(ODD_PARAMS, zhUi)).toBe('布草车 7 份，1 间贵宾');
-    expect(zhUi.home.linkTier('标准档')).toBe('这一班：标准档');
+    expect(zhUi.home.pickTitle).toBe('难度');
   });
 
   it('点击这条路：单选按钮只挂 onChange，调 onPick(那一档)；表单提交先 preventDefault 再调 onStart；开工按钮不挂事件', () => {

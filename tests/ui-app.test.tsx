@@ -311,9 +311,9 @@ describe('App', () => {
     expect(html).toBe(expectedHome(landing));
     expect(html).toContain('<main class="home">');
     expect(html).toContain(zhUi.tier[landing.link.tier]);
-    // 能选难度才有那一组单选按钮；不能选的只写这一班是哪一档。
+    // 能选难度才有那一组单选按钮；不能选的只在难度那一格写这一班是哪一档。
     expect(html.includes('<fieldset')).toBe(landing.picking);
-    expect(html.includes(zhUi.home.linkTier(zhUi.tier[landing.link.tier]))).toBe(!landing.picking);
+    expect(html.includes(`<p class="home-value">${zhUi.tier[landing.link.tier]}</p>`)).toBe(!landing.picking);
   });
 
   it('三种打开方式画出三份两两不同的 HTML：App 用的确实是 landing', () => {

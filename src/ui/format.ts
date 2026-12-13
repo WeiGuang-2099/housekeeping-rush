@@ -340,6 +340,26 @@ export function tierNote(params: Params, t: UiText): string {
   );
 }
 
+/** 首页表头的一格：标题、格子里写的，写的是不是钟点（钟点用等宽字）。 */
+export interface HomeFact {
+  readonly term: string;
+  readonly text: string;
+  readonly clock: boolean;
+}
+
+/** 首页表头的四格，按这个顺序：楼层、房间（一共几间）、接班（开工的钟点）、下班。数字从 params 取。 */
+export function homeFacts(params: Params, t: UiText): readonly HomeFact[] {
+  const { floors, rooms, clockIn, clockOut } = t.home.facts;
+  const layout = params.layout.floors;
+  const count = layout.reduce((sum, floor) => sum + floor.rooms.length, 0);
+  return [
+    { term: floors.term, text: floors.text(layout.map((floor) => floor.floor)), clock: false },
+    { term: rooms.term, text: rooms.text(count), clock: false },
+    { term: clockIn.term, text: clockIn.text(toClock(0)), clock: true },
+    { term: clockOut.term, text: clockOut.text(), clock: false },
+  ];
+}
+
 /** "一班的时间"里小旗上钟点下面的字。 */
 export function flagText(kind: FlagKind, t: UiText): string {
   switch (kind) {

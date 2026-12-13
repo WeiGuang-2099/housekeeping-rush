@@ -234,10 +234,15 @@ export const zhUi: UiText = {
   },
 
   home: {
-    intro: (start, floors, rooms) =>
-      `${start} 接班，${floors.join('、')} 楼一共 ${rooms} 间房。哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排；做完把布草车推回服务间就下班，再和一个只挑最近房间的新手比成绩。`,
-    pickTitle: '选难度',
-    linkTier: (tier) => `这一班：${tier}`,
+    facts: {
+      floors: { term: '楼层', text: (floors) => floors.join('、') },
+      rooms: { term: '房间', text: (rooms) => `${rooms} 间` },
+      clockIn: { term: '接班', text: (clock) => clock },
+      clockOut: { term: '下班', text: () => '推车回服务间' },
+    },
+    intro:
+      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，拿成绩和一个只挑最近房间的新手比。',
+    pickTitle: '难度',
     tierNote: (capacity, vips, leaveDelay, moreInRoom) =>
       [
         `布草车 ${capacity} 份`,

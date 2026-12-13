@@ -14,6 +14,8 @@
   --linen: #cfc6b6;
   --accent: #2f6fd0;
   --accent-soft: #e6eefb;
+  /* 首页那张派房单底下的桌面，比纸色深一点。 */
+  --desk: #e2dccf;
   --sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
   color-scheme: light;
@@ -1330,74 +1332,137 @@ body {
   stroke-width: 1.5;
 }
 
-/* 首页（HomeScreen.tsx）是开工前的一张纸：游戏名、开场一段话、怎么玩、选难度和开工。"怎么玩"的样式在后面。 */
+/*
+ * 首页（HomeScreen.tsx）：开工前领到的一张派房单，放在比纸色深一点的桌面（--desk）上。游戏名居中、字距拉开；表头是一行
+ * 格子，格子之间的线是网格的空隙露出来的墨色底。印上去的用墨色，你填的用强调色：选中的难度打的勾、开工按钮。
+ * 900 像素宽以内表头折成两行（四格在上，难度和开工在下），640 像素以内一格一行，四格排成两列。
+ */
 
 .home {
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 36px 24px 48px;
+  min-height: 100vh;
+  padding: 32px 24px 48px;
+  background: var(--desk);
 }
 
-.home-header h1 {
-  margin: 0 0 10px;
+.home-sheet {
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 34px 36px 38px;
+  background: var(--sheet);
+  border: 1px solid var(--linen);
+  box-shadow:
+    0 1px 0 var(--linen),
+    0 22px 34px -26px rgba(70, 58, 38, 0.45);
+}
+
+/* 字距加在每个字的后面，最后一个字后面也有；首行缩进一样多，几个字才在正中。 */
+.home-sheet h1 {
+  margin: 0 0 22px;
   font-size: 40px;
-  letter-spacing: 0.02em;
+  line-height: 1.2;
+  text-align: center;
+  letter-spacing: 0.5em;
+  text-indent: 0.5em;
 }
 
 /* 首页画出来时游戏名由程序取得焦点（HomeScreen.tsx），不画焦点框；用键盘走到它时才画。 */
-.home-header h1:focus {
+.home-sheet h1:focus {
   outline: none;
 }
 
-.home-header h1:focus-visible {
+.home-sheet h1:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 
-.home-intro {
-  max-width: 40em;
-  margin: 0 0 22px;
-  font-size: 17px;
-  line-height: 1.8;
-  text-wrap: pretty;
-}
-
 .home-start {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-  margin-top: 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 112px;
+  gap: 1px;
+  background: var(--ink);
+  border: 1.5px solid var(--ink);
 }
 
+.home-facts {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr;
+  gap: 1px;
+  margin: 0;
+}
+
+.home-facts > div,
 .home-tiers {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 14px 10px;
+  border: 0;
+  background: var(--sheet);
+}
+
+/* 格子的标题：--quiet 对 --sheet 不低于 4.5:1（tests/ui-style.test.ts 查）。 */
+.home-facts dt,
+.home-label,
+.home-tiers legend {
   margin: 0;
   padding: 0;
-  border: 0;
+  color: var(--quiet);
+  font-size: 13px;
+  line-height: 18px;
 }
 
+/* legend 照常压在 fieldset 的边框上；浮起来占满一行，就和别的格子的标题一样排。 */
 .home-tiers legend {
   float: left;
-  margin-right: 4px;
-  padding: 0;
-  font-weight: 700;
+  width: 100%;
+}
+
+.home-facts dd,
+.home-value {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  white-space: nowrap;
 }
 
 .home-tier {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
+  gap: 7px;
+  min-height: 30px;
+  margin: 2px 16px 0 0;
+  font-size: 15px;
   cursor: pointer;
 }
 
+/* 单选按钮画成表格上的方框，选中的打一个强调色的勾，像拿圆珠笔填的。 */
 .home-tier input {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
   margin: 0;
-  accent-color: var(--accent);
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--sheet);
+  cursor: pointer;
+}
+
+.home-tier input::before {
+  content: '';
+  width: 10px;
+  height: 5px;
+  margin-top: -3px;
+  border: solid var(--accent);
+  border-width: 0 0 2.5px 2.5px;
+  transform: rotate(-45deg);
+  visibility: hidden;
+}
+
+.home-tier input:checked::before {
+  visibility: visible;
 }
 
 .home-tier input:focus-visible {
@@ -1405,68 +1470,83 @@ body {
   outline-offset: 2px;
 }
 
-.home-link {
-  margin: 0;
-  font-weight: 700;
-}
-
-/* 一档的说明在选项下面另起一行；纸色底上 --quiet 不到 4.5:1，用墨色。 */
+/* 一档的说明，要读，用墨色。 */
 .home-note {
-  flex-basis: 100%;
-  order: 3;
-  margin: 0;
-  font-size: 14px;
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 19px;
+  text-wrap: pretty;
 }
 
 .home-go {
-  min-height: 48px;
-  margin-left: auto;
-  padding: 0 32px;
-  border: 1.5px solid var(--accent);
-  border-radius: 8px;
+  min-height: 64px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
   background: var(--accent);
   color: #fff;
   font: inherit;
-  font-size: 17px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.4em;
+  text-indent: 0.4em;
   cursor: pointer;
 }
 
+/* 按钮本身是强调色，焦点框画在按钮里面，用白色。 */
 .home-go:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid #fff;
+  outline-offset: -6px;
+}
+
+.home-intro {
+  max-width: 44em;
+  margin: 20px 0 24px;
+  font-size: 16px;
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+
+@media (max-width: 900px) {
+  .home-start {
+    grid-template-columns: minmax(0, 1fr) 112px;
+  }
+
+  .home-facts {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 640px) {
   .home {
-    padding: 24px 16px 32px;
+    padding: 12px 10px 24px;
   }
 
-  .home-header h1 {
+  .home-sheet {
+    padding: 22px 14px 24px;
+  }
+
+  .home-sheet h1 {
+    margin-bottom: 16px;
     font-size: 30px;
   }
 
-  .home-intro {
-    font-size: 16px;
-  }
-
   .home-start {
-    flex-direction: column;
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .home-tiers {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .home-note {
-    order: 0;
+  .home-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .home-go {
-    width: 100%;
-    margin-left: 0;
+    min-height: 52px;
+  }
+
+  .home-intro {
+    margin: 16px 0 20px;
+    font-size: 15px;
+    line-height: 1.8;
   }
 }
 

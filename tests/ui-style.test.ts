@@ -13,6 +13,8 @@
  *    只在 @container guide (min-width: AXIS_MIN_WIDTH 像素) 里画时间轴（outline.ts 的 FLAG_SPAN 按这个宽度定），那时竖的
  *    时间表只是看不见（clip-path），不用 display: none 或 visibility: hidden，读屏软件照样读。首页那一句一档的说明用墨色。
  * 7. "怎么玩"改成一张表以后（2026-12-14）：每行的标题竖着写，别的宽度不改回横排。
+ * 8. 首页改成派房单以后（2026-12-14）：游戏名字距拉开以后仍在正中（首行缩进等于字距）；单选按钮画成方框，选中的勾用
+ *    强调色，键盘走到时有焦点框；开工按钮是强调色，焦点框画在按钮里面、用白色；格子的标题用 --quiet，底色是 --sheet。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -303,5 +305,42 @@ describe('"怎么玩"是一张表', () => {
   it('每行的标题竖着写，别的宽度不改回横排', () => {
     expect(topLevel('.guide-row > h2', 'writing-mode')).toBe('vertical-rl');
     for (const rule of rulesFor('.guide-row > h2')) expect(rule.declarations['writing-mode'] ?? 'vertical-rl').toBe('vertical-rl');
+  });
+});
+
+describe('首页是一张派房单', () => {
+  it('游戏名居中，字距拉开，首行缩进和字距一样多（不然整排字偏左半个字距）；窄屏只改字号', () => {
+    expect(topLevel('.home-sheet h1', 'text-align')).toBe('center');
+    expect(topLevel('.home-sheet h1', 'text-indent')).toBe(topLevel('.home-sheet h1', 'letter-spacing'));
+    for (const rule of rulesFor('.home-sheet h1').filter((each) => each.media !== null)) {
+      expect(rule.declarations['letter-spacing'], rule.media ?? '').toBeUndefined();
+      expect(rule.declarations['text-indent'], rule.media ?? '').toBeUndefined();
+    }
+  });
+
+  it('单选按钮画成方框：选中的勾用强调色，没选中的不显示勾；键盘走到时有焦点框', () => {
+    expect(topLevel('.home-tier input', 'appearance')).toBe('none');
+    expect(topLevel('.home-tier input::before', 'border')).toBe('solid var(--accent)');
+    expect(topLevel('.home-tier input::before', 'visibility')).toBe('hidden');
+    expect(topLevel('.home-tier input:checked::before', 'visibility')).toBe('visible');
+    expect(topLevel('.home-tier input:focus-visible', 'outline')).toBe('2px solid var(--accent)');
+  });
+
+  it('开工按钮是强调色，焦点框画在按钮里面、用白色（画成强调色就和按钮混在一起）', () => {
+    expect(topLevel('.home-go', 'background')).toBe('var(--accent)');
+    expect(topLevel('.home-go:focus-visible', 'outline')).toBe('2px solid #fff');
+    expect(pixels(topLevel('.home-go:focus-visible', 'outline-offset'))).toBeLessThan(0);
+  });
+
+  it('派房单和格子的底色是 --sheet，格子的标题用 --quiet（对 --sheet 不低于 4.5:1）', () => {
+    expect(topLevel('.home-sheet', 'background')).toBe('var(--sheet)');
+    const cells = rulesFor('.home-tiers', null);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]?.declarations.background).toBe('var(--sheet)');
+    const labels = rulesFor('.home-facts dt', null);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]?.selectors).toEqual(expect.arrayContaining(['.home-label', '.home-tiers legend']));
+    expect(labels[0]?.declarations.color).toBe('var(--quiet)');
+    expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
   });
 });

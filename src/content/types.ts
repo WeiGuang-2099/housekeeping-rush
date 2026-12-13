@@ -141,16 +141,24 @@ export interface SettlementText {
 }
 
 /**
- * 首页（src/ui/HomeScreen.tsx）：开场一段话，"怎么玩"（guide 那一节，和主界面共用），选难度或者链接定好的这一班，开工。
- * 钟点由界面用 clock.ts 换好，数字从 params 取好再传进来。
+ * 首页（src/ui/HomeScreen.tsx）：开工前领到的一张派房单。表头一行格子（楼层、房间、接班、下班、难度，最后一格是开工），
+ * 下面开场一段话，再下面是"怎么玩"（guide 那一节，和主界面共用）。钟点由界面用 clock.ts 换好，数字从 params 取好再传进来。
  */
 export interface HomeText {
-  /** 开场那一段。start 是开工的钟点，floors 是各层的楼号（按 params 里楼层的顺序），rooms 是一共几间房。 */
-  readonly intro: (start: string, floors: readonly number[], rooms: number) => string;
-  /** 网址没带种子时，选难度那一组的标题。 */
+  /**
+   * 表头的四格，左边的词是格子的标题，text 是格子里写的：floors 是各层的楼号（按 params 里楼层的顺序），rooms 是一共
+   * 几间房，clock 是开工的钟点。
+   */
+  readonly facts: {
+    readonly floors: RuleText<[floors: readonly number[]]>;
+    readonly rooms: RuleText<[rooms: number]>;
+    readonly clockIn: RuleText<[clock: string]>;
+    readonly clockOut: RuleText<[]>;
+  };
+  /** 表头下面那一段：开工时不知道什么，由你排什么，和谁比。 */
+  readonly intro: string;
+  /** 难度那一格的标题：网址没带种子时是那一组单选按钮的标题，带了种子时下面只写这一班的档名。 */
   readonly pickTitle: string;
-  /** 网址带了种子时开工按钮旁边那一行；tier 是档名。 */
-  readonly linkTier: (tier: string) => string;
   /**
    * 一档的说明。capacity 是布草车装几份，vips 是几间贵宾，leaveDelay 是客人出门普遍晚几分钟（0 就不写），
    * moreInRoom 是开工时在房里的客人比平常多。
