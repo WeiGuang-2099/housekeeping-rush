@@ -12,7 +12,7 @@
  * 页头在难度档后面画复制链接（CopyLink.tsx）。属性里没有种子，复制链接只是一个回调（onCopyLink），主界面不知道
  * 复制的是什么（docs/DESIGN.md 技术架构的"网址"）；不给回调就不画按钮，页头里只有游戏名和难度档。
  * 页头下面常驻一句目标和计分（语言包的 goal，罚时的分钟数从 params.penalties 读）：整班都在，不被动作栏的字替掉，
- * 手机上也在第一屏。
+ * 手机上也在第一屏。它下面是能展开的"怎么玩"（Guide.tsx，和首页的一样），平常收着，点开不改动班次的状态。
  * 班次结束以后从结算页回来看结束时的主界面，动作栏里有"看结算"（ActionBar.tsx），点了调 onSettlement；属性里只有
  * 这个回调，没有结算数据。不给就不画。
  *
@@ -28,6 +28,7 @@ import { ActionBar } from './ActionBar';
 import { Cart } from './Cart';
 import { CopyLink } from './CopyLink';
 import { FloorPlan } from './FloorPlan';
+import { Guide } from './Guide';
 import { previewAction } from './preview';
 import type { ScreenData } from './shift';
 import { TaskSheet } from './TaskSheet';
@@ -74,6 +75,10 @@ export function ShiftScreen({
         {onCopyLink !== undefined && <CopyLink onCopy={onCopyLink} />}
       </header>
       <p className="shift-goal">{t.goal(params.penalties.vipLate, params.penalties.unfinished)}</p>
+      <details className="shift-guide">
+        <summary>{t.guide.title}</summary>
+        <Guide params={params} />
+      </details>
       <Timeline view={view} params={params} preview={preview} />
       <div className="shift-body">
         <FloorPlan view={view} params={params} preview={preview} onSelect={onSelect} />

@@ -26,6 +26,7 @@ import {
 import { allRooms } from '../src/engine/layout';
 import { Cart } from '../src/ui/Cart';
 import { FloorPlan } from '../src/ui/FloorPlan';
+import { Guide } from '../src/ui/Guide';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
 import { roomInfos, taskGroup, taskSheetOrder } from '../src/ui/rooms';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
@@ -436,12 +437,25 @@ function goalOf(params: Params): string {
 
 describe('页头下面的目标和计分', () => {
   it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
-    '%s：紧跟在页头后面、时间轴前面，贵宾超时和没做完的每间罚时从参数读',
+    '%s：紧跟在页头后面、"怎么玩"和时间轴前面，贵宾超时和没做完的每间罚时从参数读',
     (_name, params) => {
       const world = controlledWorld({}, { params });
       const html = renderScreen(world, initial(world));
-      expect(html).toContain(`</header>${goalOf(params)}<section class="timeline"`);
+      expect(html).toContain(`</header>${goalOf(params)}<details class="shift-guide">`);
       expect(html.split('class="shift-goal"').length - 1).toBe(1);
+    },
+  );
+
+  it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
+    '%s："怎么玩"收着（没有 open），点开的那一行取自语言包，里面就是按这一班的 params 画的 Guide，后面紧跟时间轴',
+    (_name, params) => {
+      const world = controlledWorld({}, { params });
+      const html = renderScreen(world, initial(world));
+      const guide = renderToStaticMarkup(<Guide params={params} />);
+      expect(html).toContain(
+        `<details class="shift-guide"><summary>${zhUi.guide.title}</summary>${guide}</details><section class="timeline"`,
+      );
+      expect(html.split('<details').length - 1).toBe(1);
     },
   );
 
