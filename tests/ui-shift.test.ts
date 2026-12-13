@@ -12,6 +12,8 @@ import { GENERAL_POOL } from '../src/content';
 import { apply, generate, initial, observe, PARAMS, type Action } from '../src/engine';
 import { settle } from '../src/ui/settlement';
 import {
+  homeProps,
+  openHome,
   screenProps,
   settlementProps,
   shiftLink,
@@ -46,7 +48,8 @@ describe('startShift', () => {
     expect(model.state).toStrictEqual(initial(model.world));
     expect(model.selected).toBeNull();
     expect(model.page).toBe('shift');
-    expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page']);
+    expect(model.picking).toBe(false);
+    expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page', 'picking']);
   });
 
   it.each(TIERS)('%s：每间房都挑到了描述；开工时 View 里的描述都是 null（开门以后才揭晓）', (tier) => {
@@ -175,7 +178,7 @@ describe('切屏：主界面和结算页', () => {
     const { breakEarliest } = world.params.shift;
     const step = world.params.waitStepMinutes;
     const waits = Array.from({ length: breakEarliest / step }, () => confirmed(act.wait(step))).flat();
-    const rested = run({ world, state: initial(world), selected: null, page: 'shift' }, ...waits, ...confirmed(act.break()));
+    const rested = run({ world, state: initial(world), selected: null, page: 'shift', picking: false }, ...waits, ...confirmed(act.break()));
     expect(rested.page).toBe('shift');
     const finished = run(rested, ...confirmed(act.finish()));
     expect(finished.state.ended).toBe('returned');
@@ -227,6 +230,105 @@ describe('settlementProps', () => {
   it('交给结算页的东西里没有种子', () => {
     const ended = run(startShift(SEED, 'standard'), ...endingMessages(PARAMS.standard));
     expect(JSON.stringify(settlementProps(ended))).not.toContain(SEED);
+  });
+});
+
+describe('首页：openHome、pick、begin、home', () => {
+  it.each(TIERS)('%s：openHome 生成的班次和 startShift 的完全相同，只是停在首页，picking 照传进来的', (tier) => {
+    for (const picking of [true, false]) {
+      const model = openHome(SEED, tier, picking);
+      expect(model.world).toStrictEqual(startShift(SEED, tier).world);
+      expect(model.state).toStrictEqual(initial(model.world));
+      expect(model.selected).toBeNull();
+      expect(model.page).toBe('home');
+      expect(model.picking).toBe(picking);
+      expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page', 'picking']);
+    }
+  });
+
+  it('begin：从首页到主界面，这一班不变（同一个 world、state 对象），不修改传入的 model', () => {
+    for (const picking of [true, false]) {
+      const home = deepFreeze(openHome(SEED, 'tight', picking));
+      const begun = shiftReducer(home, { type: 'begin' });
+      expect(begun.page).toBe('shift');
+      expect(begun.world).toBe(home.world);
+      expect(begun.state).toBe(home.state);
+      expect(begun.selected).toBeNull();
+      expect(home.page).toBe('home');
+      // 开工以后和直接 startShift 的那一班一样往下走。
+      const action = act.call();
+      expect(run(begun, ...confirmed(action)).state).toStrictEqual(apply(begun.world, begun.state, action));
+    }
+  });
+
+  it('begin：不在首页时抛错（主界面、结算页都是）', () => {
+    const shift = startShift(SEED, 'standard');
+    expect(errorOf(() => shiftReducer(shift, { type: 'begin' }))).toBe('班次：不在首页，没有开工这一步');
+    const ended = run(shift, ...endingMessages(PARAMS.standard));
+    expect(ended.page).toBe('settlement');
+    expect(errorOf(() => shiftReducer(ended, { type: 'begin' }))).toBe('班次：不在首页，没有开工这一步');
+  });
+
+  it.each(TIERS)('pick %s：同一个种子按这一档重新生成，还在首页，还能选；不修改传入的 model', (tier) => {
+    const home = deepFreeze(openHome(SEED, 'standard', true));
+    const picked = shiftReducer(home, { type: 'pick', tier });
+    expect(picked).toStrictEqual(openHome(SEED, tier, true));
+    expect(picked.world.params).toBe(PARAMS[tier]);
+    expect(home.world.params).toBe(PARAMS.standard);
+  });
+
+  it('pick：不能选难度的首页（网址带了种子）、主界面、结算页都抛错', () => {
+    const message: ShiftMessage = { type: 'pick', tier: 'weekend' };
+    const error = '班次：只有能选难度的首页才能选难度';
+    expect(errorOf(() => shiftReducer(openHome(SEED, 'standard', false), message))).toBe(error);
+    expect(errorOf(() => shiftReducer(startShift(SEED, 'standard'), message))).toBe(error);
+    const ended = run(startShift(SEED, 'standard'), ...endingMessages(PARAMS.standard));
+    expect(errorOf(() => shiftReducer(ended, message))).toBe(error);
+  });
+
+  it('home：从结算页（或者任何一屏）回到首页，按消息里的种子和档生成，能选难度', () => {
+    const ended = run(startShift(SEED, 'weekend'), ...endingMessages(PARAMS.weekend));
+    expect(ended.page).toBe('settlement');
+    const home = shiftReducer(ended, { type: 'home', seed: 'other-seed', tier: 'weekend' });
+    expect(home).toStrictEqual(openHome('other-seed', 'weekend', true));
+    const fromShift = shiftReducer(startShift(SEED, 'standard'), { type: 'home', seed: SEED, tier: 'tight' });
+    expect(fromShift).toStrictEqual(openHome(SEED, 'tight', true));
+  });
+
+  it('首页上 page 为 home 时班次一定还在开工那一刻：确认任何动作都离开首页，show 不能切到首页', () => {
+    const home = openHome(SEED, 'standard', false);
+    expect(run(home, ...confirmed(act.call())).page).toBe('shift');
+    expect(run(home, { type: 'select', action: act.call() }).state).toBe(home.state);
+    // show 的 page 只能是主界面或结算页（类型），首页上交来 show 照样因为班次没结束而抛错。
+    expect(errorOf(() => shiftReducer(home, { type: 'show', page: 'settlement' }))).toBe('班次：还没结束，没有结算页');
+  });
+
+  it('start 从首页直接开工（再玩这一局、换一局走这里）：picking 为 false', () => {
+    const started = shiftReducer(openHome(SEED, 'standard', true), { type: 'start', seed: SEED, tier: 'tight' });
+    expect(started).toStrictEqual(startShift(SEED, 'tight'));
+    expect(started.picking).toBe(false);
+  });
+
+  it('open：首页上网址指向同一班时原样不动（还在首页），换一班就直接开工', () => {
+    const home = openHome(SEED, 'standard', true);
+    expect(shiftReducer(home, { type: 'open', seed: SEED, tier: 'standard' })).toBe(home);
+    expect(shiftReducer(home, { type: 'open', seed: 'another', tier: 'standard' })).toStrictEqual(startShift('another', 'standard'));
+  });
+});
+
+describe('homeProps', () => {
+  it('只有 params 和 picking：params 就是 world.params', () => {
+    for (const picking of [true, false]) {
+      const model = openHome(SEED, 'weekend', picking);
+      const props = homeProps(model);
+      expect(Object.keys(props)).toEqual(['params', 'picking']);
+      expect(props.params).toBe(model.world.params);
+      expect(props.picking).toBe(picking);
+    }
+  });
+
+  it('交给首页的东西里没有种子', () => {
+    expect(JSON.stringify(homeProps(openHome(SEED, 'standard', true)))).not.toContain(SEED);
   });
 });
 

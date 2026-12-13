@@ -101,6 +101,7 @@ function screenOf(settlement: Settlement, params: Params): string {
       onBack={ignore}
       onReplay={ignore}
       onNewShift={ignore}
+      onHome={ignore}
       onCopyLink={copyNothing}
     />,
   );
@@ -263,7 +264,7 @@ describe('结算页：leadGame（你比新手早）', () => {
     expect(you.score.walkedMinutes).toBe(18);
   });
 
-  it('三个切换按钮，两条都看是按下的；再玩这一局、换一局两个按钮和复制链接都在；成绩表和按钮在轨迹图前面', () => {
+  it('三个切换按钮，两条都看是按下的；再玩这一局、换一局、回首页三个按钮和复制链接都在；成绩表和按钮在轨迹图前面', () => {
     const shown = [...html.matchAll(/<button type="button" class="st-button" data-shown="(\w+)" aria-pressed="(\w+)">([^<]*)<\/button>/g)];
     expect(shown.map((match) => [match[1], match[2], match[3]])).toEqual([
       ['both', 'true', text.shownBoth],
@@ -272,7 +273,7 @@ describe('结算页：leadGame（你比新手早）', () => {
     ]);
     expect(html).toContain(`<div class="st-shown" role="group" aria-label="${text.shownLabel}">`);
     expect(html).toContain(
-      `<div class="st-actions"><button type="button" class="st-replay st-button">${text.replay}</button><button type="button" class="st-new st-button">${text.newShift}</button><div class="copy-link">`,
+      `<div class="st-actions"><button type="button" class="st-replay st-button">${text.replay}</button><button type="button" class="st-new st-button">${text.newShift}</button><button type="button" class="st-home st-button">${text.home}</button><div class="copy-link">`,
     );
     expect(html.split('data-copy="link"').length - 1).toBe(1);
     expect(html.indexOf('class="st-side"')).toBeGreaterThan(html.indexOf('class="st-verdict'));
@@ -550,7 +551,7 @@ describe('显示切换', () => {
 });
 
 describe('点击这条路：把组件当函数调，查返回的元素树', () => {
-  it('结算页：回到班次、再玩这一局、换一局的按钮只挂了 onClick，就是传进来的回调；复制链接收到的是 onCopyLink', () => {
+  it('结算页：回到班次、再玩这一局、换一局、回首页的按钮只挂了 onClick，就是传进来的回调；复制链接收到的是 onCopyLink', () => {
     const game = leadGame();
     const props: SettlementScreenProps = {
       settlement: settle(game.world, game.state),
@@ -558,6 +559,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
       onBack: () => undefined,
       onReplay: () => undefined,
       onNewShift: () => undefined,
+      onHome: () => undefined,
       onCopyLink: () => Promise.resolve(true),
     };
     const tree = callInRender(SettlementScreen, props);
@@ -565,6 +567,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
       ['st-back', props.onBack],
       ['st-replay', props.onReplay],
       ['st-new', props.onNewShift],
+      ['st-home', props.onHome],
     ] as const;
     for (const [name, callback] of cases) {
       const [button, ...more] = withClass(tree, name);
@@ -584,6 +587,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
       onBack: ignore,
       onReplay: ignore,
       onNewShift: ignore,
+      onHome: ignore,
       onCopyLink: copyNothing,
     });
     const shownSwitch = propsOf(onlyElement(tree, ShownSwitch));

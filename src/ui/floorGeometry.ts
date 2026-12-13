@@ -19,8 +19,8 @@ const PAD = 8;
 const LIFT_WIDTH = 64;
 /** 电梯和门位 1 的房间之间的空隙，门位 0 的点在它正中。 */
 const LIFT_GAP = 32;
-const ROOM_WIDTH = 120;
-const ROOM_HEIGHT = 64;
+export const ROOM_WIDTH = 120;
+export const ROOM_HEIGHT = 64;
 /** 同一排相邻两间房之间的空隙。 */
 const ROOM_GAP = 16;
 /** 两排房间之间的走廊。 */

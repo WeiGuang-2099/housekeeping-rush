@@ -47,12 +47,22 @@ import {
   type CopyLinkViewProps,
   type CopyStatus,
 } from '../src/ui/CopyLink';
+import type { Landing } from '../src/ui/address';
+import { HomeScreen, type HomeScreenProps } from '../src/ui/HomeScreen';
 import { linkHref, randomSeed, shareHref, type ShiftLink } from '../src/ui/link';
 import { scrollToTop } from '../src/ui/scroll';
 import { settle } from '../src/ui/settlement';
 import { SettlementScreen, type SettlementScreenProps } from '../src/ui/SettlementScreen';
 import { ShiftScreen, type ShiftScreenProps } from '../src/ui/ShiftScreen';
-import { screenProps, shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
+import {
+  homeProps,
+  openHome,
+  screenProps,
+  shiftReducer,
+  startShift,
+  type ShiftMessage,
+  type ShiftModel,
+} from '../src/ui/shift';
 import { fakeHost } from './helpers/browser';
 import { errorOf } from './helpers/drive';
 import { callInRender, compact, elementsIn, missingWiring, onlyElement } from './helpers/probe';
@@ -231,7 +241,7 @@ function headerOf(html: string): string {
 
 describe('ShiftScreen 的页头', () => {
   const world = controlledWorld({}, { tier: 'tight' });
-  const view = screenProps({ world, state: initial(world), selected: null, page: 'shift' }).view;
+  const view = screenProps({ world, state: initial(world), selected: null, page: 'shift', picking: false }).view;
 
   function screen(onCopyLink?: () => Promise<boolean>): string {
     return renderToStaticMarkup(
@@ -277,47 +287,47 @@ function withoutIds(html: string): string {
   return html.replace(/(?<![\w-])(id|aria-labelledby|aria-describedby)="[^"]*"/g, '$1="(id)"');
 }
 
-/** App 画出来应当是什么样：initialLink 那一班开工时的主界面，带复制按钮。 */
-function expectedApp(link: ShiftLink): string {
-  const data = screenProps(startShift(link.seed, link.tier));
-  return renderToStaticMarkup(
-    <ShiftScreen
-      view={data.view}
-      params={data.params}
-      selected={data.selected}
-      onSelect={ignore}
-      onCancel={ignore}
-      onConfirm={ignore}
-      onCopyLink={copyNothing}
-    />,
-  );
+/** App 画出来应当是什么样：landing 那一班开工前的首页。 */
+function expectedHome(landing: Landing): string {
+  const data = homeProps(openHome(landing.link.seed, landing.link.tier, landing.picking));
+  return renderToStaticMarkup(<HomeScreen params={data.params} picking={data.picking} onPick={ignore} onStart={ignore} />);
+}
+
+/** 停在首页的 model 开工以后，AppView 画出来的主界面。 */
+function begunHtml(landing: Landing): string {
+  const model = shiftReducer(openHome(landing.link.seed, landing.link.tier, landing.picking), { type: 'begin' });
+  return withoutIds(renderToStaticMarkup(<AppView model={model} dispatch={ignore} />));
 }
 
 describe('App', () => {
-  const links: readonly ShiftLink[] = [
-    { seed: 'k7m2qx', tier: 'standard' },
-    { seed: '小样 1', tier: 'tight' },
-    { seed: 'sim-0', tier: 'weekend' },
+  const landings: readonly Landing[] = [
+    { link: { seed: 'k7m2qx', tier: 'standard' }, picking: true },
+    { link: { seed: '小样 1', tier: 'tight' }, picking: false },
+    { link: { seed: 'sim-0', tier: 'weekend' }, picking: false },
   ];
 
-  it.each(links)('$seed $tier：画出来的就是这一班开工时的主界面，带复制按钮', (link) => {
-    const html = renderToStaticMarkup(<App initialLink={link} />);
-    expect(withoutIds(html)).toBe(withoutIds(expectedApp(link)));
-    expect(headerOf(html)).toContain(IDLE_COPY_LINK);
-    expect(html).toContain(zhUi.tier[link.tier]);
+  it.each(landings)('$link.seed $link.tier，picking $picking：画出来的是这一班开工前的首页', (landing) => {
+    const html = renderToStaticMarkup(<App landing={landing} />);
+    expect(html).toBe(expectedHome(landing));
+    expect(html).toContain('<main class="home">');
+    expect(html).toContain(zhUi.tier[landing.link.tier]);
+    // 能选难度才有那一组单选按钮；不能选的只写这一班是哪一档。
+    expect(html.includes('<fieldset')).toBe(landing.picking);
+    expect(html.includes(zhUi.home.linkTier(zhUi.tier[landing.link.tier]))).toBe(!landing.picking);
   });
 
-  it('三个链接画出三份两两不同的 HTML：App 用的确实是 initialLink', () => {
-    const pages = links.map((link) => withoutIds(renderToStaticMarkup(<App initialLink={link} />)));
+  it('三种打开方式画出三份两两不同的 HTML：App 用的确实是 landing', () => {
+    const pages = landings.map((landing) => renderToStaticMarkup(<App landing={landing} />));
     expect(new Set(pages).size).toBe(pages.length);
   });
 
-  it('同一个链接画两次逐字相同；只差种子的两个链接画出来不同', () => {
-    const link: ShiftLink = { seed: 'k7m2qx', tier: 'standard' };
-    expect(renderToStaticMarkup(<App initialLink={link} />)).toBe(renderToStaticMarkup(<App initialLink={link} />));
-    expect(withoutIds(renderToStaticMarkup(<App initialLink={{ seed: 'k7m2qy', tier: 'standard' }} />))).not.toBe(
-      withoutIds(renderToStaticMarkup(<App initialLink={link} />)),
-    );
+  it('同一个 landing 画两次逐字相同；只差种子的两班首页逐字相同（首页不看这一班的隐藏信息），开工以后的主界面不同', () => {
+    const a: Landing = { link: { seed: 'k7m2qx', tier: 'standard' }, picking: false };
+    const b: Landing = { link: { seed: 'k7m2qy', tier: 'standard' }, picking: false };
+    expect(renderToStaticMarkup(<App landing={a} />)).toBe(renderToStaticMarkup(<App landing={a} />));
+    expect(renderToStaticMarkup(<App landing={b} />)).toBe(renderToStaticMarkup(<App landing={a} />));
+    expect(begunHtml(b)).not.toBe(begunHtml(a));
+    expect(begunHtml(a)).toContain(IDLE_COPY_LINK);
   });
 
   it('Node 里没有 window、document、location、history：上面画得出来，说明渲染时没碰它们', () => {
@@ -342,7 +352,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
 
   it('ShiftScreen：页头里正好一个 CopyLink，收到的 onCopy 就是 onCopyLink；不给 onCopyLink 就一个都没有', () => {
     const world = controlledWorld({}, { tier: 'tight' });
-    const data = screenProps({ world, state: initial(world), selected: null, page: 'shift' });
+    const data = screenProps({ world, state: initial(world), selected: null, page: 'shift', picking: false });
     const base = { view: data.view, params: data.params, selected: null, onSelect: ignore, onCancel: ignore, onConfirm: ignore };
     const onCopyLink = (): Promise<boolean> => Promise.resolve(true);
     const tree = callInRender(ShiftScreen, { ...base, onCopyLink });
@@ -374,12 +384,24 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
     expect(() => props.onCopy()).not.toThrow();
   });
 
-  it('App：把 initialLink 那一班的 model 和 dispatch 交给 AppView；AppView 交给主界面的是 screenProps 的三样和 onCopyLink；onCopyLink 同步把这一班的分享链接写进剪贴板（window 换成假的浏览器）', async () => {
+  it('App：把 landing 那一班停在首页的 model 和 dispatch 交给 AppView；AppView 交给首页的是 homeProps 的两样和两个回调', () => {
+    for (const picking of [true, false]) {
+      const landing: Landing = { link: { seed: 'k7m2qx', tier: 'tight' }, picking };
+      const view = onlyElement(callInRender(App, { landing }), AppView).props as AppViewProps;
+      expect(view.model).toStrictEqual(openHome('k7m2qx', 'tight', picking));
+      expect(typeof view.dispatch).toBe('function');
+      const home = onlyElement(callInRender(AppView, view), HomeScreen).props as HomeScreenProps;
+      expect(home.params).toBe(view.model.world.params);
+      expect(home.picking).toBe(picking);
+      expect(typeof home.onPick).toBe('function');
+      expect(typeof home.onStart).toBe('function');
+    }
+  });
+
+  it('开工以后：AppView 交给主界面的是 screenProps 的三样和 onCopyLink；onCopyLink 同步把这一班的分享链接写进剪贴板（window 换成假的浏览器）', async () => {
     const link: ShiftLink = { seed: 'k7m2qx', tier: 'tight' };
-    const view = onlyElement(callInRender(App, { initialLink: link }), AppView).props as AppViewProps;
-    expect(view.model).toStrictEqual(startShift(link.seed, link.tier));
-    expect(typeof view.dispatch).toBe('function');
-    const screen = onlyElement(callInRender(AppView, view), ShiftScreen);
+    const model = shiftReducer(openHome(link.seed, link.tier, false), { type: 'begin' });
+    const screen = onlyElement(callInRender(AppView, { model, dispatch: ignore }), ShiftScreen);
     const props = screen.props as ShiftScreenProps;
     const data = screenProps(startShift(link.seed, link.tier));
     expect(props.view).toStrictEqual(data.view);
@@ -436,6 +458,61 @@ describe('AppView：按 page 画哪一屏，回调派发什么', () => {
   function settlementOf(dispatch: (message: ShiftMessage) => void): SettlementScreenProps {
     return onlyElement(callInRender(AppView, { model: endedModel(link), dispatch }), SettlementScreen).props as SettlementScreenProps;
   }
+
+  /** 首页的 AppView 交给首页的属性。 */
+  function homeOf(picking: boolean, dispatch: (message: ShiftMessage) => void): HomeScreenProps {
+    return onlyElement(callInRender(AppView, { model: openHome(link.seed, link.tier, picking), dispatch }), HomeScreen)
+      .props as HomeScreenProps;
+  }
+
+  it('首页：只画首页，属性是 homeProps 的两样加上回调；开工派发 begin，不碰网址', () => {
+    const fake = fakeHost(address);
+    vi.stubGlobal('window', fake.host);
+    for (const picking of [true, false]) {
+      const model = openHome(link.seed, link.tier, picking);
+      const { messages, dispatch } = messageRecorder();
+      const tree = callInRender(AppView, { model, dispatch });
+      expect(elementsIn(tree).filter((element) => element.type === ShiftScreen || element.type === SettlementScreen)).toEqual([]);
+      const props = onlyElement(tree, HomeScreen).props as HomeScreenProps;
+      expect(props.params).toBe(model.world.params);
+      expect(props.picking).toBe(picking);
+      props.onStart();
+      expect(messages).toEqual([{ type: 'begin' }]);
+    }
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('首页选难度：先 replaceState 改写这一条记录（同一个种子、选的档，别的参数和 # 后面照留，history.state 原样），再派发 pick', () => {
+    const fake = fakeHost(address);
+    vi.stubGlobal('window', fake.host);
+    const replacedWhenDispatched: number[] = [];
+    const messages: ShiftMessage[] = [];
+    const props = homeOf(true, (message) => {
+      replacedWhenDispatched.push(fake.calls.length);
+      messages.push(message);
+    });
+    props.onPick('tight');
+    expect(fake.calls).toEqual([{ kind: 'replace', state: fake.marker, url: linkHref(address, { seed: link.seed, tier: 'tight' }) }]);
+    expect(fake.href()).toBe('https://example.test/housekeeping-rush/?seed=k7m2qx&tier=tight&from=singlemessage#y');
+    expect(messages).toEqual([{ type: 'pick', tier: 'tight' }]);
+    expect(replacedWhenDispatched).toEqual([1]);
+  });
+
+  it('首页选难度：replaceState 抛错时不派发 pick，网址和这一班不会对不上', () => {
+    const fake = fakeHost(address);
+    const replaceThrows = {
+      state: null,
+      pushState: (): void => undefined,
+      replaceState: (): void => {
+        throw new Error('测试：replaceState 抛错');
+      },
+    };
+    vi.stubGlobal('window', { ...fake.host, history: replaceThrows });
+    const { messages, dispatch } = messageRecorder();
+    const props = homeOf(true, dispatch);
+    expect(errorOf(() => props.onPick('weekend'))).toBe('测试：replaceState 抛错');
+    expect(messages).toEqual([]);
+  });
 
   it('班次进行中：画主界面，属性是 screenProps 的三样加上回调；选、取消、确认、看结算各派发对应的消息', () => {
     const model = startShift(link.seed, link.tier);
@@ -515,6 +592,40 @@ describe('AppView：按 page 画哪一屏，回调派发什么', () => {
     expect(messages).toEqual([]);
   });
 
+  it('回首页：newSeed 给的新种子、同一个难度档；先 pushState 新增一条记录（别的参数和 # 后面照留），再派发 home', () => {
+    const fake = fakeHost(address);
+    vi.stubGlobal('window', fake.host);
+    const next: ShiftLink = { seed: fixRandom([9, 8, 7, 6, 5, 4]), tier: link.tier };
+    expect(next.seed).not.toBe(link.seed);
+    const pushedWhenDispatched: number[] = [];
+    const messages: ShiftMessage[] = [];
+    const props = settlementOf((message) => {
+      pushedWhenDispatched.push(fake.calls.length);
+      messages.push(message);
+    });
+    props.onHome();
+    expect(fake.calls).toEqual([{ kind: 'push', state: null, url: linkHref(address, next) }]);
+    expect(messages).toEqual([{ type: 'home', seed: next.seed, tier: next.tier }]);
+    expect(pushedWhenDispatched).toEqual([1]);
+  });
+
+  it('回首页：pushState 抛错时不派发 home', () => {
+    const fake = fakeHost(address);
+    const pushThrows = {
+      state: null,
+      pushState: (): void => {
+        throw new Error('测试：pushState 抛错');
+      },
+      replaceState: (): void => undefined,
+    };
+    vi.stubGlobal('window', { ...fake.host, history: pushThrows });
+    fixRandom([5, 5, 5, 5, 5, 5]);
+    const { messages, dispatch } = messageRecorder();
+    const props = settlementOf(dispatch);
+    expect(errorOf(() => props.onHome())).toBe('测试：pushState 抛错');
+    expect(messages).toEqual([]);
+  });
+
   it('结算页的复制链接：同步把这一班的分享链接写进剪贴板', async () => {
     const fake = fakeHost(address);
     vi.stubGlobal('window', fake.host);
@@ -563,7 +674,7 @@ describe('scrollToTop', () => {
   });
 });
 
-/** ShiftScreenProps、SettlementScreenProps 的键正好是这几个：多一个（例如 seed）或少一个都过不了类型检查。写法同 src/content/types.ts。 */
+/** ShiftScreenProps、SettlementScreenProps、HomeScreenProps 的键正好是这几个：多一个（例如 seed）或少一个都过不了类型检查。写法同 src/content/types.ts。 */
 type Exactly<A, B> = [Exclude<A, B> | Exclude<B, A>] extends [never] ? true : false;
 type MustBeTrue<T extends true> = T;
 export type ShiftScreenPropsAreExactlyThese = MustBeTrue<
@@ -573,8 +684,9 @@ export type ShiftScreenPropsAreExactlyThese = MustBeTrue<
   >
 >;
 export type SettlementScreenPropsAreExactlyThese = MustBeTrue<
-  Exactly<keyof SettlementScreenProps, 'settlement' | 'params' | 'onBack' | 'onReplay' | 'onNewShift' | 'onCopyLink'>
+  Exactly<keyof SettlementScreenProps, 'settlement' | 'params' | 'onBack' | 'onReplay' | 'onNewShift' | 'onHome' | 'onCopyLink'>
 >;
+export type HomeScreenPropsAreExactlyThese = MustBeTrue<Exactly<keyof HomeScreenProps, 'params' | 'picking' | 'onPick' | 'onStart'>>;
 
 const APP_WIRING: readonly (readonly [string, string])[] = [
   [
@@ -594,26 +706,45 @@ const APP_WIRING: readonly (readonly [string, string])[] = [
     '换一局：新种子、同一档，先写网址再开班，回调跟着 model 换',
     "const onNewShift = useCallback(() => { const next: ShiftLink = { seed: newSeed(), tier: shiftLink(model).tier }; pushLink(next); dispatch({ type: 'start', ...next }); }, [model, dispatch]);",
   ],
-  ['切屏和开新的一班以后回到页面顶上', 'useEffect(() => scrollToTop(), [model.page, model.world]);'],
+  [
+    '回首页：新种子、同一档，先写网址再回首页，回调跟着 model 换',
+    "const onHome = useCallback(() => { const next: ShiftLink = { seed: newSeed(), tier: shiftLink(model).tier }; pushLink(next); dispatch({ type: 'home', ...next }); }, [model, dispatch]);",
+  ],
+  [
+    '首页选难度：同一个种子、选的档，先改写网址再派发 pick，回调跟着 model 换',
+    "const onPick = useCallback((tier: Tier) => { replaceLink({ seed: shiftLink(model).seed, tier }); dispatch({ type: 'pick', tier }); }, [model, dispatch]);",
+  ],
+  ['开工派发 begin', "const onStart = useCallback(() => dispatch({ type: 'begin' }), [dispatch]);"],
+  [
+    '打开页面先到首页：landing 那一班，能不能选难度照 landing',
+    'const [model, dispatch] = useReducer(shiftReducer, landing, (first: Landing) => openHome(first.link.seed, first.link.tier, first.picking));',
+  ],
+  ['首页上换难度不算换屏：shown 在首页上不跟着 world 变', "const shown = model.page === 'home' ? null : model.world;"],
+  ['切屏和开新的一班以后回到页面顶上', 'useEffect(() => scrollToTop(), [model.page, shown]);'],
 ];
 
-/** App.tsx 的接线问题。另外查渲染时不读网址：App.tsx 里不出现 openAddress（它只在 main.tsx 和 watchAddress 里调用）。 */
+/**
+ * App.tsx 的接线问题。另外查渲染时不读网址：App.tsx 里不出现 openAddress、openLanding（它们只在 main.tsx 和 watchAddress
+ * 里调用）。
+ */
 function appWiringProblems(source: string): string[] {
   const problems = missingWiring(source, APP_WIRING);
-  if (/\bopenAddress\b/.test(stripComments(source))) problems.push('App.tsx 里出现了 openAddress：渲染时不读网址');
+  if (/\bopen(Address|Landing)\b/.test(stripComments(source))) {
+    problems.push('App.tsx 里出现了 openAddress 或 openLanding：渲染时不读网址');
+  }
   return problems;
 }
 
 const MAIN_WIRING: readonly (readonly [string, string])[] = [
-  ['在渲染之前读一次网址', 'const initialLink = openAddress();'],
-  ['把读到的这一班交给 App', '<App initialLink={initialLink} />'],
+  ['在渲染之前读一次网址', 'const landing = openLanding();'],
+  ['把读到的这一班和能不能选难度交给 App', '<App landing={landing} />'],
 ];
 
 /** main.tsx 的接线问题：另外查读网址在 createRoot 之前。 */
 function mainWiringProblems(source: string): string[] {
   const problems = missingWiring(source, MAIN_WIRING);
   const code = compact(source);
-  const read = code.indexOf(compact('const initialLink = openAddress();'));
+  const read = code.indexOf(compact('const landing = openLanding();'));
   const render = code.indexOf('createRoot(');
   if (read < 0 || render < 0 || read > render) problems.push('读网址要在 createRoot 之前');
   return problems;
@@ -627,7 +758,7 @@ const COPY_LINK_WIRING: readonly (readonly [string, string])[] = [
 ];
 
 describe('接线（照源码查）', () => {
-  it('App：订阅 popstate 派发 open；复制链接、再玩这一局、换一局的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶；渲染时不读网址', () => {
+  it('App：打开页面先到首页；订阅 popstate 派发 open；复制链接、再玩这一局、换一局、回首页、选难度的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶（首页上换难度不滚）；渲染时不读网址', () => {
     expect(appWiringProblems(appSource)).toEqual([]);
   });
 
@@ -670,7 +801,57 @@ describe('接线（照源码查）', () => {
         'shiftLink(model) }), [model, dispatch]',
         'shiftLink(model) }), [dispatch]',
       ],
-      ['换一局的依赖漏了 model：换一局用的是上一班的档', appSource, appWiringProblems, '}, [model, dispatch]);', '}, [dispatch]);'],
+      [
+        '换一局的依赖漏了 model：换一局用的是上一班的档',
+        appSource,
+        appWiringProblems,
+        "dispatch({ type: 'start', ...next });\n  }, [model, dispatch]);",
+        "dispatch({ type: 'start', ...next });\n  }, [dispatch]);",
+      ],
+      [
+        '回首页的依赖漏了 model：回首页用的是上一班的档',
+        appSource,
+        appWiringProblems,
+        "dispatch({ type: 'home', ...next });\n  }, [model, dispatch]);",
+        "dispatch({ type: 'home', ...next });\n  }, [dispatch]);",
+      ],
+      [
+        '回首页先派发再写网址：pushState 抛错时回了首页、网址没换',
+        appSource,
+        appWiringProblems,
+        "pushLink(next);\n    dispatch({ type: 'home', ...next });",
+        "dispatch({ type: 'home', ...next });\n    pushLink(next);",
+      ],
+      [
+        '回首页派发 start：直接开工，没到首页',
+        appSource,
+        appWiringProblems,
+        "dispatch({ type: 'home', ...next });",
+        "dispatch({ type: 'start', ...next });",
+      ],
+      [
+        '选难度先派发再改网址：replaceState 抛错时换了档、网址没换',
+        appSource,
+        appWiringProblems,
+        "replaceLink({ seed: shiftLink(model).seed, tier });\n      dispatch({ type: 'pick', tier });",
+        "dispatch({ type: 'pick', tier });\n      replaceLink({ seed: shiftLink(model).seed, tier });",
+      ],
+      [
+        '选难度的依赖漏了 model：改写网址用的是上一班的种子',
+        appSource,
+        appWiringProblems,
+        "dispatch({ type: 'pick', tier });\n    },\n    [model, dispatch],",
+        "dispatch({ type: 'pick', tier });\n    },\n    [dispatch],",
+      ],
+      ['选难度用 pushState：每换一档多一条历史记录', appSource, appWiringProblems, 'replaceLink({ seed', 'pushLink({ seed'],
+      ['开工派发 start：没经过 begin', appSource, appWiringProblems, "dispatch({ type: 'begin' })", "dispatch({ type: 'start', seed: '', tier: 'standard' })"],
+      [
+        '首页上换难度也滚到顶：选难度在页面最下面，一选就跳走',
+        appSource,
+        appWiringProblems,
+        "const shown = model.page === 'home' ? null : model.world;",
+        'const shown = model.world;',
+      ],
       [
         '换一局先派发再写网址：pushState 抛错时班次换了、网址没换',
         appSource,
@@ -678,29 +859,50 @@ describe('接线（照源码查）', () => {
         "pushLink(next);\n    dispatch({ type: 'start', ...next });",
         "dispatch({ type: 'start', ...next });\n    pushLink(next);",
       ],
-      ['换一局换成了标准档', appSource, appWiringProblems, 'tier: shiftLink(model).tier', "tier: 'standard'"],
-      ['不滚到顶', appSource, appWiringProblems, 'useEffect(() => scrollToTop(), [model.page, model.world]);', ''],
-      ['滚到顶的依赖漏了 page：切屏不滚', appSource, appWiringProblems, '[model.page, model.world]', '[model.world]'],
+      [
+        '换一局换成了标准档',
+        appSource,
+        appWiringProblems,
+        "tier: shiftLink(model).tier };\n    pushLink(next);\n    dispatch({ type: 'start'",
+        "tier: 'standard' };\n    pushLink(next);\n    dispatch({ type: 'start'",
+      ],
+      [
+        '回首页换成了标准档',
+        appSource,
+        appWiringProblems,
+        "tier: shiftLink(model).tier };\n    pushLink(next);\n    dispatch({ type: 'home'",
+        "tier: 'standard' };\n    pushLink(next);\n    dispatch({ type: 'home'",
+      ],
+      ['不滚到顶', appSource, appWiringProblems, 'useEffect(() => scrollToTop(), [model.page, shown]);', ''],
+      ['滚到顶的依赖漏了 page：切屏不滚', appSource, appWiringProblems, '[model.page, shown]', '[shown]'],
       [
         'App 在 useReducer 的初始化函数里读网址',
         appSource,
         appWiringProblems,
-        '(link: ShiftLink) => startShift(link.seed, link.tier)',
-        '() => { const link = openAddress(); return startShift(link.seed, link.tier); }',
+        'openHome(first.link.seed, first.link.tier, first.picking)',
+        'openHome(openLanding().link.seed, first.link.tier, first.picking)',
       ],
+      [
+        '打开页面直接开工，不到首页',
+        appSource,
+        appWiringProblems,
+        'openHome(first.link.seed, first.link.tier, first.picking)',
+        'startShift(first.link.seed, first.link.tier)',
+      ],
+      ['打开页面总能选难度', appSource, appWiringProblems, 'first.link.tier, first.picking)', 'first.link.tier, true)'],
       [
         'main.tsx 写死链接',
         mainSource,
         mainWiringProblems,
-        'const initialLink = openAddress();',
-        "const initialLink = { seed: 'sim-0', tier: 'standard' } as const;",
+        'const landing = openLanding();',
+        "const landing = { link: { seed: 'sim-0', tier: 'standard' }, picking: true } as const;",
       ],
       [
-        'main.tsx 不把读到的链接交给 App',
+        'main.tsx 不把读到的交给 App',
         mainSource,
         mainWiringProblems,
-        '<App initialLink={initialLink} />',
-        "<App initialLink={{ seed: 'sim-0', tier: 'standard' }} />",
+        '<App landing={landing} />',
+        "<App landing={{ link: { seed: 'sim-0', tier: 'standard' }, picking: false }} />",
       ],
       [
         'CopyLink 不定时清空',

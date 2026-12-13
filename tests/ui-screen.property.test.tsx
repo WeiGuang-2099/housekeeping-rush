@@ -81,7 +81,7 @@ function screenOf(
   selected: Action | null,
   wrap: (screen: ReactElement) => ReactElement = (screen) => screen,
 ): string {
-  const props = screenProps({ world, state, selected, page: 'shift' });
+  const props = screenProps({ world, state, selected, page: 'shift', picking: false });
   return renderToStaticMarkup(
     wrap(
       <ShiftScreen
@@ -103,7 +103,7 @@ function screenOf(
  * （ShiftScreen 的 preview 为 null）；只画动作栏，省掉再画一遍整屏。
  */
 function idleBarOf(world: World, state: State): string {
-  const props = screenProps({ world, state, selected: null, page: 'shift' });
+  const props = screenProps({ world, state, selected: null, page: 'shift', picking: false });
   return renderToStaticMarkup(
     <ActionBar view={props.view} params={props.params} preview={null} onSelect={ignore} onCancel={ignore} onConfirm={ignore} />,
   );

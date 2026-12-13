@@ -162,8 +162,11 @@ const WORLD_NAMES: readonly string[] = [
   'ShiftModel',
   'ShiftMessage',
   'startShift',
+  'openHome',
   'shiftReducer',
   'screenProps',
+  // 首页拿的 params 和能不能选难度也是从 model 取的：只给 App。
+  'homeProps',
   // 读 world.seed：只给 App，主界面和结算页拿不到种子。
   'shiftLink',
   // 结算：拿 World 和 State 算两边的成绩单（班次结束以后）。只读 View 的文件拿不到，App 照样从 ./ui/shift 导入 settlementProps。

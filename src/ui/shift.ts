@@ -1,16 +1,21 @@
 /**
- * 班次的状态：一个 reducer 持有引擎的 World 和 State（docs/DESIGN.md 技术选型的"状态管理"），另外记着正在预览的动作和
- * 现在显示哪一屏（班次主界面，或者班次结束以后的结算页）。
+ * 班次的状态：一个 reducer 持有引擎的 World 和 State（docs/DESIGN.md 技术选型的"状态管理"），另外记着正在预览的动作、
+ * 现在显示哪一屏（开工前的首页、班次主界面，或者班次结束以后的结算页）和首页能不能选难度。
  *
  * 1. src/ui 里拿 World 和 State 的只有这个文件和 settlement.ts。班次进行中，界面经 screenProps 只拿到 observe 的结果
- *    （View）、world.params 和正在预览的动作：主界面和四个部件的属性里没有 World 和 State。班次结束以后，结算页经
+ *    （View）、world.params 和正在预览的动作：主界面和四个部件的属性里没有 World 和 State。首页经 homeProps 只拿到 params 和能不能选难度。班次结束以后，结算页经
  *    settlementProps 拿结算数据（settlement.ts 的 settle：你和新手的成绩单）和 params，也拿不到 World 和 State。
  *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps 这些名字，
  *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
  *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、再玩这一局和换一局），不进 screenProps，
  *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。
  * 2. 消息（docs/DESIGN.md 核心循环的第 2 步）：
- *    - start：按种子和难度档开一班（generate 加 initial），没有预览，显示主界面。generate 带上通用内容包（src/content 的
+ *    - 打开页面时先到首页（openHome）：这一班已经生成好，开工就是它。网址没带种子时 picking 为 true，首页可以选难度；
+ *      带了种子（别人给的链接，试玩用的也是）就只开这一班，不能改难度。
+ *    - pick：首页选难度，同一个种子换成这一档重新生成，还在首页。只有首页、并且 picking 为 true 时能选，否则抛错。
+ *    - begin：开工，从首页到主界面，这一班不变（还在开工的那一刻）。不在首页时抛错。
+ *    - home：结算页的"回首页"。按新的种子和难度档生成一班，回到首页，picking 为 true，可以换难度再开工。
+ *    - start：按种子和难度档开一班（generate 加 initial），没有预览，直接显示主界面，不经过首页。generate 带上通用内容包（src/content 的
  *      GENERAL_POOL），每间房按标签挑一条房间描述，开门以后界面显示；同一个种子挑到的描述也相同，"再玩这一局"走这里，
  *      描述和上一局相同。批量模拟器不带目录，规则也不读描述，所以成绩一样。
  *    - open：浏览器前进、后退时用（App 订阅 popstate，网址见 link.ts 和 address.ts）。种子和档都和现在这一班相同
@@ -23,10 +28,12 @@
  *      收工本来就是确认过的动作，下一屏直接给结果。
  *    - show：班次结束以后在主界面和结算页之间切换（结算页的"回到班次"、结束时主界面动作栏的"看结算"）。
  *      班次还没结束时抛错。只改这一屏，world、state 和预览都不变。
- *    三条合起来保证 page 为 'settlement' 时班次一定已经结束：start 回到主界面，confirm 只在班次结束时切过去，
- *    show 在进行中抛错（open 换一班时同 start，同一班时原样不动）。
+ *    合起来保证 page 为 'settlement' 时班次一定已经结束：start、begin 到主界面，home、pick 在首页，confirm 只在班次结束时
+ *    切过去，show 在进行中抛错（open 换一班时同 start，同一班时原样不动）。page 为 'home' 时班次一定还在开工那一刻：
+ *    首页只由 openHome 造出来，离开首页以后不会再回到同一班的首页。
  * 3. 没有正在预览的动作时确认，或者确认的动作不合法，都抛错（后者是 apply 的报错），不吞掉，也不换成别的动作：
- *    界面只在预览合法时才让确认按钮能按，交来这两种消息是界面的错误，要马上暴露。班次进行中交来 show 也一样。
+ *    界面只在预览合法时才让确认按钮能按，交来这两种消息是界面的错误，要马上暴露。班次进行中交来 show、不在首页时交来
+ *    begin、不能选难度时交来 pick 也一样。
  * 4. 纯函数：不修改传入的 model，每次返回新对象（只有 open 落在同一班上时原样返回 model）；world 一班之内不变，
  *    state 由 apply 新建。没有随机数，不读系统时间，同样的种子、难度档和消息序列得到同样的状态
  *    （React 的严格模式会把 reducer 调两次，结果相同）。
@@ -50,7 +57,7 @@ import type { ShiftLink } from './link';
 import { settle, type Settlement } from './settlement';
 
 /** 现在显示哪一屏：班次主界面，或者班次结束以后的结算页。 */
-export type ShiftPage = 'shift' | 'settlement';
+export type ShiftPage = 'home' | 'shift' | 'settlement';
 
 /** reducer 持有的状态：这一班的世界、当前状态、正在预览的动作和现在显示的那一屏。 */
 export interface ShiftModel {
@@ -58,18 +65,23 @@ export interface ShiftModel {
   readonly state: State;
   /** 正在预览、还没确认的动作；没有为 null。 */
   readonly selected: Action | null;
-  /** 现在显示的那一屏。为 'settlement' 时班次一定已经结束（文件开头第 2 条）。 */
+  /** 现在显示的那一屏。为 'settlement' 时班次一定已经结束，为 'home' 时一定还在开工那一刻（文件开头第 2 条）。 */
   readonly page: ShiftPage;
+  /** 首页能不能选难度：网址没带种子，或者从结算页回首页。只在首页上有意义。 */
+  readonly picking: boolean;
 }
 
 /** 交给 reducer 的消息，含义见文件开头第 2 条。 */
 export type ShiftMessage =
   | { readonly type: 'start'; readonly seed: string; readonly tier: Tier }
   | { readonly type: 'open'; readonly seed: string; readonly tier: Tier }
+  | { readonly type: 'pick'; readonly tier: Tier }
+  | { readonly type: 'begin' }
+  | { readonly type: 'home'; readonly seed: string; readonly tier: Tier }
   | { readonly type: 'select'; readonly action: Action }
   | { readonly type: 'cancel' }
   | { readonly type: 'confirm' }
-  | { readonly type: 'show'; readonly page: ShiftPage };
+  | { readonly type: 'show'; readonly page: Exclude<ShiftPage, 'home'> };
 
 /** 四个部件都收的属性：玩家能看到的 View，以及公开的参数。 */
 export interface ScreenProps {
@@ -83,6 +95,12 @@ export interface ScreenData extends ScreenProps {
 }
 
 /** 班次结束以后结算页拿到的全部：两边的成绩单和公开的参数。 */
+/** 首页拿的：这一班的参数，和能不能选难度。 */
+export interface HomeData {
+  readonly params: Params;
+  readonly picking: boolean;
+}
+
 export interface SettlementData {
   readonly settlement: Settlement;
   readonly params: Params;
@@ -90,8 +108,17 @@ export interface SettlementData {
 
 /** 按种子和难度档开一班：带通用内容包生成世界，开工时的状态，没有预览，显示主界面。 */
 export function startShift(seed: string, tier: Tier): ShiftModel {
+  return fresh(seed, tier, 'shift', false);
+}
+
+/** 打开页面、回首页时：这一班生成好，停在首页（文件开头第 2 条）。 */
+export function openHome(seed: string, tier: Tier, picking: boolean): ShiftModel {
+  return fresh(seed, tier, 'home', picking);
+}
+
+function fresh(seed: string, tier: Tier, page: ShiftPage, picking: boolean): ShiftModel {
   const world = generate(seed, PARAMS[tier], GENERAL_POOL);
-  return { world, state: initial(world), selected: null, page: 'shift' };
+  return { world, state: initial(world), selected: null, page, picking };
 }
 
 /** 班次的 reducer，规则见文件开头。 */
@@ -103,22 +130,40 @@ export function shiftReducer(model: ShiftModel, message: ShiftMessage): ShiftMod
       return model.world.seed === message.seed && model.world.params.tier === message.tier
         ? model
         : startShift(message.seed, message.tier);
+    case 'pick':
+      if (model.page !== 'home' || !model.picking) throw new Error('班次：只有能选难度的首页才能选难度');
+      return openHome(model.world.seed, message.tier, true);
+    case 'begin':
+      if (model.page !== 'home') throw new Error('班次：不在首页，没有开工这一步');
+      return { world: model.world, state: model.state, selected: null, page: 'shift', picking: model.picking };
+    case 'home':
+      return openHome(message.seed, message.tier, true);
     case 'select':
-      return { world: model.world, state: model.state, selected: message.action, page: model.page };
+      return { world: model.world, state: model.state, selected: message.action, page: model.page, picking: model.picking };
     case 'cancel':
-      return { world: model.world, state: model.state, selected: null, page: model.page };
+      return { world: model.world, state: model.state, selected: null, page: model.page, picking: model.picking };
     case 'confirm': {
       if (model.selected === null) throw new Error('班次：没有正在预览的动作，不能确认');
       const state = apply(model.world, model.state, model.selected);
-      return { world: model.world, state, selected: null, page: state.ended === null ? 'shift' : 'settlement' };
+      return {
+        world: model.world,
+        state,
+        selected: null,
+        page: state.ended === null ? 'shift' : 'settlement',
+        picking: model.picking,
+      };
     }
     case 'show':
       if (model.state.ended === null) throw new Error('班次：还没结束，没有结算页');
-      return { world: model.world, state: model.state, selected: model.selected, page: message.page };
+      return { world: model.world, state: model.state, selected: model.selected, page: message.page, picking: model.picking };
   }
 }
 
 /** 班次进行中界面能拿到的全部：observe 的结果、world.params 和正在预览的动作，不给 World 和 State。 */
+export function homeProps(model: ShiftModel): HomeData {
+  return { params: model.world.params, picking: model.picking };
+}
+
 export function screenProps(model: ShiftModel): ScreenData {
   return { view: observe(model.world, model.state), params: model.world.params, selected: model.selected };
 }

@@ -230,6 +230,58 @@ export const zhUi: UiText = {
     waitTitle: (who, minutes) => `${who}在这里一共等了 ${minutes} 分钟`,
     replay: '再玩这一局',
     newShift: '换一局',
+    home: '回首页',
+  },
+
+  home: {
+    intro: (start, floors, rooms) =>
+      `${start} 接班，${floors.join('、')} 楼一共 ${rooms} 间房。哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排；做完把布草车推回服务间就下班，再和一个只挑最近房间的新手比成绩。`,
+    pickTitle: '选难度',
+    linkTier: (tier) => `这一班：${tier}`,
+    tierNote: (capacity, vips, leaveDelay, moreInRoom) =>
+      [
+        `布草车 ${capacity} 份`,
+        `${vips} 间贵宾`,
+        ...(leaveDelay > 0 ? [`客人出门晚 ${leaveDelay} 分钟`] : []),
+        ...(moreInRoom ? ['开工时在房里的客人更多'] : []),
+      ].join('，'),
+    start: '开工',
+  },
+
+  guide: {
+    title: '怎么玩',
+    timeTitle: '一班的时间',
+    start: '接班',
+    lateCheckout: '延迟退房',
+    vip: '贵宾时限',
+    targetFinish: '目标下班',
+    hardStop: '只能收工',
+    lateCheckoutLong: '延迟退房的客人走',
+    restBand: (from, minutes) => `${from} 以后可以休息，每班一次，${minutes} 分钟`,
+    restFrom: (minutes) => `以后可以休息，每班一次，${minutes} 分钟`,
+    liftBand: (from, to) => `${from} 到 ${to} 请勿打扰可能摘牌`,
+    liftFrom: '请勿打扰房开始可能摘牌',
+    liftTo: '请勿打扰不会再摘牌',
+    breakLatest: '还没休息，就只能先去休息',
+    roomsTitle: '三种房间',
+    departure: (callMinutes, lateCheckout, min, max, linen) =>
+      `打给主管，说退了才能进，一通电话 ${callMinutes} 分钟。写着延迟退房的，客人 ${lateCheckout} 才走，过了点也要问。打扫 ${min} 到 ${max} 分钟，用 ${linen} 份布草。`,
+    stayover: (refusedMinutes, min, max, linen) =>
+      `直接去敲门。客人在就会说几点以后再来，被拒算 ${refusedMinutes} 分钟。打扫 ${min} 到 ${max} 分钟，用 ${linen} 份布草。`,
+    dnd: '摘了牌才能进，打电话问，或者路过门口看。摘了牌就当续住房做；收工时还挂着牌，不算没做完。',
+    cleaning: { term: '打扫', text: () => '多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概。' },
+    linen: {
+      term: '布草',
+      text: (capacity, restockMinutes) => `车上最多 ${capacity} 份，不够了回服务间补，一次 ${restockMinutes} 分钟。`,
+    },
+    walking: { term: '走路', text: (liftMinutes) => `换楼层坐电梯，一趟 ${liftMinutes} 分钟。点了房间，预览会写走几分钟。` },
+    servicePoint: { term: '服务间', text: (floor) => `在 ${floor} 楼电梯旁，补货、休息、还车都在这里。没休息过不能收工。` },
+    score: {
+      term: '成绩',
+      text: (vipLate, unfinished) =>
+        `还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
+    },
+    controls: { term: '操作', text: () => '先看预览，按“确认”才算数；确认了不能撤销，刷新页面就从头再来。' },
   },
 
   descriptions: zhDescriptions,

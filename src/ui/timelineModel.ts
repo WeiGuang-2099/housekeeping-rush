@@ -129,7 +129,7 @@ export function percentOf(minute: Minute, end: Minute): number {
 }
 
 /** 0 和 end 之间（不含两端）的整点，开工后第几分钟。 */
-function hourTicks(end: Minute): Minute[] {
+export function hourTicks(end: Minute): Minute[] {
   const offset = SHIFT_START_OF_DAY % MINUTES_PER_HOUR;
   const first = offset === 0 ? MINUTES_PER_HOUR : MINUTES_PER_HOUR - offset;
   const hours: Minute[] = [];

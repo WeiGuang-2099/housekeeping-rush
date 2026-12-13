@@ -495,6 +495,7 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
           onBack={ignore}
           onReplay={ignore}
           onNewShift={ignore}
+          onHome={ignore}
           onCopyLink={copyNothing}
         />,
       ),
@@ -592,10 +593,15 @@ describe('复制链接和 App 也从 context 取字', () => {
     }
   });
 
-  it('App：用测试语言画出来一个中文字符都没有（种子是中文也只在网址里，主界面不画种子）', () => {
-    const html = renderToStaticMarkup(inTestLanguage(<App initialLink={{ seed: '小样 1', tier: 'weekend' }} />));
-    expect(chineseIn(html)).toEqual([]);
-    for (const marker of ['[title]', '[tier.weekend]', '[link.copy]']) expect(html, marker).toContain(marker);
+  it('App：用测试语言画出来一个中文字符都没有（种子是中文也只在网址里，首页不画种子），能选难度和不能选的首页都是', () => {
+    for (const picking of [true, false]) {
+      const html = renderToStaticMarkup(inTestLanguage(<App landing={{ link: { seed: '小样 1', tier: 'weekend' }, picking }} />));
+      expect(chineseIn(html), String(picking)).toEqual([]);
+      for (const marker of ['[title]', '[tier.weekend]', '[home.start]', '[guide.timeTitle]', '[guide.roomsTitle]']) {
+        expect(html, marker).toContain(marker);
+      }
+      expect(html.includes('[home.pickTitle]'), String(picking)).toBe(picking);
+    }
   });
 });
 

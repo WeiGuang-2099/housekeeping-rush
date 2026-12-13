@@ -14,7 +14,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyLink, newSeed, openAddress, pushLink, watchAddress } from '../src/ui/address';
+import { copyLink, newSeed, openAddress, openLanding, pushLink, replaceLink, watchAddress } from '../src/ui/address';
 import { linkHref, randomSeed, type ShiftLink } from '../src/ui/link';
 import { shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { fakeHost, type ClipboardMode, type FakeHost } from './helpers/browser';
@@ -87,6 +87,53 @@ describe('openAddress', () => {
     const second = openAddress(fake.host, neverMakeSeed);
     expect(second).toEqual(first);
     expect(fake.calls).toHaveLength(1);
+  });
+});
+
+describe('openLanding', () => {
+  it('带了有效的种子：picking 为 false，这一班和 history 的改动都和 openAddress 一样', () => {
+    for (const start of [`${BASE}?seed=k7m2qx&tier=tight&lang=zh#top`, `${BASE}?tier=Weekend&seed=+abc+&x=1`]) {
+      const fake = fakeHost(start);
+      const twin = fakeHost(start);
+      expect(openLanding(fake.host, neverMakeSeed)).toEqual({ link: openAddress(twin.host, neverMakeSeed), picking: false });
+      expect(fake.calls).toEqual(twin.calls);
+    }
+  });
+
+  it('没带种子、种子是空的或只有空白：picking 为 true，makeSeed 调用一次，网址照 openAddress 改正（档照留）', () => {
+    for (const query of ['', '?tier=weekend', '?seed=&tier=tight', '?seed=%20%20']) {
+      const fake = fakeHost(`${BASE}${query}`);
+      const twin = fakeHost(`${BASE}${query}`);
+      let made = 0;
+      const landing = openLanding(fake.host, () => {
+        made++;
+        return 'k7m2qx';
+      });
+      expect(landing.picking, query).toBe(true);
+      expect(made, query).toBe(1);
+      expect(landing.link, query).toEqual(openAddress(twin.host, () => 'k7m2qx'));
+      expect(fake.calls, query).toEqual(twin.calls);
+    }
+  });
+
+  it('看的是改正之前的网址：改正以后再打开（刷新）就带了种子，picking 为 false', () => {
+    const fake = fakeHost(`${BASE}?tier=tight`);
+    expect(openLanding(fake.host, () => 'k7m2qx').picking).toBe(true);
+    expect(openLanding(fake.host, neverMakeSeed)).toEqual({ link: { seed: 'k7m2qx', tier: 'tight' }, picking: false });
+  });
+});
+
+describe('replaceLink', () => {
+  it('replaceState 正好一次，state 原样，网址是新链接的规范网址，别的参数和 # 后面保留；没有 pushState', () => {
+    const fake = fakeHost(`${BASE}?seed=aaaaaa&tier=standard&lang=zh#x`);
+    replaceLink({ seed: 'aaaaaa', tier: 'weekend' }, fake.host);
+    expect(fake.calls).toEqual([{ kind: 'replace', state: fake.marker, url: `${BASE}?seed=aaaaaa&tier=weekend&lang=zh#x` }]);
+  });
+
+  it('防呆：链接不规范时抛错，不改写记录', () => {
+    const fake = fakeHost(`${BASE}?seed=aaaaaa&tier=standard`);
+    expect(() => replaceLink({ seed: ' b', tier: 'standard' }, fake.host)).toThrow();
+    expect(fake.calls).toEqual([]);
   });
 });
 

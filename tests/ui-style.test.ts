@@ -9,12 +9,16 @@
  * 3. 窄屏（600 像素宽以内）上 16:00、17:00 下面的说明不写，和旗上的字一起隐藏；10:30、14:30 和休息那一段的说明不隐藏。
  * 4. 页头下面的目标那一句和动作栏里上一个动作的结果用墨色，不设淡色；改名以前的类名 ab-opened 不再出现。
  * 5. 布草车挪到旁边那一栏的最上面以后（2026-12-13），那一栏窄时标题不折成两行：标题和份数不收缩，格子那一组可以缩。
+ * 6. "怎么玩"（Guide.tsx，2026-12-13）按自己的宽度排：.guide 是名为 guide 的容器；时间轴默认不显示，竖的时间表默认显示；
+ *    只在 @container guide (min-width: AXIS_MIN_WIDTH 像素) 里画时间轴（outline.ts 的 FLAG_SPAN 按这个宽度定），那时竖的
+ *    时间表只是看不见（clip-path），不用 display: none 或 visibility: hidden，读屏软件照样读。首页那一句一档的说明用墨色。
  *
- * 样式表只有顶层规则和一层 @media（自检查这一点），解析只认这两种。真的画出来是什么样（重叠、折行、横向滚动）留给
+ * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
  */
 
 import { describe, expect, it } from 'vitest';
+import { AXIS_MIN_WIDTH } from '../src/ui/outline';
 import timelineSource from '../src/ui/Timeline.tsx?raw';
 
 /** 用到的 node:fs 的那一个函数。项目不装 @types/node，类型只写这一个；Node 22.3 起有 process.getBuiltinModule。 */
@@ -33,7 +37,10 @@ interface CssRule {
   readonly declarations: Readonly<Record<string, string>>;
 }
 
-/** 解析样式表：去掉注释，按大括号切出顶层规则和 @media 里的规则。遇到别的 @ 规则或更深的嵌套就抛错。 */
+/**
+ * 解析样式表：去掉注释，按大括号切出顶层规则和 @media、@container 里的规则（@media 的 media 记条件，@container 的记整句，
+ * 带 @container 和容器名）。遇到别的 @ 规则或更深的嵌套就抛错。
+ */
 function rulesOf(source: string): CssRule[] {
   const text = source.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules: CssRule[] = [];
@@ -50,9 +57,9 @@ function rulesOf(source: string): CssRule[] {
     }
     if (open === -1) break;
     const prelude = text.slice(index, open).trim().replace(/\s+/g, ' ');
-    if (prelude.startsWith('@media')) {
-      if (media !== null) throw new Error('样式表里有嵌套的 @media');
-      media = prelude.slice('@media'.length).trim();
+    if (prelude.startsWith('@media') || prelude.startsWith('@container')) {
+      if (media !== null) throw new Error('样式表里有嵌套的 @media 或 @container');
+      media = prelude.startsWith('@media') ? prelude.slice('@media'.length).trim() : prelude;
       index = open + 1;
       continue;
     }
@@ -127,7 +134,7 @@ function offsetIn(pattern: RegExp): number {
 }
 
 describe('解析样式表（自检）', () => {
-  it('只有顶层规则和一层 @media；认得出 :root 的颜色、.tl-latest 和窄屏里的规则', () => {
+  it('只有顶层规则和一层 @media 或 @container；认得出 :root 的颜色、.tl-latest、窄屏里的规则和容器查询里的规则', () => {
     expect(RULES.length).toBeGreaterThan(100);
     expect(rootColor('--quiet')).toBe('#7a756c');
     expect(rulesFor('.tl-latest', null)).toHaveLength(1);
@@ -135,6 +142,13 @@ describe('解析样式表（自检）', () => {
     expect(() => rulesOf('a { color: red; } }')).toThrow('多了一个右大括号');
     expect(() => rulesOf('@media (x) { @media (y) { a { color: red; } } }')).toThrow('嵌套的 @media');
     expect(() => rulesOf('@supports (x) { a { color: red; } }')).toThrow('不认识的 @ 规则');
+    expect(() => rulesOf('@media (x) { @container g (y) { a { color: red; } } }')).toThrow('嵌套的 @media 或 @container');
+    expect(() => rulesOf('@container g (x) { @media (y) { a { color: red; } } }')).toThrow('嵌套的 @media 或 @container');
+    expect(rulesOf('@container g (min-width: 1px) { a { color: red; } } b { color: blue; }')).toEqual([
+      { media: '@container g (min-width: 1px)', selectors: ['a'], declarations: { color: 'red' } },
+      { media: null, selectors: ['b'], declarations: { color: 'blue' } },
+    ]);
+    expect(rulesFor('.guide-axis', `@container guide (min-width: ${AXIS_MIN_WIDTH}px)`)).toHaveLength(1);
   });
 
   it('对比度的算法：黑对白是 21，同色是 1；--faint 对白底约 2.5', () => {
@@ -235,5 +249,51 @@ describe('布草车在窄的那一栏里不折行', () => {
         if (rule.media !== null) expect(Object.keys(rule.declarations), `${selector} ${rule.media}`).toEqual([]);
       }
     }
+  });
+});
+
+describe('怎么玩：宽的时候画时间轴，窄的时候是竖的时间表', () => {
+  const WIDE = `@container guide (min-width: ${AXIS_MIN_WIDTH}px)`;
+
+  it('.guide 是名为 guide 的容器，按自己的宽度排；AXIS_MIN_WIDTH 是 800', () => {
+    expect(topLevel('.guide', 'container')).toBe('guide / inline-size');
+    expect(AXIS_MIN_WIDTH).toBe(800);
+  });
+
+  it('默认：时间轴不显示，竖的时间表照常显示（不认识容器查询的浏览器就是这样）', () => {
+    expect(topLevel('.guide-axis', 'display')).toBe('none');
+    for (const rule of rulesFor('.guide-list', null)) {
+      expect(rule.declarations.display).toBeUndefined();
+      expect(rule.declarations.position).toBeUndefined();
+    }
+  });
+
+  it(`至少 ${AXIS_MIN_WIDTH} 像素宽：画时间轴；竖的时间表只是看不见，读屏软件照样读`, () => {
+    const [axis, ...moreAxis] = rulesFor('.guide-axis', WIDE);
+    expect(moreAxis).toEqual([]);
+    expect(axis?.declarations.display).toBe('block');
+    const [list, ...moreList] = rulesFor('.guide-list', WIDE);
+    expect(moreList).toEqual([]);
+    expect(list?.declarations.position).toBe('absolute');
+    expect(list?.declarations['clip-path']).toBe('inset(50%)');
+    for (const rule of rulesFor('.guide-list')) {
+      expect(rule.declarations.display, rule.media ?? '顶层').toBeUndefined();
+      expect(rule.declarations.visibility, rule.media ?? '顶层').toBeUndefined();
+    }
+  });
+
+  it('别的宽度不碰时间轴和竖的时间表：只有这一个宽度决定画哪一样', () => {
+    const others = RULES.filter((rule) => rule.media !== null && rule.media !== WIDE);
+    for (const rule of others) {
+      const touches = rule.selectors.some(
+        (selector) => selector.startsWith('.guide-axis') || selector.startsWith('.ga-') || selector.startsWith('.guide-list'),
+      );
+      expect(touches, `${rule.media} ${rule.selectors.join(', ')}`).toBe(false);
+    }
+  });
+
+  it('首页那一句一档的说明不设颜色（墨色）', () => {
+    expect(rulesFor('.home-note').length).toBeGreaterThanOrEqual(1);
+    for (const rule of rulesFor('.home-note')) expect(rule.declarations.color).toBeUndefined();
   });
 });

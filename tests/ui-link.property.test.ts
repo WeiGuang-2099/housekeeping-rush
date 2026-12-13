@@ -20,6 +20,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Tier } from '../src/engine';
 import {
+  hasSeed,
   linkHref,
   MAX_SEED_LENGTH,
   normalizeSeed,
@@ -241,7 +242,7 @@ describe('性质 4：幂等', () => {
 });
 
 describe('性质 5：任意查询串', () => {
-  it('档是三档之一，种子是规范的；makeSeed 被调用一次当且仅当第一个 seed 规范化以后是 null；写回网址再解析得到同一班，不再调用 makeSeed', () => {
+  it('档是三档之一，种子是规范的；makeSeed 被调用一次当且仅当第一个 seed 规范化以后是 null，也就是 hasSeed 为 false；写回网址再解析得到同一班，不再调用 makeSeed', () => {
     // 自检：带了有效种子的和没带的两边都走到了。
     let made = 0;
     let given = 0;
@@ -256,6 +257,8 @@ describe('性质 5：任意查询串', () => {
         expect(isCanonicalSeed(link.seed)).toBe(true);
         const missing = normalizeSeed(new URLSearchParams(query).get('seed')) === null;
         expect(calls).toBe(missing ? 1 : 0);
+        // hasSeed 说的正好是 resolveLink 用不用 makeSeed（首页据此定能不能选难度）。
+        expect(hasSeed(query)).toBe(!missing);
         if (missing) {
           expect(link.seed).toBe('fresh8');
           made++;

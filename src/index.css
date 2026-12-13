@@ -1329,3 +1329,359 @@ body {
   stroke: var(--quiet);
   stroke-width: 1.5;
 }
+
+/*
+ * 首页（HomeScreen.tsx）和"怎么玩"（Guide.tsx）。首页是开工前的一张纸：游戏名、开场一段话、怎么玩、选难度和开工。
+ * "怎么玩"按它自己的宽度排（容器查询）：至少 800 像素宽才画横的时间轴，窄的时候是竖的时间表（outline.ts 的 FLAG_SPAN
+ * 按这个宽度定）；不认识容器查询的浏览器只显示竖的时间表。主界面页头下面展开的也是它。
+ */
+
+.home {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 36px 24px 48px;
+}
+
+.home-header h1 {
+  margin: 0 0 10px;
+  font-size: 40px;
+  letter-spacing: 0.02em;
+}
+
+/* 首页画出来时游戏名由程序取得焦点（HomeScreen.tsx），不画焦点框；用键盘走到它时才画。 */
+.home-header h1:focus {
+  outline: none;
+}
+
+.home-header h1:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.home-intro {
+  max-width: 40em;
+  margin: 0 0 22px;
+  font-size: 17px;
+  line-height: 1.8;
+  text-wrap: pretty;
+}
+
+.home-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 20px;
+}
+
+.home-tiers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.home-tiers legend {
+  float: left;
+  margin-right: 4px;
+  padding: 0;
+  font-weight: 700;
+}
+
+.home-tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.home-tier input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.home-tier input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.home-link {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* 一档的说明在选项下面另起一行；纸色底上 --quiet 不到 4.5:1，用墨色。 */
+.home-note {
+  flex-basis: 100%;
+  order: 3;
+  margin: 0;
+  font-size: 14px;
+}
+
+.home-go {
+  min-height: 48px;
+  margin-left: auto;
+  padding: 0 32px;
+  border: 1.5px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.home-go:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .home {
+    padding: 24px 16px 32px;
+  }
+
+  .home-header h1 {
+    font-size: 30px;
+  }
+
+  .home-intro {
+    font-size: 16px;
+  }
+
+  .home-start {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .home-tiers {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .home-note {
+    order: 0;
+  }
+
+  .home-go {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+.guide {
+  container: guide / inline-size;
+  display: grid;
+  gap: 16px;
+}
+
+.guide-sheet {
+  padding: 14px 20px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.guide-sheet h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+/* 竖的时间表：窄的时候显示；宽的时候只是看不见，读屏软件照样读它（Guide.tsx 开头第 1 条）。 */
+.guide-list {
+  margin: 0;
+}
+
+.gl-entry {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.gl-entry:first-child {
+  border-top: 0;
+}
+
+.gl-entry dt {
+  font-weight: 600;
+}
+
+.gl-entry dd {
+  grid-column: 2;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+/* 横的时间轴：两头留出空白，两端小旗上的字居中时伸得出去。 */
+.guide-axis {
+  display: none;
+  padding: 0 32px;
+}
+
+.ga-track {
+  position: relative;
+  font-size: 13px;
+}
+
+.ga-track > * {
+  position: absolute;
+}
+
+.ga-axis {
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--quiet);
+}
+
+.ga-hour {
+  width: 1px;
+  height: 8px;
+  background: var(--faint);
+}
+
+.ga-pole {
+  width: 1px;
+  background: var(--faint);
+}
+
+.ga-flag {
+  transform: translateX(-50%);
+  padding: 0 3px;
+  background: var(--sheet);
+  line-height: 17px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.ga-flag b {
+  display: block;
+  font-weight: 600;
+}
+
+.ga-band {
+  height: 26px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ga-band.is-rest {
+  background: var(--fill);
+}
+
+.ga-band.is-lift {
+  border: 1.5px dashed var(--faint);
+  line-height: 23px;
+}
+
+.ga-latest {
+  width: 3px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+.ga-latest-label {
+  transform: translateX(-50%);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.guide-rooms {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-room {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.guide-tile {
+  display: block;
+  width: 92px;
+  height: auto;
+}
+
+.guide-room p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.guide-room b {
+  display: block;
+  font-size: 15px;
+}
+
+.guide-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 28px;
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+  font-size: 14px;
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+.guide-notes b {
+  margin-right: 6px;
+}
+
+@container guide (min-width: 640px) {
+  .guide-notes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container guide (min-width: 800px) {
+  .guide-axis {
+    display: block;
+  }
+
+  .guide-list {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .guide-rooms {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .guide-room {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .guide-tile {
+    width: 112px;
+  }
+}

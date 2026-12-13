@@ -7,8 +7,9 @@
  */
 
 import { isDescriptionId, type UiText } from '../content';
-import { recall, toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
+import { recall, toClock, type Action, type IllegalReason, type Params, type RoomKind, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
+import { cleaningRange, type EntryKind, type FlagKind } from './outline';
 import type { ActionPlan, DeadlineCheck } from './preview';
 import { justCalled, justOpened, justRefused, splitHung, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
 import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
@@ -327,4 +328,89 @@ export function crossTitle(cross: CrossMark, side: Side, t: UiText): string {
 /** 等待圆点的提示文字：谁在这个门位一共等了多少分钟。 */
 export function waitTitle(wait: WaitMark, side: Side, t: UiText): string {
   return t.settlement.waitTitle(sideName(side, t), wait.minutes);
+}
+
+/** 一档的说明（首页选难度那一组，链接定好的这一班也写）：布草车几份、几间贵宾、客人出门晚几分钟、开工时在房里的是不是更多。 */
+export function tierNote(params: Params, t: UiText): string {
+  return t.home.tierNote(
+    params.cart.capacity,
+    params.vipDeadlines.length,
+    params.guests.leaveDelay,
+    params.guests.inRoomBoost > 0,
+  );
+}
+
+/** "一班的时间"里小旗上钟点下面的字。 */
+export function flagText(kind: FlagKind, t: UiText): string {
+  switch (kind) {
+    case 'start':
+      return t.guide.start;
+    case 'lateCheckout':
+      return t.guide.lateCheckout;
+    case 'vip':
+      return t.guide.vip;
+    case 'targetFinish':
+      return t.guide.targetFinish;
+    case 'hardStop':
+      return t.guide.hardStop;
+  }
+}
+
+/** 竖的时间表里一件事的字，钟点写在左边。 */
+export function entryText(kind: EntryKind, params: Params, t: UiText): string {
+  switch (kind) {
+    case 'start':
+      return t.guide.start;
+    case 'restFrom':
+      return t.guide.restFrom(params.shift.breakMinutes);
+    case 'liftFrom':
+      return t.guide.liftFrom;
+    case 'lateCheckout':
+      return t.guide.lateCheckoutLong;
+    case 'vip':
+      return t.guide.vip;
+    case 'liftTo':
+      return t.guide.liftTo;
+    case 'breakLatest':
+      return t.guide.breakLatest;
+    case 'targetFinish':
+      return t.guide.targetFinish;
+    case 'hardStop':
+      return t.guide.hardStop;
+  }
+}
+
+/** "三种房间"里一种房的那一句：怎么进，打扫几分钟，用几份布草。数字都从 params 取。 */
+export function guideRoomText(kind: RoomKind, params: Params, t: UiText): string {
+  switch (kind) {
+    case 'departure': {
+      const range = cleaningRange('departure', params);
+      return t.guide.departure(
+        params.callMinutes,
+        toClock(params.checkout.lateCheckout.at),
+        range.min,
+        range.max,
+        params.rooms.departure.linen,
+      );
+    }
+    case 'stayover': {
+      const range = cleaningRange('stayover', params);
+      return t.guide.stayover(params.knockRefusedMinutes, range.min, range.max, params.rooms.stayover.linen);
+    }
+    case 'dnd':
+      return t.guide.dnd;
+  }
+}
+
+/** "怎么玩"最后那几行规矩，按语言包里的顺序：打扫、布草、走路、服务间、成绩、操作。 */
+export function guideNotes(params: Params, t: UiText): readonly { readonly term: string; readonly text: string }[] {
+  const text = t.guide;
+  return [
+    { term: text.cleaning.term, text: text.cleaning.text() },
+    { term: text.linen.term, text: text.linen.text(params.cart.capacity, params.cart.restockMinutes) },
+    { term: text.walking.term, text: text.walking.text(params.layout.liftMinutes) },
+    { term: text.servicePoint.term, text: text.servicePoint.text(params.layout.servicePoint.floor) },
+    { term: text.score.term, text: text.score.text(params.penalties.vipLate, params.penalties.unfinished) },
+    { term: text.controls.term, text: text.controls.text() },
+  ];
 }

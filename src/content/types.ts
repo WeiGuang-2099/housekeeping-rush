@@ -59,6 +59,8 @@ export interface UiText {
   readonly illegal: IllegalText;
   readonly link: LinkText;
   readonly settlement: SettlementText;
+  readonly home: HomeText;
+  readonly guide: GuideText;
   /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
   readonly descriptions: Readonly<Record<DescriptionId, DescriptionText>>;
 }
@@ -132,9 +134,86 @@ export interface SettlementText {
   readonly cutTitle: (who: string, room: RoomId, from: string, to: string) => string;
   readonly crossTitle: (who: string, room: RoomId, clock: string) => string;
   readonly waitTitle: (who: string, minutes: number) => string;
-  /** 再玩这一局（同一个种子和难度档）、换一局（新的种子）。复制链接的字在 link 那一节。 */
+  /** 再玩这一局（同一个种子和难度档）、换一局（新的种子）、回首页（在那里换难度）。复制链接的字在 link 那一节。 */
   readonly replay: string;
   readonly newShift: string;
+  readonly home: string;
+}
+
+/**
+ * 首页（src/ui/HomeScreen.tsx）：开场一段话，"怎么玩"（guide 那一节，和主界面共用），选难度或者链接定好的这一班，开工。
+ * 钟点由界面用 clock.ts 换好，数字从 params 取好再传进来。
+ */
+export interface HomeText {
+  /** 开场那一段。start 是开工的钟点，floors 是各层的楼号（按 params 里楼层的顺序），rooms 是一共几间房。 */
+  readonly intro: (start: string, floors: readonly number[], rooms: number) => string;
+  /** 网址没带种子时，选难度那一组的标题。 */
+  readonly pickTitle: string;
+  /** 网址带了种子时开工按钮旁边那一行；tier 是档名。 */
+  readonly linkTier: (tier: string) => string;
+  /**
+   * 一档的说明。capacity 是布草车装几份，vips 是几间贵宾，leaveDelay 是客人出门普遍晚几分钟（0 就不写），
+   * moreInRoom 是开工时在房里的客人比平常多。
+   */
+  readonly tierNote: (capacity: number, vips: number, leaveDelay: number, moreInRoom: boolean) => string;
+  /** 开工的按钮。 */
+  readonly start: string;
+}
+
+/** 一条规矩：左边一个词，右边一两句。text 的参数是从 params 取好的数字。 */
+export interface RuleText<Args extends readonly unknown[]> {
+  readonly term: string;
+  readonly text: (...args: Args) => string;
+}
+
+/**
+ * "怎么玩"（src/ui/Guide.tsx）：首页的主体，主界面页头下面也能展开看。三块：一班的时间（宽的时候是时间轴，窄的时候是
+ * 竖的时间表，src/ui/outline.ts 定画什么），三种房间，其余的规矩。钟点由界面用 clock.ts 换好再传进来。
+ */
+export interface GuideText {
+  /** 主界面上展开它的那一行。 */
+  readonly title: string;
+  /** 一班的时间。 */
+  readonly timeTitle: string;
+  /** 小旗上钟点下面的字，竖的时间表里也用（延迟退房那一条除外）。 */
+  readonly start: string;
+  readonly lateCheckout: string;
+  readonly vip: string;
+  readonly targetFinish: string;
+  readonly hardStop: string;
+  /** 竖的时间表里延迟退房那一条：比小旗上的字长，说清是客人走。 */
+  readonly lateCheckoutLong: string;
+  /** 时间轴下面可以休息的那一段：from 是最早几点，minutes 是休息几分钟。 */
+  readonly restBand: (from: string, minutes: number) => string;
+  /** 竖的时间表里最早能休息的那一条（钟点写在左边）。 */
+  readonly restFrom: (minutes: number) => string;
+  /** 时间轴下面请勿打扰摘牌的那一段。 */
+  readonly liftBand: (from: string, to: string) => string;
+  /** 竖的时间表里摘牌时段的头和尾。 */
+  readonly liftFrom: string;
+  readonly liftTo: string;
+  /** 最晚几点还没休息就只能休息：时间轴上写在那条线下面（前面是钟点），竖的时间表里写在钟点后面。 */
+  readonly breakLatest: string;
+  /** 三种房间。 */
+  readonly roomsTitle: string;
+  /**
+   * 三种房间各一句。callMinutes 是打一次电话几分钟，lateCheckout 是延迟退房的客人几点走，refusedMinutes 是敲门被拒
+   * 算几分钟，min、max 是打扫最少、最多几分钟（三档脏乱），linen 是用几份布草。
+   */
+  readonly departure: (callMinutes: number, lateCheckout: string, min: number, max: number, linen: number) => string;
+  readonly stayover: (refusedMinutes: number, min: number, max: number, linen: number) => string;
+  readonly dnd: string;
+  /** 其余的规矩，按这个顺序排。 */
+  readonly cleaning: RuleText<[]>;
+  /** capacity 是车上最多几份，restockMinutes 是补一次货几分钟。 */
+  readonly linen: RuleText<[capacity: number, restockMinutes: number]>;
+  /** liftMinutes 是坐一趟电梯几分钟。 */
+  readonly walking: RuleText<[liftMinutes: number]>;
+  /** floor 是服务间在几楼。 */
+  readonly servicePoint: RuleText<[floor: number]>;
+  /** vipLate、unfinished 是贵宾房超时、收工时没做完的每间罚几分钟。 */
+  readonly score: RuleText<[vipLate: number, unfinished: number]>;
+  readonly controls: RuleText<[]>;
 }
 
 /** 五个动作按钮（打扫是点房间）。 */

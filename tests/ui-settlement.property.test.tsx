@@ -172,7 +172,7 @@ describe('结算页：画得出来', () => {
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
           const world = generate(seed, params, GENERAL_POOL);
           for (const [name, final] of cheapFinals(world, picks, takeOverAt)) {
-            const data = settlementProps({ world, state: final, selected: null, page: 'settlement' });
+            const data = settlementProps({ world, state: final, selected: null, page: 'settlement', picking: false });
             const html = renderToStaticMarkup(
               <SettlementScreen
                 settlement={data.settlement}
@@ -180,6 +180,7 @@ describe('结算页：画得出来', () => {
                 onBack={ignore}
                 onReplay={ignore}
                 onNewShift={ignore}
+                onHome={ignore}
                 onCopyLink={copyNothing}
               />,
             );

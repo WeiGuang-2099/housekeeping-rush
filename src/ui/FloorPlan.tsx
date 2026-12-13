@@ -22,11 +22,11 @@ import { roomInfos, roomTag, type RoomInfo, type RoomStatus } from './rooms';
 import type { ScreenProps } from './shift';
 
 /** 房间方块里的排版（SVG 用户单位）：字离方块左边的距离，房号和第二行的基线，状态图标的大小和离右上角的距离。 */
-const TEXT_INSET = 12;
-const ID_BASELINE = 28;
-const TAG_BASELINE = 51;
-const ICON_SIZE = 20;
-const ICON_INSET = 8;
+export const TEXT_INSET = 12;
+export const ID_BASELINE = 28;
+export const TAG_BASELINE = 51;
+export const ICON_SIZE = 20;
+export const ICON_INSET = 8;
 /** 圆点的半径，以及"你"字离圆点的距离。 */
 const DOT_RADIUS = 8;
 const DOT_LABEL_GAP = 6;

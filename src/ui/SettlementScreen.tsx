@@ -2,11 +2,11 @@
  * 结算页（docs/DESIGN.md 屏幕清单的"结算"）：班次结束以后，你和新手这一班的成绩和路线。阶段 1 只和新手比
  * （docs/TASKS.md 结算页那一项，2026-11-25 用户定），星级、遗憾值、老手和全知的线等阶段 2。
  *
- * 1. 属性只有结算数据和 params（shift.ts 的 SettlementData，由 settlementProps 给出），加上四个回调：回到班次、
- *    再玩这一局、换一局、复制链接。拿不到 World、State 和种子，复制的是什么、换成哪一班都由 App 决定。结算页揭晓真相是
+ * 1. 属性只有结算数据和 params（shift.ts 的 SettlementData，由 settlementProps 给出），加上五个回调：回到班次、
+ *    再玩这一局、换一局、回首页（在那里换难度）、复制链接。拿不到 World、State 和种子，复制的是什么、换成哪一班都由 App 决定。结算页揭晓真相是
  *    允许的（新手的路线、它在哪被拒、收工时你不知道的摘牌）。
  * 2. 从上到下，也是 DOM 的顺序和 Tab 的顺序：页头（游戏名、难度档、"结算"、回到班次）；结论（图标加一句早晚，下面是两边的
- *    等效下班时间、等效下班时间怎么算、新手是谁）；成绩表和三个按钮；轨迹图。宽屏上轨迹图在左、成绩表在右
+ *    等效下班时间、等效下班时间怎么算、新手是谁）；成绩表和四个按钮；轨迹图。宽屏上轨迹图在左、成绩表在右
  *    （index.css 的 grid-template-areas），窄屏一列，照 DOM 的顺序排。
  * 3. 结论前面一个图标（icons.tsx 的 VerdictIcon），不用颜色表示好坏。结论的 h2 挂上以后取得焦点（tabIndex 为 -1），
  *    读屏软件切屏后从这里读起。
@@ -41,11 +41,21 @@ export interface SettlementScreenProps extends SettlementData {
   readonly onReplay: () => void;
   /** 换一局：新的种子，同一个难度档。 */
   readonly onNewShift: () => void;
+  /** 回首页：新的种子，在首页可以换难度再开工。 */
+  readonly onHome: () => void;
   /** 复制这一班的链接，返回是否成功（交给 CopyLink）。只是一个回调，结算页不知道种子。 */
   readonly onCopyLink: () => Promise<boolean>;
 }
 
-export function SettlementScreen({ settlement, params, onBack, onReplay, onNewShift, onCopyLink }: SettlementScreenProps) {
+export function SettlementScreen({
+  settlement,
+  params,
+  onBack,
+  onReplay,
+  onNewShift,
+  onHome,
+  onCopyLink,
+}: SettlementScreenProps) {
   const t = useText();
   const [shown, setShown] = useState<RouteShown>('both');
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -91,6 +101,9 @@ export function SettlementScreen({ settlement, params, onBack, onReplay, onNewSh
             </button>
             <button type="button" className="st-new st-button" onClick={onNewShift}>
               {t.settlement.newShift}
+            </button>
+            <button type="button" className="st-home st-button" onClick={onHome}>
+              {t.settlement.home}
             </button>
             <CopyLink onCopy={onCopyLink} />
           </div>

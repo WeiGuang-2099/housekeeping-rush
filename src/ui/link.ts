@@ -15,7 +15,8 @@
  * 3. 读档（normalizeTier）：取第一个 tier 参数，去首尾空白再转小写；是 PARAMS 自己的键（Object.hasOwn，原型上的
  *    toString 之类不算）就用它，否则给 null，由 resolveLink 补上 DEFAULT_TIER（标准档）。
  * 4. 没带种子时调用传进来的 makeSeed（浏览器里是 address.ts 的 newSeed），所以只带档、不带种子的链接（例如 ?tier=weekend）
- *    每次打开都是这一档的新一班。批量模拟的局可以直接打开：?seed=sim-0&tier=standard。
+ *    每次打开都是这一档的新一班；没带有效的种子时首页可以选难度（hasSeed，address.ts 的 openLanding），先选中的就是
+ *    网址里的这一档。批量模拟的局可以直接打开：?seed=sim-0&tier=standard。
  * 5. 随机种子（randomSeed）：SEED_LENGTH 个 32 位无符号整数，每个按 value % 30 从 SEED_ALPHABET 取一个字符。2^32 除以 30
  *    余 16，前 16 个字符的概率相对多出 30/2^32（约十亿分之七），可以不管，所以不用拒绝采样。随机种子在网址里原样出现，不用转义。
  * 6. 复制出去的链接（shareHref）只带来源、路径、seed 和 tier：不带别的参数（转发时被加上的 from、fbclid、utm 之类）、
@@ -73,6 +74,11 @@ export function resolveLink(search: string, makeSeed: () => string): ShiftLink {
   const seed = normalizeSeed(params.get(SEED_PARAM)) ?? makeSeed();
   const tier = normalizeTier(params.get(TIER_PARAM)) ?? DEFAULT_TIER;
   return { seed, tier };
+}
+
+/** 查询串里有没有有效的种子（normalizeSeed 不为 null）：有的话 resolveLink 用它，不调用 makeSeed。首页据此定能不能选难度。 */
+export function hasSeed(search: string): boolean {
+  return normalizeSeed(new URLSearchParams(search).get(SEED_PARAM)) !== null;
 }
 
 /** 地址栏的规范写法：seed、tier 在前，别的参数按原来的写法跟在后面，路径和 # 后面不动（文件开头第 1 条）。 */
