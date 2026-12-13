@@ -418,6 +418,15 @@ describe('主界面', () => {
       expect(html).toContain(part);
     }
   });
+
+  it('布草车在旁边那一栏的最上面，任务单在它下面：放在任务单下面会落到贴底的动作栏后面', () => {
+    const world = controlledWorld({});
+    const html = renderScreen(world, initial(world));
+    const side = /<aside class="shift-side">([\s\S]*)<\/aside>/.exec(html)?.[1];
+    if (side === undefined) throw new Error('主界面里没有旁边那一栏');
+    expect(side.startsWith('<section class="cart"')).toBe(true);
+    expect(side.indexOf('class="task-sheet"')).toBeGreaterThan(side.indexOf('class="cart"'));
+  });
 });
 
 /** 页头下面那一句目标和计分（整个 p 元素）。 */

@@ -8,6 +8,7 @@
  *    4.5:1（WCAG 2.1 AA 的正文）；这些行的任何规则都不用 --faint。挂牌那一组下面的摘牌时段那一行也用 --quiet。
  * 3. 窄屏（600 像素宽以内）上 16:00、17:00 下面的说明不写，和旗上的字一起隐藏；10:30、14:30 和休息那一段的说明不隐藏。
  * 4. 页头下面的目标那一句和动作栏里上一个动作的结果用墨色，不设淡色；改名以前的类名 ab-opened 不再出现。
+ * 5. 布草车挪到旁边那一栏的最上面以后（2026-12-13），那一栏窄时标题不折成两行：标题和份数不收缩，格子那一组可以缩。
  *
  * 样式表只有顶层规则和一层 @media（自检查这一点），解析只认这两种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -219,5 +220,20 @@ describe('要读的两句用墨色', () => {
   it('动作栏里上一个动作的结果是墨色；改名以前的 ab-opened 不再出现', () => {
     expect(topLevel('.ab-result', 'color')).toBe('var(--ink)');
     expect(css).not.toContain('ab-opened');
+  });
+});
+
+describe('布草车在窄的那一栏里不折行', () => {
+  it('标题和份数不收缩，格子那一组可以缩；布草车本身不换行，窄屏也不改这几条', () => {
+    expect(topLevel('.cart-title', 'flex')).toBe('none');
+    expect(topLevel('.cart-count', 'flex')).toBe('none');
+    expect(topLevel('.cart-cells', 'min-width')).toBe('0');
+    expect(topLevel('.cart', 'display')).toBe('flex');
+    for (const selector of ['.cart', '.cart-title', '.cart-count', '.cart-cells']) {
+      for (const rule of rulesFor(selector)) {
+        expect(rule.declarations['flex-wrap'], selector).toBeUndefined();
+        if (rule.media !== null) expect(Object.keys(rule.declarations), `${selector} ${rule.media}`).toEqual([]);
+      }
+    }
   });
 });

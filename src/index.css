@@ -578,7 +578,10 @@ body {
   font-size: 13px;
 }
 
-/* 布草车 */
+/*
+ * 布草车：在旁边那一栏的最上面、任务单上面（ShiftScreen.tsx）。那一栏窄的时候（例如 873 像素宽的窗口里只有 322 像素，
+ * 820 像素以上最窄 300 像素），标题和份数不收缩、不折行，由格子让出那几像素（格子变窄一点，高度不变）。
+ */
 
 .cart {
   display: flex;
@@ -588,12 +591,14 @@ body {
 }
 
 .cart-title {
+  flex: none;
   color: var(--quiet);
 }
 
 .cart-cells {
   display: flex;
   gap: 6px;
+  min-width: 0;
 }
 
 .cart-cell {
@@ -610,6 +615,7 @@ body {
 }
 
 .cart-count {
+  flex: none;
   color: var(--quiet);
 }
 

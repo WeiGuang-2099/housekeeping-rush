@@ -1,6 +1,8 @@
 /**
- * 班次主界面（docs/DESIGN.md 的"界面、美术与声音"）：上面是时间轴，中间是平面图，旁边是任务单和布草车，
- * 底部是动作栏（预览和五个按钮）；手机竖屏时任务单折到平面图下方（index.css）。
+ * 班次主界面（docs/DESIGN.md 的"界面、美术与声音"）：上面是时间轴，中间是平面图，旁边是布草车和任务单，
+ * 底部是动作栏（预览和五个按钮）；手机竖屏时布草车和任务单折到平面图下方（index.css）。
+ * 布草车在任务单上面，不照线框图放在下面：任务单有 15 行，开过门的还多一行描述，越做越长，放在下面的布草车会落到
+ * 贴底的动作栏后面，要往下滚才看得到（2026-12-13 试玩反馈）。放在上面，它的位置不随任务单变长而下移。
  *
  * 班次进行中只读 View：属性只有 observe 的结果、公开的参数和正在预览的动作（ScreenData，由 shift.ts 的 screenProps 给出），
  * 拿不到 World 和 State。预览由 preview.ts 按 View 和 params 算一次，交给各个部件：时间轴画虚影，平面图描出目标和路线，
@@ -76,8 +78,8 @@ export function ShiftScreen({
       <div className="shift-body">
         <FloorPlan view={view} params={params} preview={preview} onSelect={onSelect} />
         <aside className="shift-side">
-          <TaskSheet view={view} params={params} preview={preview} onSelect={onSelect} />
           <Cart view={view} params={params} preview={preview} />
+          <TaskSheet view={view} params={params} preview={preview} onSelect={onSelect} />
         </aside>
       </div>
       <ActionBar
