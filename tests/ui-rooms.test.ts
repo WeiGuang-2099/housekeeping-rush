@@ -8,8 +8,20 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { cleanMinutes, initial, observe, PARAMS, recall, type RoomId, type State, type View, type World } from '../src/engine';
 import {
+  cleanMinutes,
+  initial,
+  observe,
+  PARAMS,
+  recall,
+  type Params,
+  type RoomId,
+  type State,
+  type View,
+  type World,
+} from '../src/engine';
+import {
+  hungForGood,
   justCalled,
   justOpened,
   justRefused,
@@ -17,6 +29,7 @@ import {
   roomInfos,
   roomStatus,
   roomTag,
+  splitHung,
   taskGroup,
   taskSheetOrder,
   type RoomFact,
@@ -220,6 +233,84 @@ describe('已知信息', () => {
     if (room === undefined) throw new Error('View 里没有 1205');
     const message = errorOf(() => roomFacts(room, view.minute, world.params, { lastCallAt: null, stillHung: [] }));
     expect(message).toContain('1205');
+  });
+});
+
+describe('今天不会摘牌了', () => {
+  // 标准档摘牌只在 [150, 330) 里的某一分钟，最后一分钟是 329（13:59）。
+  const params = PARAMS.standard;
+
+  it('hungForGood：确认仍挂牌的时刻不早于摘牌时段的最后一分钟才算，差一分钟还不算', () => {
+    expect(params.dnd.liftTo).toBe(330);
+    expect(hungForGood(328, params)).toBe(false);
+    expect(hungForGood(329, params)).toBe(true);
+    expect(hungForGood(params.shift.hardStop, params)).toBe(true);
+    expect(hungForGood(0, params)).toBe(false);
+  });
+
+  it('hungForGood 和定义逐个对照：时段里已经没有晚于确认时刻的分钟；时段从参数读，三档、ODD_PARAMS 和改过的时段都对', () => {
+    const shifted: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
+    const single: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 240, liftTo: 241 } };
+    for (const candidate of [PARAMS.standard, PARAMS.tight, PARAMS.weekend, ODD_PARAMS, shifted, single]) {
+      const { liftFrom, liftTo } = candidate.dnd;
+      for (let confirmedAt = -60; confirmedAt <= 600; confirmedAt++) {
+        let canStillLift = false;
+        for (let minute = liftFrom; minute < liftTo; minute++) if (minute > confirmedAt) canStillLift = true;
+        expect(hungForGood(confirmedAt, candidate), `${liftFrom} ${liftTo} ${confirmedAt}`).toBe(!canStillLift);
+      }
+    }
+    // 改过的时段确实和标准档不同，上面的对照才说明是从参数读的。
+    expect(hungForGood(199, shifted)).toBe(true);
+    expect(hungForGood(199, params)).toBe(false);
+  });
+
+  it('路过门位：确认在 13:58 的还说不准，在 13:59 和以后的今天不会摘牌了；没确认过的还说不准；任务单上仍在挂牌那一组', () => {
+    // 没写到的房间都是整班不摘牌的请勿打扰房。326 从服务间去 1207（门位 4）：327 到门位 1（1201、1202），
+    // 328 到门位 2（1203、1204），329 到门位 3（1205、1206），330 到门位 4，打扫 15 分钟，345 做完时再看一次门位 4（1208）。
+    const world = controlledWorld({ 1207: stayover() });
+    const state = play(world, waitUntil(world, initial(world), 326), act.service(1207));
+    expect(state.minute).toBe(345);
+    expect(factsAt(world, state, 1201)).toEqual([{ code: 'stillHung', confirmedAt: 327 }]);
+    expect(factsAt(world, state, 1204)).toEqual([{ code: 'stillHung', confirmedAt: 328 }]);
+    expect(factsAt(world, state, 1205)).toEqual([{ code: 'hungForGood', confirmedAt: 329 }]);
+    expect(factsAt(world, state, 1206)).toEqual([{ code: 'hungForGood', confirmedAt: 329 }]);
+    expect(factsAt(world, state, 1208)).toEqual([{ code: 'hungForGood', confirmedAt: 345 }]);
+    expect(factsAt(world, state, 1301)).toEqual([{ code: 'stillHung', confirmedAt: null }]);
+    const info = infoAt(world, state, 1205);
+    expect(info.status).toBe('locked');
+    expect(taskGroup(info.room)).toBe('hung');
+    const view = viewAt(world, state);
+    expect(splitHung(recall(view, world.params), world.params)).toEqual({
+      unsure: [1201, 1202, 1203, 1204, 1301, 1302, 1303, 1304, 1305, 1306, 1307],
+      forGood: [1205, 1206, 1208],
+    });
+  });
+
+  it('打电话：挂断在 13:58 的都还说不准，挂断在 13:59 的都今天不会摘牌了；已知摘牌的不在两份里', () => {
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 200 }) });
+    const early = play(world, waitUntil(world, initial(world), 326), act.call());
+    expect(early.minute).toBe(328);
+    expect(factsAt(world, early, 1301)).toEqual([{ code: 'stillHung', confirmedAt: 328 }]);
+    const late = play(world, waitUntil(world, initial(world), 327), act.call());
+    expect(late.minute).toBe(329);
+    expect(factsAt(world, late, 1301)).toEqual([{ code: 'hungForGood', confirmedAt: 329 }]);
+    expect(factsAt(world, late, 1205)).toEqual([{ code: 'lifted' }, { code: 'notKnocked' }]);
+    const others = viewAt(world, late)
+      .rooms.filter((room) => room.id !== 1205)
+      .map((room) => room.id);
+    expect(splitHung(recall(viewAt(world, early), world.params), world.params)).toEqual({ unsure: others, forGood: [] });
+    expect(splitHung(recall(viewAt(world, late), world.params), world.params)).toEqual({ unsure: [], forGood: others });
+  });
+
+  it('时段从参数读：摘牌时段改到 200 结束，199 挂断的电话就够了', () => {
+    const shifted: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
+    const world = controlledWorld({}, { params: shifted });
+    const called = play(world, waitUntil(world, initial(world), 197), act.call());
+    expect(factsAt(world, called, 1301)).toEqual([{ code: 'hungForGood', confirmedAt: 199 }]);
+    const standard = controlledWorld({});
+    expect(factsAt(standard, play(standard, waitUntil(standard, initial(standard), 197), act.call()), 1301)).toEqual([
+      { code: 'stillHung', confirmedAt: 199 },
+    ]);
   });
 });
 

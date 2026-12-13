@@ -217,12 +217,19 @@ export interface PreviewText {
   readonly finishPlan: (clock: string) => string;
   readonly forced: (clock: string) => string;
   /**
-   * 收工还车时还不知道摘牌的请勿打扰房（recall 的 stillHung，按 view.rooms 的顺序）：不挡收工；收工时已经摘牌却没做的，
-   * 每间罚 penalty 分钟（params.penalties.unfinished）。
+   * 收工还车时还不知道摘牌、也说不准今天会不会摘牌的请勿打扰房（recall 的 stillHung 里 hungForGood 不成立的，
+   * 按 view.rooms 的顺序）：不挡收工；收工时已经摘牌却没做的，每间罚 penalty 分钟（params.penalties.unfinished）。
    */
   readonly finishHung: (rooms: readonly RoomId[], penalty: number) => string;
+  /** 收工还车时今天不会摘牌了的请勿打扰房（hungForGood 成立的，按 view.rooms 的顺序）：不挡收工，也不算没做完。 */
+  readonly finishForGood: (rooms: readonly RoomId[]) => string;
   /** 不合法时原因前面的字。 */
   readonly cannot: string;
+  /**
+   * 点了今天不会摘牌了的请勿打扰房时，代替引擎原因 dndNotLifted 的那一句（illegal.dndNotLifted 叫人打电话或路过去看，
+   * 这时问不出新消息）。
+   */
+  readonly cannotForGood: (room: RoomId) => string;
   readonly confirm: string;
   readonly cancel: string;
 }
@@ -327,6 +334,10 @@ export interface TaskSheetText {
   readonly stillHung: (clock: string) => string;
   /** 同上，本班还没确认过（confirmedAt 为 null）。 */
   readonly neverConfirmed: string;
+  /**
+   * 同上，确认仍挂牌的时刻（clock）已经到了摘牌时段的最后一分钟，今天不会摘牌了（src/ui/rooms.ts 的 hungForGood）。
+   */
+  readonly hungForGood: (clock: string) => string;
   /**
    * 还不知道摘牌的请勿打扰房那一组下面的一行：摘牌只在 from 到 to 之间（params.dnd 的 liftFrom、liftTo，界面换成钟点）。
    * 这是公开的概率表里的一条，线索手册做出来以前先写在任务单上（2026-12-10 用户定）。

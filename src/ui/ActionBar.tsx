@@ -3,7 +3,8 @@
  * 任务单再长、在手机上看平面图时也看得见。打扫是点平面图上的房间或任务单上的房号，这里是补货、打给主管、休息、等待、收工还车。
  *
  * 点了先预览：标题和几句代价（format.ts 的 planLines），等待还能选 1 到上限之间的分钟数（硬约束 11）。
- * 合法才能确认；确认后不能撤销，确认之前可以取消或者换一个（docs/DESIGN.md 的"撤销"）。不合法的写出原因（illegalText）。
+ * 合法才能确认；确认后不能撤销，确认之前可以取消或者换一个（docs/DESIGN.md 的"撤销"）。不合法的写出原因（cannotText，
+ * 一般就是 illegalText）。
  * 只剩一种动作能做时（17:00 以后、14:30 起还没休息、班次结束），别的按钮不能点（preview.ts 的 canPick），
  * 没选动作时把这条原因写在预览的位置上。文字一律从语言包取。
  *
@@ -22,7 +23,7 @@
 import { useEffect, useRef } from 'react';
 import { useText, type UiText } from '../content';
 import { toClock, type Action, type Params, type View } from '../engine';
-import { actionTitle, illegalText, planLines, resultText } from './format';
+import { actionTitle, cannotText, illegalText, planLines, resultText } from './format';
 import { BUTTONS, buttonAction, canPick, globalReason, waitLimit, type Preview } from './preview';
 import type { ScreenProps } from './shift';
 
@@ -81,7 +82,7 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
             ) : (
               <p className="ab-cannot">
                 {t.preview.cannot}
-                {illegalText(preview.reason, t)}
+                {cannotText(preview.reason, view, params, t)}
               </p>
             )}
             {preview.action.type === 'wait' && limit !== null && (

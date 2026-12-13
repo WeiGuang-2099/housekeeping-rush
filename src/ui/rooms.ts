@@ -15,8 +15,8 @@
  *    贵宾时限、催房时限（overdue：做完了的看完成时刻是否晚于时限；没做完的看现在是否已经到了时限，
  *    因为动作至少花 1 分钟，到了时限还没做完就一定赶不上）；延迟退房；
  *    做完了的写完成时刻；没做完的按房型写进度：退房房写主管报没报已退；请勿打扰房还不知道摘牌的写最近一次确认仍挂牌的
- *    时刻（recall 的 confirmedAt，没确认过是 null），已知摘牌的写已摘牌，再和续住房一样写回来时间，没有回来时间、
- *    也没开过门的写还没敲过门；
+ *    时刻（recall 的 confirmedAt，没确认过是 null），确认的时刻已经推得出今天不会摘牌的（第 8 条）换成另一条，
+ *    已知摘牌的写已摘牌，再和续住房一样写回来时间，没有回来时间、也没开过门的写还没敲过门；
  *    开过门的写脏乱档位和这间房总共要打扫的分钟数（cleanMinutes），做到一半被 17:00 截断的再写已做的分钟数。
  *
  * 4. 任务单的顺序（docs/DESIGN.md："有时限的排在前面"）分四组，组内按 view.rooms 的顺序：
@@ -31,6 +31,11 @@
  *    做了下一个动作就没有了。
  * 7. 同样只看最后一条日志的还有两个：刚敲门被拒（justRefused），是那间房和客人说的回来时间；刚打完电话（justCalled），
  *    是主管这次新报的已退房间和已摘牌的请勿打扰房（电话只报新的变化）。动作栏没选动作时写上一个动作的结果用它们。
+ * 8. 今天不会摘牌了（hungForGood）：摘牌只在 params.dnd 的 [liftFrom, liftTo) 里的某一分钟发生（generate.ts），
+ *    这是任务单上写明的公开规则；确认仍挂牌的时刻 c 说明摘牌时刻晚于 c（rules.ts 按"摘牌时刻不晚于这一刻"揭晓）。
+ *    c 不早于 liftTo - 1 时，时段里已经没有还能摘牌的分钟，这间房今天不会摘牌了：不算没做完，打电话、路过也问不出新消息。
+ *    没确认过（null）、或者确认得更早的，还可能在 c 之后摘牌，照旧是还不知道摘牌。只用 recall 的结果和公开的参数，
+ *    不比 View 多知道什么。
  */
 
 import {
@@ -59,6 +64,7 @@ export type RoomFact =
   | { readonly code: 'comeBack'; readonly at: Minute }
   | { readonly code: 'notKnocked' }
   | { readonly code: 'stillHung'; readonly confirmedAt: Minute | null }
+  | { readonly code: 'hungForGood'; readonly confirmedAt: Minute }
   | { readonly code: 'lifted' }
   | { readonly code: 'mess'; readonly level: MessLevel; readonly minutes: Minute }
   | { readonly code: 'workDone'; readonly minutes: Minute; readonly total: Minute }
@@ -111,7 +117,7 @@ export function roomFacts(room: RoomView, now: Minute, params: Params, memory: R
   }
   if (room.lateCheckout) facts.push({ code: 'lateCheckout' });
   if (room.doneAt !== null) facts.push({ code: 'done', at: room.doneAt });
-  else facts.push(...progressFacts(room, memory));
+  else facts.push(...progressFacts(room, params, memory));
   if (room.mess !== null) {
     const total = cleanMinutes(room.kind, room.mess, params);
     facts.push({ code: 'mess', level: room.mess, minutes: total });
@@ -121,11 +127,18 @@ export function roomFacts(room: RoomView, now: Minute, params: Params, memory: R
 }
 
 /** 没做完的房间的进度，见文件开头第 3 条。 */
-function progressFacts(room: RoomView, memory: Recall): RoomFact[] {
+function progressFacts(room: RoomView, params: Params, memory: Recall): RoomFact[] {
   if (room.kind === 'departure') return [room.flaggedDeparted ? { code: 'departed' } : { code: 'notDeparted' }];
   const facts: RoomFact[] = [];
   if (room.kind === 'dnd') {
-    if (!room.dndLifted) return [{ code: 'stillHung', confirmedAt: hungOf(memory, room.id).confirmedAt }];
+    if (!room.dndLifted) {
+      const { confirmedAt } = hungOf(memory, room.id);
+      return [
+        confirmedAt !== null && hungForGood(confirmedAt, params)
+          ? { code: 'hungForGood', confirmedAt }
+          : { code: 'stillHung', confirmedAt },
+      ];
+    }
     facts.push({ code: 'lifted' });
   }
   if (room.knownAvailableFrom !== null) facts.push({ code: 'comeBack', at: room.knownAvailableFrom });
@@ -137,6 +150,31 @@ function hungOf(memory: Recall, room: RoomId): HungDnd {
   const found = memory.stillHung.find((hung) => hung.room === room);
   if (found === undefined) throw new Error(`rooms: recall 里没有还不知道摘牌的请勿打扰房 ${room}，recall 和 View 对不上`);
   return found;
+}
+
+/**
+ * 还挂着牌的请勿打扰房在 confirmedAt 这一刻确认仍挂牌以后，今天还会不会摘牌（见文件开头第 8 条）：
+ * confirmedAt 不早于摘牌时段的最后一分钟（params.dnd.liftTo - 1）就不会了。没确认过的不要传进来，它还说不准。
+ */
+export function hungForGood(confirmedAt: Minute, params: Params): boolean {
+  return confirmedAt >= params.dnd.liftTo - 1;
+}
+
+/** 还不知道摘牌的请勿打扰房，按今天还会不会摘牌分成两份。 */
+export interface HungSplit {
+  /** 还说不准会不会摘牌的。 */
+  readonly unsure: readonly RoomId[];
+  /** 今天不会摘牌了的。 */
+  readonly forGood: readonly RoomId[];
+}
+
+/** 把 recall 的 stillHung 按 hungForGood 分成两份（见文件开头第 8 条），各按 stillHung 原来的顺序（view.rooms 的顺序）。 */
+export function splitHung(memory: Recall, params: Params): HungSplit {
+  const settled = (dnd: HungDnd): boolean => dnd.confirmedAt !== null && hungForGood(dnd.confirmedAt, params);
+  return {
+    unsure: memory.stillHung.filter((dnd) => !settled(dnd)).map((dnd) => dnd.room),
+    forGood: memory.stillHung.filter(settled).map((dnd) => dnd.room),
+  };
 }
 
 /** View 里每间房的状态和已知信息，按 view.rooms 的顺序。memory 是 recall(view, params) 的结果。 */

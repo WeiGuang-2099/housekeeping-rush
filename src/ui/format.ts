@@ -10,7 +10,7 @@ import { isDescriptionId, type UiText } from '../content';
 import { recall, toClock, type Action, type IllegalReason, type Params, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
 import type { ActionPlan, DeadlineCheck } from './preview';
-import { justCalled, justOpened, justRefused, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
+import { justCalled, justOpened, justRefused, splitHung, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
 import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
 import type { PenaltyKind, ScoreCard, Verdict } from './settlement';
 
@@ -34,6 +34,8 @@ export function factText(fact: RoomFact, t: UiText): string {
       return text.notKnocked;
     case 'stillHung':
       return fact.confirmedAt === null ? text.neverConfirmed : text.stillHung(toClock(fact.confirmedAt));
+    case 'hungForGood':
+      return text.hungForGood(toClock(fact.confirmedAt));
     case 'lifted':
       return text.lifted;
     case 'mess':
@@ -155,6 +157,17 @@ export function illegalText(reason: IllegalReason, t: UiText): string {
   }
 }
 
+/**
+ * 预览里做不了的原因：一般就是 illegalText。只有一处例外：点了今天不会摘牌了的请勿打扰房（rooms.ts 的 hungForGood），
+ * 引擎的原因 dndNotLifted 叫人打给主管或者路过去看，这时问不出新消息，换成 cannotForGood 那一句。
+ */
+export function cannotText(reason: IllegalReason, view: View, params: Params, t: UiText): string {
+  if (reason.code === 'dndNotLifted' && splitHung(recall(view, params), params).forGood.includes(reason.room)) {
+    return t.preview.cannotForGood(reason.room);
+  }
+  return illegalText(reason, t);
+}
+
 /** 预览的标题：要做的是什么动作。 */
 export function actionTitle(action: Action, t: UiText): string {
   const text = t.preview;
@@ -196,7 +209,8 @@ function deadlineText(check: DeadlineCheck, t: UiText): string {
  * 合法动作的预览写成几句话，按显示的顺序（preview.ts 的计划）：
  * 打扫是步行、接着做（有的话）、打扫多久、几点做完或者 17:00 前做不完、客人可能在（有的话）、之后只能休息（一定或可能的话）、
  * 布草、这间房的时限；补货是步行和几点补完；休息是步行、几点开始到几点、休息的规矩；收工还车是步行、几点还完车、
- * 强制下班（17:00 起）、还不知道摘牌的请勿打扰房（有的话，名单是 recall 的 stillHung，罚时是 params.penalties.unfinished）；
+ * 强制下班（17:00 起）、还不知道摘牌的请勿打扰房（名单是 recall 的 stillHung，按 rooms.ts 的 splitHung 分成两句，
+ * 有的才写：还说不准会不会摘牌的，罚时是 params.penalties.unfinished；今天不会摘牌了的，不算没做完）；
  * 打电话是几点挂断；等待是等几分钟、到几点。
  */
 export function planLines(plan: ActionPlan, view: View, params: Params, t: UiText): string[] {
@@ -233,8 +247,9 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
     case 'finish': {
       const lines = [text.walk(plan.walk, toClock(view.minute + plan.walk)), text.finishPlan(toClock(plan.end))];
       if (plan.forced) lines.push(text.forced(hardStop));
-      const hung = recall(view, params).stillHung.map((dnd) => dnd.room);
-      if (hung.length > 0) lines.push(text.finishHung(hung, params.penalties.unfinished));
+      const hung = splitHung(recall(view, params), params);
+      if (hung.unsure.length > 0) lines.push(text.finishHung(hung.unsure, params.penalties.unfinished));
+      if (hung.forGood.length > 0) lines.push(text.finishForGood(hung.forGood));
       return lines;
     }
   }

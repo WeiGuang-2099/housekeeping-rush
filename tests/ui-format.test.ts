@@ -26,6 +26,7 @@ import {
 } from '../src/engine';
 import {
   actionTitle,
+  cannotText,
   copyNoteText,
   crossTitle,
   descriptionText,
@@ -69,6 +70,7 @@ describe('factText', () => {
       [{ code: 'notKnocked' }, t.taskSheet.notKnocked],
       [{ code: 'stillHung', confirmedAt: 317 }, t.taskSheet.stillHung('13:47')],
       [{ code: 'stillHung', confirmedAt: null }, t.taskSheet.neverConfirmed],
+      [{ code: 'hungForGood', confirmedAt: 329 }, t.taskSheet.hungForGood('13:59')],
       [{ code: 'lifted' }, t.taskSheet.lifted],
       [{ code: 'mess', level: 'tidy', minutes: 12 }, t.taskSheet.mess(t.mess.tidy, 12)],
       [{ code: 'mess', level: 'normal', minutes: 30 }, t.taskSheet.mess(t.mess.normal, 30)],
@@ -80,6 +82,9 @@ describe('factText', () => {
     // 几对容易取反的句子确实不同，上面的对照才有意义。
     expect(t.taskSheet.vip('13:00', true)).not.toBe(t.taskSheet.vip('13:00', false));
     expect(t.taskSheet.departed).not.toBe(t.taskSheet.notDeparted);
+    expect(t.taskSheet.hungForGood('13:59')).not.toBe(t.taskSheet.stillHung('13:59'));
+    // 钉住中文的样子：确认的钟点写进去，说明今天不会摘牌了。
+    expect(t.taskSheet.hungForGood('13:59')).toBe('13:59 确认仍挂牌，今天不会摘牌了');
     expect(t.taskSheet.workDone(39, 48)).not.toBe(t.taskSheet.workDone(48, 39));
     expect(new Set(Object.values(t.mess)).size).toBe(3);
   });
@@ -449,6 +454,58 @@ describe('planLines', () => {
       '1203、1305 还不知道摘牌：不挡收工；收工时已经摘牌却没做的，每间罚 45 分钟',
     );
   });
+
+  it('收工还车：今天不会摘牌了的请勿打扰房另写一句（不算没做完），写在还说不准的那一句后面，两句的房号各按原来的顺序', () => {
+    // 没写到的房间都是整班不摘牌的请勿打扰房。326 从服务间去 1207（门位 4）：327、328 路过门位 1、2（还说不准），
+    // 329 路过门位 3（1205、1206），345 做完时看门位 4（1208），这三间今天不会摘牌了；13 楼的没确认过。
+    const world = controlledWorld({ 1207: stayover() });
+    const state = play(world, waitUntil(world, initial(world), 326), act.service(1207));
+    const mixed = observe(world, state);
+    const unsure = [1201, 1202, 1203, 1204, 1301, 1302, 1303, 1304, 1305, 1306, 1307];
+    expect(planLines({ type: 'finish', walk: 4, end: 354, forced: false }, mixed, params, t)).toEqual([
+      t.preview.walk(4, toClock(349)),
+      t.preview.finishPlan(toClock(354)),
+      t.preview.finishHung(unsure, params.penalties.unfinished),
+      t.preview.finishForGood([1205, 1206, 1208]),
+    ]);
+    // 13:59 挂断的电话确认了每一间：只剩今天不会摘牌了那一句，没有罚时的那一句。
+    const called = observe(world, play(world, waitUntil(world, initial(world), 327), act.call()));
+    const all = called.rooms.filter((room) => room.id !== 1207).map((room) => room.id);
+    expect(planLines({ type: 'finish', walk: 0, end: 336, forced: false }, called, params, t)).toEqual([
+      t.preview.walk(0, toClock(329)),
+      t.preview.finishPlan(toClock(336)),
+      t.preview.finishForGood(all),
+    ]);
+    // 钉住中文的样子。
+    expect(t.preview.finishForGood([1205, 1206])).toBe('1205、1206 今天不会摘牌了：不挡收工，也不算没做完');
+  });
+});
+
+describe('cannotText', () => {
+  const params = PARAMS.standard;
+  // 同上一条：1205、1206、1208 今天不会摘牌了，1201 到 1204 和 13 楼的还说不准。
+  const world = controlledWorld({ 1207: stayover() });
+  const view = observe(world, play(world, waitUntil(world, initial(world), 326), act.service(1207)));
+
+  it('今天不会摘牌了的请勿打扰房：换成 cannotForGood，不叫人打电话或路过去看', () => {
+    for (const room of [1205, 1206, 1208]) {
+      expect(cannotText({ code: 'dndNotLifted', room }, view, params, t)).toBe(t.preview.cannotForGood(room));
+    }
+    expect(t.preview.cannotForGood(1205)).toBe('1205 挂着请勿打扰，今天不会摘牌了');
+    expect(t.preview.cannotForGood(1205)).not.toBe(t.illegal.dndNotLifted(1205));
+  });
+
+  it('还说不准的请勿打扰房和别的原因：就是 illegalText', () => {
+    for (const room of [1201, 1204, 1301]) {
+      expect(cannotText({ code: 'dndNotLifted', room }, view, params, t)).toBe(t.illegal.dndNotLifted(room));
+    }
+    const others: readonly IllegalReason[] = [
+      { code: 'notFlagged', room: 1205 },
+      { code: 'roomDone', room: 1207 },
+      { code: 'mustBreak', breakLatest: 360 },
+    ];
+    for (const reason of others) expect(cannotText(reason, view, params, t)).toBe(illegalText(reason, t));
+  });
 });
 
 describe('copyNoteText', () => {
@@ -550,6 +607,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     { code: 'notKnocked' },
     { code: 'stillHung', confirmedAt: 317 },
     { code: 'stillHung', confirmedAt: null },
+    { code: 'hungForGood', confirmedAt: 329 },
     { code: 'lifted' },
     { code: 'mess', level: 'disaster', minutes: 48 },
     { code: 'workDone', minutes: 39, total: 48 },
@@ -675,6 +733,14 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       expect(lines, marker).toContain(marker);
     }
     expect(lines.filter((line) => line.startsWith('[preview.finishHung '))).toHaveLength(1);
+    // 今天不会摘牌了的两句：收工预览里的那一句，点了这间房时做不了的原因（1205 在 329 路过时确认仍挂牌）。
+    const settledWorld = controlledWorld({ 1207: stayover() });
+    const settled = observe(settledWorld, play(settledWorld, waitUntil(settledWorld, initial(settledWorld), 326), act.service(1207)));
+    const finishLines = planLines({ type: 'finish', walk: 4, end: 354, forced: false }, settled, params, TEST_UI);
+    expect(finishLines.at(-1)).toBe('[preview.finishForGood 1205,1206,1208]');
+    const cannot = cannotText({ code: 'dndNotLifted', room: 1205 }, settled, params, TEST_UI);
+    expect(cannot).toBe('[preview.cannotForGood 1205]');
+    texts.push(...finishLines, cannot);
     // 结算页：两边、三种结论、三种切换、罚时的格子、强制下班、三种记号的提示文字。
     const center = { x: 0, y: 0 };
     const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 }, true);

@@ -76,6 +76,7 @@ export const zhUi: UiText = {
     notKnocked: '还没敲过门',
     stillHung: (clock) => `${clock} 确认仍挂牌`,
     neverConfirmed: '还没确认过有没有摘牌',
+    hungForGood: (clock) => `${clock} 确认仍挂牌，今天不会摘牌了`,
     liftWindow: (from, to) => `请勿打扰房摘牌只在 ${from} 到 ${to} 之间`,
     lifted: '已摘牌',
     mess: (mess, minutes) => `${mess} ${minutes} 分钟`,
@@ -151,7 +152,9 @@ export const zhUi: UiText = {
     forced: (clock) => `${clock} 已过，这是强制下班`,
     finishHung: (rooms, penalty) =>
       `${rooms.join('、')} 还不知道摘牌：不挡收工；收工时已经摘牌却没做的，每间罚 ${penalty} 分钟`,
+    finishForGood: (rooms) => `${rooms.join('、')} 今天不会摘牌了：不挡收工，也不算没做完`,
     cannot: '做不了：',
+    cannotForGood: (room) => `${room} 挂着请勿打扰，今天不会摘牌了`,
     confirm: '确认',
     cancel: '取消',
   },

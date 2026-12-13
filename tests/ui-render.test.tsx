@@ -146,6 +146,21 @@ describe('任务单', () => {
     expect(rowOf(calledHtml, 1201)).toContain(zhUi.taskSheet.departed);
   });
 
+  it('13:59 以后还确认仍挂牌：那一行写今天不会摘牌了，不再写还不知道；照旧在挂牌那一组', () => {
+    // 326 从服务间去 1207（门位 4），329 经过 1205 的门位 3。
+    const late = play(world, waitUntil(world, initial(world), 326), act.service(1207));
+    const html = render(TaskSheet, world, late);
+    expect(factsCellOf(html, 1205)).toBe(
+      `<span class="ts-fact is-hungForGood">${zhUi.taskSheet.hungForGood(toClock(329))}</span>`,
+    );
+    expect(rowOf(html, 1205)).toMatch(/^<tr class="ts-row [^"]*\bin-hung\b/);
+    // 早一分钟（328 经过）还说不准。
+    const early = play(world, waitUntil(world, initial(world), 325), act.service(1207));
+    expect(factsCellOf(render(TaskSheet, world, early), 1205)).toBe(
+      `<span class="ts-fact is-stillHung">${zhUi.taskSheet.stillHung(toClock(328))}</span>`,
+    );
+  });
+
   it('敲门被拒写回来时间，做完写完成时刻和脏乱', () => {
     const refused = play(world, initial(world), act.service(1203));
     const comeBack = observe(world, refused).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
@@ -559,6 +574,14 @@ describe('动作预览', () => {
     expect(zhUi.illegal.dndNotLifted(1203)).toBe('1203 挂着请勿打扰，还不知道摘牌：打给主管问问，或者路过它门口能看到');
   });
 
+  it('预览今天不会摘牌了的请勿打扰房：做不了，原因写今天不会摘牌了，不再叫人打电话或路过去看', () => {
+    // 13:59 挂断的电话确认 1203 仍挂牌。
+    const state = play(world, waitUntil(world, initial(world), 327), act.call());
+    const text = previewTextOf(renderScreen(world, state, act.service(1203)));
+    expect(text).toContain(zhUi.preview.cannot + zhUi.preview.cannotForGood(1203));
+    expect(text).not.toContain(zhUi.illegal.dndNotLifted(1203));
+  });
+
   it('预览不合法的动作：写做不了和原因，确认不能按；没有虚影和路线，目标照样描出来', () => {
     const html = renderScreen(world, initial(world), act.service(1201));
     expect(previewTextOf(html)).toContain(zhUi.preview.cannot + zhUi.illegal.notFlagged(1201));
@@ -634,6 +657,11 @@ describe('动作预览', () => {
     expect(text).toContain(zhUi.preview.finishPlan(toClock(rested.minute + finishWorld.params.shift.returnCartMinutes)));
     expect(text).toContain(zhUi.preview.finishHung(hung, finishWorld.params.penalties.unfinished));
     expect(text.trim().endsWith(zhUi.preview.finishHung(hung, finishWorld.params.penalties.unfinished))).toBe(true);
+    // 13:59 挂断的电话确认了每一间仍挂牌：只写今天不会摘牌了，不再写罚时的那一句。
+    const called = play(finishWorld, waitUntil(finishWorld, rested, 327), act.call());
+    const late = previewTextOf(renderScreen(finishWorld, called, act.finish()));
+    expect(late.trim().endsWith(zhUi.preview.finishForGood(hung))).toBe(true);
+    expect(late).not.toContain(zhUi.preview.finishHung(hung, finishWorld.params.penalties.unfinished));
   });
 
   it('14:30 起还没休息：只有休息能点，房间和房号都不能点，提示写原因', () => {
