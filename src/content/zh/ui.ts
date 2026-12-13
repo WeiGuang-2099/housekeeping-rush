@@ -269,6 +269,7 @@ export const zhUi: UiText = {
     stayover: (refusedMinutes, min, max, linen) =>
       `直接去敲门。客人在就会说几点以后再来，被拒算 ${refusedMinutes} 分钟。打扫 ${min} 到 ${max} 分钟，用 ${linen} 份布草。`,
     dnd: '摘了牌才能进，打电话问，或者路过门口看。摘了牌就当续住房做；收工时还挂着牌，不算没做完。',
+    notesTitle: '须知',
     cleaning: { term: '打扫', text: () => '多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概。' },
     linen: {
       term: '布草',

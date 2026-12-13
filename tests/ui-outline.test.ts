@@ -1,11 +1,11 @@
 /**
- * "怎么玩"里"一班的时间"画什么（src/ui/outline.ts）：三档和 ODD_PARAMS 钉住，任意参数的性质（小旗分行、竖的时间表），
- * 以及打扫的分钟数。
+ * "怎么玩"里"一班的时间"画什么（src/ui/outline.ts）：三档和 ODD_PARAMS 钉住，任意参数的性质（小旗分行、竖的时间表、
+ * 半点的刻度），以及打扫的分钟数。
  */
 
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { PARAMS, type Minute, type Params } from '../src/engine';
+import { PARAMS, SHIFT_START_OF_DAY, type Minute, type Params } from '../src/engine';
 import { cleaningRange, ENTRY_ORDER, FLAG_SPAN, shiftOutline, type EntryKind, type OutlineFlag } from '../src/ui/outline';
 import { hourTicks } from '../src/ui/timelineModel';
 import { ODD_PARAMS } from './helpers/params';
@@ -24,10 +24,11 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
     { at: 510, kinds: ['hardStop'] },
   ];
 
-  it('标准档：轴到 17:00，整点 09:00 到 16:00；休息 10:30 到 14:30，摘牌 11:00 到 14:00；六面旗都在一行；14:00 那一条是贵宾时限加摘牌结束', () => {
+  it('标准档：轴到 17:00，整点 09:00 到 16:00，半点 09:30 到 16:30；休息 10:30 到 14:30，摘牌 11:00 到 14:00；六面旗都在一行；14:00 那一条是贵宾时限加摘牌结束', () => {
     const outline = shiftOutline(PARAMS.standard);
     expect(outline.end).toBe(510);
     expect(outline.hours).toEqual([30, 90, 150, 210, 270, 330, 390, 450]);
+    expect(outline.halves).toEqual([60, 120, 180, 240, 300, 360, 420, 480]);
     expect(outline.rest).toEqual({ from: 120, to: 360 });
     expect(outline.lift).toEqual({ from: 150, to: 330 });
     expect(outline.flags).toEqual([
@@ -57,10 +58,11 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
     expect(outline.entries.find((entry) => entry.at === 300)).toEqual({ at: 300, kinds: ['vip'] });
   });
 
-  it('ODD_PARAMS：时刻都从参数读（轴到 16:30，休息 10:10 到 13:30，贵宾 12:40 和 12:00 的延迟退房隔 40 分钟，分到两行）', () => {
+  it('ODD_PARAMS：时刻都从参数读（轴到 16:30，右端不画半点；休息 10:10 到 13:30，贵宾 12:40 和 12:00 的延迟退房隔 40 分钟，分到两行）', () => {
     const outline = shiftOutline(ODD_PARAMS);
     expect(outline.end).toBe(480);
     expect(outline.hours).toEqual(hourTicks(480));
+    expect(outline.halves).toEqual([60, 120, 180, 240, 300, 360, 420]);
     expect(outline.rest).toEqual({ from: 100, to: 300 });
     expect(outline.lift).toEqual({ from: ODD_PARAMS.dnd.liftFrom, to: ODD_PARAMS.dnd.liftTo });
     expect(outline.flags).toEqual([
@@ -219,6 +221,25 @@ describe('shiftOutline：任意参数的性质', () => {
         expect(outline.hours).toEqual(hourTicks(params.shift.hardStop));
         expect(outline.rest).toEqual({ from: params.shift.breakEarliest, to: params.shift.breakLatest });
         expect(outline.lift).toEqual({ from: params.dnd.liftFrom, to: params.dnd.liftTo });
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it('半点：都在 0 和 end 之间（不含两端），钟面上是 30 分；和整点合起来每 30 分钟一个，第一个不晚于 30，最后一个离 end 不超过 30', () => {
+    fc.assert(
+      fc.property(paramsArb, (params) => {
+        const outline = shiftOutline(params);
+        for (const minute of outline.halves) {
+          expect(minute).toBeGreaterThan(0);
+          expect(minute).toBeLessThan(outline.end);
+          expect((SHIFT_START_OF_DAY + minute) % 60).toBe(30);
+        }
+        const ticks = [...outline.hours, ...outline.halves].sort((a, b) => a - b);
+        expect(ticks.length).toBeGreaterThan(0);
+        for (let index = 1; index < ticks.length; index++) expect((ticks[index] ?? 0) - (ticks[index - 1] ?? 0)).toBe(30);
+        expect(ticks[0]).toBeLessThanOrEqual(30);
+        expect(outline.end - (ticks.at(-1) ?? 0)).toBeLessThanOrEqual(30);
       }),
       { numRuns: 100 },
     );

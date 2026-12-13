@@ -12,6 +12,7 @@
  * 6. "怎么玩"（Guide.tsx，2026-12-13）按自己的宽度排：.guide 是名为 guide 的容器；时间轴默认不显示，竖的时间表默认显示；
  *    只在 @container guide (min-width: AXIS_MIN_WIDTH 像素) 里画时间轴（outline.ts 的 FLAG_SPAN 按这个宽度定），那时竖的
  *    时间表只是看不见（clip-path），不用 display: none 或 visibility: hidden，读屏软件照样读。首页那一句一档的说明用墨色。
+ * 7. "怎么玩"改成一张表以后（2026-12-14）：每行的标题竖着写，别的宽度不改回横排。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -295,5 +296,12 @@ describe('怎么玩：宽的时候画时间轴，窄的时候是竖的时间表'
   it('首页那一句一档的说明不设颜色（墨色）', () => {
     expect(rulesFor('.home-note').length).toBeGreaterThanOrEqual(1);
     for (const rule of rulesFor('.home-note')) expect(rule.declarations.color).toBeUndefined();
+  });
+});
+
+describe('"怎么玩"是一张表', () => {
+  it('每行的标题竖着写，别的宽度不改回横排', () => {
+    expect(topLevel('.guide-row > h2', 'writing-mode')).toBe('vertical-rl');
+    for (const rule of rulesFor('.guide-row > h2')) expect(rule.declarations['writing-mode'] ?? 'vertical-rl').toBe('vertical-rl');
   });
 });

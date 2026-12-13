@@ -597,9 +597,16 @@ describe('复制链接和 App 也从 context 取字', () => {
     for (const picking of [true, false]) {
       const html = renderToStaticMarkup(inTestLanguage(<App landing={{ link: { seed: '小样 1', tier: 'weekend' }, picking }} />));
       expect(chineseIn(html), String(picking)).toEqual([]);
-      for (const marker of ['[title]', '[tier.weekend]', '[home.start]', '[guide.timeTitle]', '[guide.roomsTitle]']) {
-        expect(html, marker).toContain(marker);
-      }
+      const markers = [
+        '[title]',
+        '[tier.weekend]',
+        '[home.start]',
+        '[guide.timeTitle]',
+        '[guide.roomsTitle]',
+        '[guide.notesTitle]',
+        '[floorPlan.legend.locked]',
+      ];
+      for (const marker of markers) expect(html, marker).toContain(marker);
       expect(html.includes('[home.pickTitle]'), String(picking)).toBe(picking);
     }
   });

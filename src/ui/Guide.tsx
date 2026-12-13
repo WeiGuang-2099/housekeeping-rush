@@ -1,15 +1,17 @@
 /**
- * "怎么玩"：首页的主体（HomeScreen.tsx），主界面页头下面也能展开看（ShiftScreen.tsx）。首页的样子是 2026-12-13 用户在三种
- * 样稿里选的"把一班画出来"。只读 params，不拿 View：开工前和班次进行中画出来一样，也不会漏出这一班的隐藏信息。
+ * "怎么玩"：首页的主体（HomeScreen.tsx），主界面页头下面也能展开看（ShiftScreen.tsx）。内容是 2026-12-13 用户在三种样稿里
+ * 选的"把一班画出来"；同一天改成派房单的样子：一张有框线的表，三行，每行左边一格竖着写这一行的标题（一班的时间、三种房间、
+ * 须知），右边是内容。只读 params，不拿 View：开工前和班次进行中画出来一样，也不会漏出这一班的隐藏信息。
  *
- * 1. 一班的时间：画什么由 outline.ts 定。宽的时候画时间轴（轴上面是小旗，下面是可以休息的一段、请勿打扰摘牌的时段和
- *    breakLatest 那条线），窄的时候画竖的时间表。两样都在页面里，index.css 按 Guide 自己的宽度（容器查询）只显示一样：
- *    时间轴只画给眼睛看（aria-hidden），读屏软件读的是竖的时间表，宽的时候它只是看不见（不用 display: none）。
- *    不认识容器查询的浏览器只显示竖的时间表。
+ * 1. 一班的时间：画什么由 outline.ts 定。宽的时候画时间轴，像一把尺子：整点长刻度、半点短刻度；轴上面是小旗，下面是可以
+ *    休息的一段、请勿打扰摘牌的时段（斜线）和 breakLatest 那条线；窄的时候画竖的时间表。两样都在页面里，index.css 按 Guide
+ *    自己的宽度（容器查询）只显示一样：时间轴只画给眼睛看（aria-hidden），读屏软件读的是竖的时间表，宽的时候它只是看不见
+ *    （不用 display: none）。不认识容器查询的浏览器只显示竖的时间表。
  * 2. 三种房间：画成平面图上的方块（同样的类名、大小和排版，常量来自 FloorPlan.tsx 和 floorGeometry.ts），房号取楼层里
- *    最前面的三间，只是样子。类名以 guide-sample 开头，也不带 data-room：主界面里查"每间房一个方块"的地方只认平面图的方块。退房和请勿打扰画成还不能进（虚线加锁），续住画成能去。旁边一句怎么进、打扫几分钟、
- *    用几份布草（format.ts 的 guideRoomText），数字从 params 取。
- * 3. 最后几行其余的规矩（format.ts 的 guideNotes）。
+ *    最前面的三间，只是样子。类名以 guide-sample 开头，也不带 data-room：主界面里查"每间房一个方块"的地方只认平面图的
+ *    方块。退房和请勿打扰画成还不能进（虚线加锁），续住画成能去。旁边一句怎么进、打扫几分钟、用几份布草（format.ts 的
+ *    guideRoomText），数字从 params 取。方块下面一行图例，样子和字同平面图下面的"还不能进"，免得虚线看着像没加载好。
+ * 3. 须知：其余的规矩（format.ts 的 guideNotes）。
  */
 
 import { Fragment } from 'react';
@@ -18,16 +20,19 @@ import { toClock, type Clue, type Minute, type Params, type RoomId, type RoomKin
 import { ICON_INSET, ICON_SIZE, ID_BASELINE, TAG_BASELINE, TEXT_INSET } from './FloorPlan';
 import { ROOM_HEIGHT, ROOM_WIDTH } from './floorGeometry';
 import { entryText, flagText, guideNotes, guideRoomText } from './format';
-import { GLYPH_SIZE, StatusGlyph } from './icons';
+import { GLYPH_SIZE, StatusGlyph, StatusIcon } from './icons';
 import { shiftOutline } from './outline';
 import type { RoomStatus } from './rooms';
 import { percentOf } from './timelineModel';
 
-/** 时间轴竖直方向的布局（像素）：每一行小旗的高度，最下面一行旗和轴的空隙，轴和第一段之间、两段之间的空隙，一段的高度，最下面那句话的高度。 */
-const LANE = 38;
-const AXIS_GAP = 10;
-const BAND_TOP = 14;
-const BAND = 26;
+/**
+ * 时间轴竖直方向的布局（像素）：每一行小旗的高度，最下面一行旗和轴的空隙，轴和第一段之间、两段之间的空隙，一段的高度，
+ * 最下面那句话的高度。轴和第一段之间要让出整点刻度的长度（index.css 的 .ga-hour）。
+ */
+const LANE = 40;
+const AXIS_GAP = 12;
+const BAND_TOP = 18;
+const BAND = 28;
 const BAND_GAP = 6;
 const LABEL_ROW = 22;
 
@@ -61,35 +66,50 @@ export function Guide({ params }: { readonly params: Params }) {
   const t = useText();
   return (
     <div className="guide">
-      <section className="guide-sheet">
+      <section className="guide-row">
         <h2>{t.guide.timeTitle}</h2>
-        <ShiftAxis params={params} />
-        <ShiftList params={params} />
+        <div className="guide-body">
+          <ShiftAxis params={params} />
+          <ShiftList params={params} />
+        </div>
       </section>
 
-      <section className="guide-sheet">
+      <section className="guide-row">
         <h2>{t.guide.roomsTitle}</h2>
-        <ul className="guide-rooms">
-          {sampleRooms(params).map((room) => (
-            <li key={room.kind} className="guide-room" data-kind={room.kind}>
-              <SampleTile room={room} />
-              <p>
-                <b>{t.kind[room.kind]}</b>
-                {guideRoomText(room.kind, params, t)}
-              </p>
-            </li>
-          ))}
-        </ul>
+        <div className="guide-body">
+          <ul className="guide-rooms">
+            {sampleRooms(params).map((room) => (
+              <li key={room.kind} className="guide-room" data-kind={room.kind}>
+                <SampleTile room={room} />
+                <p>
+                  <b>{t.kind[room.kind]}</b>
+                  {guideRoomText(room.kind, params, t)}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="guide-key">
+            <span className="guide-swatch">
+              <StatusIcon status="locked" />
+            </span>
+            {t.floorPlan.legend.locked}
+          </p>
+        </div>
       </section>
 
-      <ul className="guide-notes">
-        {guideNotes(params, t).map((note) => (
-          <li key={note.term}>
-            <b>{note.term}</b>
-            {note.text}
-          </li>
-        ))}
-      </ul>
+      <section className="guide-row">
+        <h2>{t.guide.notesTitle}</h2>
+        <div className="guide-body">
+          <ul className="guide-notes">
+            {guideNotes(params, t).map((note) => (
+              <li key={note.term}>
+                <b>{note.term}</b>
+                {note.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
     </div>
   );
 }
@@ -114,7 +134,7 @@ function ShiftAxis({ params }: { readonly params: Params }) {
           const poleTop = top + LANE - AXIS_GAP;
           return (
             <Fragment key={index}>
-              <div className="ga-pole" style={{ left: at(flag.at), top: poleTop, height: axisY - poleTop }} />
+              <div className="ga-pole" data-kind={flag.kind} style={{ left: at(flag.at), top: poleTop, height: axisY - poleTop }} />
               <div className="ga-flag" data-kind={flag.kind} data-lane={flag.lane} style={{ left: at(flag.at), top }}>
                 <b className="mono">{toClock(flag.at)}</b>
                 {flagText(flag.kind, t)}
@@ -125,14 +145,17 @@ function ShiftAxis({ params }: { readonly params: Params }) {
 
         <div className="ga-axis" style={{ top: axisY }} />
         {outline.hours.map((minute) => (
-          <div key={minute} className="ga-hour" style={{ left: at(minute), top: axisY - 4 }} />
+          <div key={minute} className="ga-hour" style={{ left: at(minute), top: axisY }} />
+        ))}
+        {outline.halves.map((minute) => (
+          <div key={minute} className="ga-half" style={{ left: at(minute), top: axisY }} />
         ))}
 
         <div className="ga-band is-rest" style={{ left: at(outline.rest.from), width: width(outline.rest.from, outline.rest.to), top: restY }}>
           {t.guide.restBand(toClock(outline.rest.from), params.shift.breakMinutes)}
         </div>
         <div className="ga-band is-lift" style={{ left: at(outline.lift.from), width: width(outline.lift.from, outline.lift.to), top: liftY }}>
-          {t.guide.liftBand(toClock(outline.lift.from), toClock(outline.lift.to))}
+          <span>{t.guide.liftBand(toClock(outline.lift.from), toClock(outline.lift.to))}</span>
         </div>
         <div className="ga-latest" style={{ left: at(outline.rest.to), top: latestTop, height: labelY - latestTop }} />
         <div className="ga-latest-label" style={{ left: at(outline.rest.to), top: labelY }}>

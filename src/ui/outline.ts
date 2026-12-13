@@ -2,7 +2,8 @@
  * "怎么玩"里"一班的时间"画什么（src/ui/Guide.tsx，首页和主界面共用）。只读 params，纯函数；时刻都是开工后第几分钟，
  * 组件显示时用 clock.ts 换成钟点，用 timelineModel.ts 的 percentOf 换成位置。
  *
- * 1. 轴从开工（0）画到 hardStop，每个整点一个不带字的小刻度（同主界面的时间轴，timelineModel.ts 的 hourTicks）。
+ * 1. 轴从开工（0）画到 hardStop，每个整点一个不带字的刻度（同主界面的时间轴，timelineModel.ts 的 hourTicks），每个半点
+ *    一个更短的刻度，像一把尺子。
  * 2. 两段，画在轴下面：可以休息的一段（breakEarliest 到 breakLatest），请勿打扰摘牌的时段（dnd.liftFrom 到 dnd.liftTo）。
  *    breakLatest 处另画一条线：还没休息的话，从这里起只能休息。
  * 3. 小旗，画在轴上面：接班（0）、延迟退房的客人走（checkout.lateCheckout.at）、每个贵宾时限（vipDeadlines，按时刻）、
@@ -48,17 +49,21 @@ export const ENTRY_ORDER: readonly EntryKind[] = [
 ];
 
 /**
- * "怎么玩"至少这么宽（像素）才画横的时间轴，窄的时候画竖的时间表：index.css 的 @container guide (min-width: 800px)
+ * "怎么玩"（不算外框）至少这么宽（像素）才画横的时间轴，窄的时候画竖的时间表：index.css 的 @container guide (min-width: 800px)
  * 用的就是它（tests/ui-style.test.ts 查两边一致）。这是画面布局的长度，不是玩法数值。
  */
 export const AXIS_MIN_WIDTH = 800;
 
 /**
  * 同一行里两面旗至少隔这么多分钟，旗上的字才不重叠。这是画面布局的长度，不是玩法数值，所以不放 params。按显示时间轴的
- * 最窄宽度定（Guide 至少 AXIS_MIN_WIDTH 像素宽才画轴）：轴约 690 像素，510 分钟的轴 1 分钟约 1.35 像素；旗上的字最长是
- * 四个汉字，13 像素的字约 52 像素，加上两边的空白约 58 像素；45 分钟约 61 像素，还留几个像素的空隙。
+ * 最窄宽度定（Guide 至少 AXIS_MIN_WIDTH 像素宽才画轴）：减去左边竖写标题那一格（38 像素）和两边的空白（各 18 加 30 像素），
+ * 轴约 666 像素，510 分钟的轴 1 分钟约 1.31 像素；旗上的字最长是四个汉字，14 像素的字约 56 像素；45 分钟约 59 像素，
+ * 两面旗的字之间还留约 3 像素。
  */
 export const FLAG_SPAN: Minute = 45;
+
+/** 半小时：半点的刻度在整点往后这么多分钟。钟面上的长度，不是玩法数值。 */
+const HALF_HOUR: Minute = 30;
 
 export interface OutlineFlag {
   readonly kind: FlagKind;
@@ -83,6 +88,8 @@ export interface ShiftOutline {
   readonly end: Minute;
   /** 0 和 end 之间（不含两端）的整点。 */
   readonly hours: readonly Minute[];
+  /** 0 和 end 之间（不含两端）的半点（几点 30 分）。 */
+  readonly halves: readonly Minute[];
   /** 可以休息的一段：breakEarliest 到 breakLatest。breakLatest 处的那条线就画在 rest.to。 */
   readonly rest: OutlineSpan;
   /** 请勿打扰摘牌的时段。 */
@@ -133,6 +140,10 @@ export function shiftOutline(params: Params): ShiftOutline {
   return {
     end: shift.hardStop,
     hours: hourTicks(shift.hardStop),
+    // 半点再过半小时就是整点：取 (0, end + 30) 里的整点，各减半小时，去掉不大于 0 的。
+    halves: hourTicks(shift.hardStop + HALF_HOUR)
+      .map((minute) => minute - HALF_HOUR)
+      .filter((minute) => minute > 0),
     rest: { from: shift.breakEarliest, to: shift.breakLatest },
     lift: { from: dnd.liftFrom, to: dnd.liftTo },
     flags,

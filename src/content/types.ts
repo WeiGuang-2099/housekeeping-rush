@@ -203,6 +203,8 @@ export interface GuideText {
   readonly departure: (callMinutes: number, lateCheckout: string, min: number, max: number, linen: number) => string;
   readonly stayover: (refusedMinutes: number, min: number, max: number, linen: number) => string;
   readonly dnd: string;
+  /** 其余的规矩那一栏的标题。 */
+  readonly notesTitle: string;
   /** 其余的规矩，按这个顺序排。 */
   readonly cleaning: RuleText<[]>;
   /** capacity 是车上最多几份，restockMinutes 是补一次货几分钟。 */

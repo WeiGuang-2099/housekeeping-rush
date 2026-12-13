@@ -1330,11 +1330,7 @@ body {
   stroke-width: 1.5;
 }
 
-/*
- * 首页（HomeScreen.tsx）和"怎么玩"（Guide.tsx）。首页是开工前的一张纸：游戏名、开场一段话、怎么玩、选难度和开工。
- * "怎么玩"按它自己的宽度排（容器查询）：至少 800 像素宽才画横的时间轴，窄的时候是竖的时间表（outline.ts 的 FLAG_SPAN
- * 按这个宽度定）；不认识容器查询的浏览器只显示竖的时间表。主界面页头下面展开的也是它。
- */
+/* 首页（HomeScreen.tsx）是开工前的一张纸：游戏名、开场一段话、怎么玩、选难度和开工。"怎么玩"的样式在后面。 */
 
 .home {
   max-width: 1000px;
@@ -1494,22 +1490,43 @@ body {
   margin-bottom: 8px;
 }
 
+/*
+ * "怎么玩"（Guide.tsx）：一张有框线的表，三行，左边一格竖着写这一行的标题。按它自己的宽度排（容器查询）：至少 800 像素宽
+ * 才画横的时间轴（outline.ts 的 FLAG_SPAN 按这个宽度定），窄的时候是竖的时间表；不认识容器查询的浏览器只显示竖的时间表。
+ * 首页和主界面页头下面展开的都是它。
+ */
+
 .guide {
   container: guide / inline-size;
-  display: grid;
-  gap: 16px;
-}
-
-.guide-sheet {
-  padding: 14px 20px 16px;
   background: var(--sheet);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1.5px solid var(--ink);
 }
 
-.guide-sheet h2 {
-  margin: 0 0 8px;
-  font-size: 17px;
+.guide-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+}
+
+.guide-row + .guide-row {
+  border-top: 1px solid var(--ink);
+}
+
+/* 标题竖着写，在左边那一格里上下左右居中。 */
+.guide-row > h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 12px 0;
+  border-right: 1px solid var(--ink);
+  font-size: 14px;
+  letter-spacing: 0.25em;
+  writing-mode: vertical-rl;
+}
+
+.guide-body {
+  min-width: 0;
+  padding: 12px 12px 14px;
 }
 
 /* 竖的时间表：窄的时候显示；宽的时候只是看不见，读屏软件照样读它（Guide.tsx 开头第 1 条）。 */
@@ -1522,10 +1539,11 @@ body {
   grid-template-columns: 3.4em minmax(0, 1fr);
   column-gap: 10px;
   padding: 7px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px dashed var(--line);
 }
 
 .gl-entry:first-child {
+  padding-top: 0;
   border-top: 0;
 }
 
@@ -1539,15 +1557,15 @@ body {
   text-wrap: pretty;
 }
 
-/* 横的时间轴：两头留出空白，两端小旗上的字居中时伸得出去。 */
+/* 横的时间轴，像一把尺子：两头留出空白，两端小旗上的字居中时伸得出去。 */
 .guide-axis {
   display: none;
-  padding: 0 32px;
+  padding: 2px 30px 0;
 }
 
 .ga-track {
   position: relative;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ga-track > * {
@@ -1559,25 +1577,35 @@ body {
   right: 0;
   height: 2px;
   margin-top: -1px;
-  background: var(--quiet);
+  background: var(--ink);
 }
 
+/* 刻度从轴往下挂：整点长，半点短。 */
 .ga-hour {
+  width: 1.5px;
+  height: 11px;
+  margin-left: -0.75px;
+  background: var(--ink);
+}
+
+.ga-half {
   width: 1px;
-  height: 8px;
-  background: var(--faint);
+  height: 6px;
+  margin-left: -0.5px;
+  background: var(--ink);
 }
 
 .ga-pole {
-  width: 1px;
-  background: var(--faint);
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--ink);
 }
 
 .ga-flag {
   transform: translateX(-50%);
   padding: 0 3px;
   background: var(--sheet);
-  line-height: 17px;
+  line-height: 18px;
   text-align: center;
   white-space: nowrap;
 }
@@ -1587,11 +1615,23 @@ body {
   font-weight: 600;
 }
 
+/* 目标下班用强调色：旗上的字和杆。 */
+.ga-flag[data-kind='targetFinish'] {
+  color: var(--accent);
+}
+
+.ga-pole[data-kind='targetFinish'] {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+}
+
 .ga-band {
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   overflow: hidden;
-  border-radius: 3px;
+  border: 1px solid var(--ink);
+  font-size: 13.5px;
   line-height: 26px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1601,19 +1641,26 @@ body {
   background: var(--fill);
 }
 
+/* 摘牌的时段画斜线（墨色，24% 不透明），像印出来的阴影线；字垫一块纸色，斜线不穿过字。 */
 .ga-band.is-lift {
-  border: 1.5px dashed var(--faint);
-  line-height: 23px;
+  padding: 0 6px;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(43, 42, 40, 0.24) 5px 6.5px);
+}
+
+.ga-band.is-lift > span {
+  padding: 0 5px;
+  background: var(--sheet);
 }
 
 .ga-latest {
   width: 3px;
-  margin-left: -1px;
+  margin-left: -1.5px;
   background: var(--ink);
 }
 
 .ga-latest-label {
   transform: translateX(-50%);
+  font-size: 13.5px;
   line-height: 22px;
   white-space: nowrap;
 }
@@ -1629,21 +1676,21 @@ body {
 
 .guide-room {
   display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
 
 .guide-tile {
   display: block;
-  width: 92px;
+  width: 88px;
   height: auto;
 }
 
 .guide-room p {
   margin: 0;
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.7;
   text-wrap: pretty;
 }
 
@@ -1652,25 +1699,75 @@ body {
   font-size: 15px;
 }
 
+/* 方块下面的图例：样子同平面图下面的"还不能进"（.fp-swatch 的虚线框加锁），字用墨色。 */
+.guide-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  font-size: 13.5px;
+}
+
+.guide-swatch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 20px;
+  border: 1.5px dashed var(--faint);
+  border-radius: 4px;
+  color: var(--quiet);
+}
+
 .guide-notes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px 28px;
+  column-gap: 28px;
   margin: 0;
-  padding: 0 4px;
+  padding: 0;
   list-style: none;
   font-size: 14px;
   line-height: 1.7;
+}
+
+.guide-notes li {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--line);
   text-wrap: pretty;
 }
 
-.guide-notes b {
-  margin-right: 6px;
+.guide-notes li:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 @container guide (min-width: 640px) {
+  .guide-row {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+
+  .guide-row > h2 {
+    font-size: 15px;
+    letter-spacing: 0.3em;
+  }
+
+  .guide-body {
+    padding: 16px 18px 18px;
+  }
+
   .guide-notes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .guide-notes li:nth-child(2) {
+    padding-top: 0;
+    border-top: 0;
   }
 }
 
@@ -1693,7 +1790,7 @@ body {
 
   .guide-rooms {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
+    gap: 22px;
   }
 
   .guide-room {

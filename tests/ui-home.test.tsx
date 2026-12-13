@@ -1,6 +1,7 @@
 /**
  * 首页（src/ui/HomeScreen.tsx）和"怎么玩"（src/ui/Guide.tsx）画出来的样子：能选难度和不能选的两种首页、三档的说明、
- * 开场那一段、时间轴和竖的时间表、三种房间、其余的规矩，数字都从 params 读（ODD_PARAMS 也跑）；点击这条路；接线。
+ * 开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读（ODD_PARAMS 也跑）；
+ * 点击这条路；接线。
  */
 
 import type { FormEvent } from 'react';
@@ -14,6 +15,7 @@ import { ROOM_HEIGHT, ROOM_WIDTH } from '../src/ui/floorGeometry';
 import { entryText, flagText, guideNotes, guideRoomText, tierNote } from '../src/ui/format';
 import { Guide, sampleRooms } from '../src/ui/Guide';
 import { HomeScreen, TIERS as HOME_TIERS } from '../src/ui/HomeScreen';
+import { StatusIcon } from '../src/ui/icons';
 import { shiftOutline } from '../src/ui/outline';
 import { percentOf } from '../src/ui/timelineModel';
 import { ODD_PARAMS } from './helpers/params';
@@ -159,14 +161,17 @@ describe('首页', () => {
 });
 
 describe('怎么玩（Guide）', () => {
-  it.each(PARAM_SETS)('%s：先是一班的时间，再是三种房间，最后是其余的规矩', (_name, params) => {
+  it.each(PARAM_SETS)('%s：一张三行的表，每行先是标题再是内容：一班的时间、三种房间、须知', (_name, params) => {
     const html = guideHtml(params);
-    expect(html.startsWith(`<div class="guide"><section class="guide-sheet"><h2>${zhUi.guide.timeTitle}</h2><div class="guide-axis" aria-hidden="true">`)).toBe(
-      true,
-    );
-    const rooms = html.indexOf(`<h2>${zhUi.guide.roomsTitle}</h2>`);
+    const row = (title: string): string => `<section class="guide-row"><h2>${title}</h2><div class="guide-body">`;
+    expect(html.startsWith(`<div class="guide">${row(zhUi.guide.timeTitle)}<div class="guide-axis" aria-hidden="true">`)).toBe(true);
+    expect(html.split('<section class="guide-row">').length - 1).toBe(3);
+    const rooms = html.indexOf(row(zhUi.guide.roomsTitle));
     expect(rooms).toBeGreaterThan(html.indexOf('<dl class="guide-list">'));
-    expect(html.indexOf('<ul class="guide-notes">')).toBeGreaterThan(rooms);
+    expect(html.indexOf(`</dl></div></section>${row(zhUi.guide.roomsTitle)}<ul class="guide-rooms">`)).toBeGreaterThan(-1);
+    const notes = html.indexOf(`</section>${row(zhUi.guide.notesTitle)}<ul class="guide-notes">`);
+    expect(notes).toBeGreaterThan(rooms);
+    expect(zhUi.guide.notesTitle).toBe('须知');
   });
 
   it.each(PARAM_SETS)('%s：时间轴的旗照 shiftOutline：种类、行、位置（百分比）、钟点、字，按顺序；行号越大越靠上', (_name, params) => {
@@ -191,16 +196,29 @@ describe('怎么玩（Guide）', () => {
       }
       expect(top).toBeLessThan(axisTop);
     }
-    // 每面旗一根杆，每个整点一个小刻度。
-    expect(html.split('class="ga-pole"').length - 1).toBe(outline.flags.length);
-    expect(html.split('class="ga-hour"').length - 1).toBe(outline.hours.length);
+    // 每面旗一根杆，杆和旗是同一种事（目标下班的杆用强调色）。
+    const poles = [...html.matchAll(/<div class="ga-pole" data-kind="(\w+)" style="left:([^;"]+)%;/g)].map((match) => [
+      match[1],
+      Number(match[2]),
+    ]);
+    expect(poles).toEqual(outline.flags.map((flag) => [flag.kind, percentOf(flag.at, outline.end)]));
+    // 像尺子：每个整点一个长刻度、每个半点一个短刻度，都从轴往下挂（top 就是轴的 top）。
+    const ticks = (name: string): [number, number][] =>
+      [...html.matchAll(new RegExp(`<div class="${name}" style="left:([^;"]+)%;top:(\\d+)px"`, 'g'))].map((match) => [
+        Number(match[1]),
+        Number(match[2]),
+      ]);
+    expect(ticks('ga-hour')).toEqual(outline.hours.map((minute) => [percentOf(minute, outline.end), axisTop]));
+    expect(ticks('ga-half')).toEqual(outline.halves.map((minute) => [percentOf(minute, outline.end), axisTop]));
+    expect(outline.halves.length).toBeGreaterThan(0);
   });
 
   it.each(PARAM_SETS)('%s：两段和 14:30 那条线的字从语言包取，钟点和分钟数从参数读', (_name, params) => {
     const html = guideHtml(params);
     const outline = shiftOutline(params);
     expect(html).toContain(`>${zhUi.guide.restBand(toClock(outline.rest.from), params.shift.breakMinutes)}</div>`);
-    expect(html).toContain(`>${zhUi.guide.liftBand(toClock(outline.lift.from), toClock(outline.lift.to))}</div>`);
+    // 摘牌那一段画斜线，字垫在一个 span 里（index.css 给它纸色的底）。
+    expect(html).toContain(`><span>${zhUi.guide.liftBand(toClock(outline.lift.from), toClock(outline.lift.to))}</span></div>`);
     expect(html).toContain(`<span class="mono">${toClock(outline.rest.to)}</span> ${zhUi.guide.breakLatest}</div>`);
   });
 
@@ -217,7 +235,8 @@ describe('怎么玩（Guide）', () => {
       )
       .join('');
     expect(list).toBe(expected);
-    expect(html.split('aria-hidden="true"').length - 1).toBe(1 + 3);
+    // 读屏软件跳过的只有时间轴、三个方块和图例里的锁。
+    expect(html.split('aria-hidden="true"').length - 1).toBe(1 + 3 + 1);
   });
 
   it('旗上的字钉住中文（标准档）；休息的分钟数从参数读（ODD_PARAMS 休息 20 分钟）', () => {
@@ -278,6 +297,13 @@ describe('怎么玩（Guide）', () => {
     expect(html).not.toMatch(/<g class="fp-room /);
   });
 
+  it.each(PARAM_SETS)('%s：方块下面紧跟一行图例：虚线框里一把锁，字和平面图图例的"还不能进"相同', (_name, params) => {
+    const html = guideHtml(params);
+    const lock = renderToStaticMarkup(<StatusIcon status="locked" />);
+    expect(html).toContain(`</li></ul><p class="guide-key"><span class="guide-swatch">${lock}</span>${zhUi.floorPlan.legend.locked}</p></div></section>`);
+    expect(html.split('class="guide-key"').length - 1).toBe(1);
+  });
+
   it('三种房间的那几句钉住中文（标准档）；ODD_PARAMS 的分钟数和份数都换了', () => {
     expect(guideRoomText('departure', PARAMS.standard, zhUi)).toBe(
       '打给主管，说退了才能进，一通电话 2 分钟。写着延迟退房的，客人 12:00 才走，过了点也要问。打扫 24 到 48 分钟，用 2 份布草。',
@@ -292,13 +318,17 @@ describe('怎么玩（Guide）', () => {
     expect(guideRoomText('stayover', ODD_PARAMS, zhUi)).toBe(zhUi.guide.stayover(2, 15, 30, 2));
   });
 
-  it.each(PARAM_SETS)('%s：其余的规矩六行，照 guideNotes 的顺序：打扫、布草、走路、服务间、成绩、操作', (_name, params) => {
+  it.each(PARAM_SETS)('%s：须知六行，照 guideNotes 的顺序：打扫、布草、走路、服务间、成绩、操作；是表的最后一行', (_name, params) => {
     const notes = guideNotes(params, zhUi);
     expect(notes.map((note) => note.term)).toEqual(['打扫', '布草', '走路', '服务间', '成绩', '操作']);
     const html = guideHtml(params);
-    expect(html.endsWith(`<ul class="guide-notes">${notes.map((note) => `<li><b>${note.term}</b>${note.text}</li>`).join('')}</ul></div>`)).toBe(
-      true,
-    );
+    expect(
+      html.endsWith(
+        `<section class="guide-row"><h2>${zhUi.guide.notesTitle}</h2><div class="guide-body"><ul class="guide-notes">${notes
+          .map((note) => `<li><b>${note.term}</b>${note.text}</li>`)
+          .join('')}</ul></div></section></div>`,
+      ),
+    ).toBe(true);
   });
 
   it('其余的规矩：数字从参数读（ODD_PARAMS 车上 7 份、补货 4 分钟、电梯 3 分钟、服务间在 5 楼、罚 35 和 50 分钟）', () => {
