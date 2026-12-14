@@ -40,9 +40,10 @@
  *    App 传进来的回调，结算页自己不导入它。
  * 9. 策略只经结算的数据模块进界面：从 src/ui、src/content、src/App.tsx 和 src/main.tsx 的每个文件出发，沿 src 里的相对导入
  *    传递地走（经过引擎、模拟器这些别的目录也算），每一条从 src/policies 以外指进 src/policies 的导入（看不出模块名的动态导入
- *    也记下），合起来正好是 src/ui/settlement.ts 的一条 '../policies/novice'：界面里只有它导入策略，只导入新手，在班次结束以后
- *    经 runShift 跑（settlement.ts 开头）。传递地走，是因为间接的也算：界面导入 src/sim/run.ts 的 runGhost，就经它把新手和全知
- *    都拉进来了。只按模块路径查，不查导入子句：novice.ts 只导出 novice。全知和老手到阶段 2 进结算时再改这一条。
+ *    也记下），合起来正好是 src/ui/settlement.ts 的两条，'../policies/novice' 和 '../policies/oracle'：界面里只有它导入策略，
+ *    导入新手和全知，都在班次结束以后跑（settlement.ts 开头；全知是关口以后的第 2 批加的，2026-12-14）。传递地走，是因为
+ *    间接的也算：界面导入 src/sim/run.ts 的 runGhost，就经它把新手和全知都拉进来了。只按模块路径查，不查导入子句。
+ *    老手到阶段 2 进结算时再改这一条。
  * 10. 界面不依赖批量模拟器：src/ui、src/content、src/App.tsx 和 src/main.tsx 都不导入 src/sim（settlement.ts 开头写的
  *    "不从 src/sim 导入"靠这一条）。引擎和策略本来就不导入 src/sim（tests/engine-purity.test.ts），所以只查直接的导入。
  *
@@ -175,6 +176,9 @@ const WORLD_NAMES: readonly string[] = [
   // 按整个单词、分大小写比，Settlement、SettlementData、settlementProps 这些名字不会被当成 settle。
   'settle',
   'settlementProps',
+  // 事后看：拿 World 和 State 沿你的日志搜计划（关口以后的第 2 批）。App 从 ./ui/shift 导入 hindsightProps；类型 Hindsight 不算。
+  'hindsight',
+  'hindsightProps',
 ];
 const WHOLE_MODULE = '整体导入';
 const DYNAMIC_LOAD = '动态导入';
@@ -564,8 +568,11 @@ describe('只有入口能导入 address.ts', () => {
 describe('策略只经结算的数据模块进界面', () => {
   const entries = Object.keys({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES });
 
-  it('从界面、语言包和入口出发沿导入传递地走，指进 src/policies 的导入正好是 settlement.ts 的一条 ../policies/novice', () => {
-    expect(policyEdges(entries, SRC_SOURCES).edges).toEqual([['../src/ui/settlement.ts', '../src/policies/novice']]);
+  it('从界面、语言包和入口出发沿导入传递地走，指进 src/policies 的导入正好是 settlement.ts 的两条：新手和全知', () => {
+    expect(policyEdges(entries, SRC_SOURCES).edges).toEqual([
+      ['../src/ui/settlement.ts', '../src/policies/novice'],
+      ['../src/ui/settlement.ts', '../src/policies/oracle'],
+    ]);
   });
 
   it('确实传递地走了：从 App.tsx 和 main.tsx 走到了结算的数据和引擎的文件；src 下的全部源码都读到了', () => {
@@ -573,7 +580,10 @@ describe('策略只经结算的数据模块进界面', () => {
     expect([...fromRoot.reached]).toEqual(
       expect.arrayContaining(['../src/ui/shift.ts', '../src/ui/settlement.ts', '../src/engine/index.ts', '../src/engine/drive.ts']),
     );
-    expect(fromRoot.edges).toEqual([['../src/ui/settlement.ts', '../src/policies/novice']]);
+    expect(fromRoot.edges).toEqual([
+      ['../src/ui/settlement.ts', '../src/policies/novice'],
+      ['../src/ui/settlement.ts', '../src/policies/oracle'],
+    ]);
     expect(policyEdges(['../src/main.tsx'], SRC_SOURCES).reached).toContain('../src/ui/settlement.ts');
     expect(Object.keys(SRC_SOURCES)).toEqual(
       expect.arrayContaining(['../src/sim/run.ts', '../src/policies/novice.ts', '../src/policies/oracle.ts', '../src/engine/score.ts']),

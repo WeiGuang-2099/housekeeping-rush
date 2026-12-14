@@ -8,26 +8,41 @@
  *    收工时还挂着请勿打扰、不算没做完的房间（hungAtQuit）：摘牌时刻和收工时刻的边界两侧，自己收工和强制下班各一组。
  * 4. 早、晚、一样三种结论和边界；成绩表要列的罚时。
  * 5. 纯函数：深度冻结的 world 和 state 照样算，同样的输入结果相同，不修改传入的对象；房间对不上时抛 score 的报错。
+ * 6. 全知（关口以后的第 2 批）：全知的成绩单就是从开工照 oraclePlan(world, initial(world)) 的计划用 apply 做一班的成绩单
+ *    （和你照这份计划做时你的那一份完全相同：成绩、罚在哪几间、还挂着的、强制下班、日志）；遗憾值是你减全知，可以是负数
+ *    （beatOracleGame）；全知不晚于新手；全知那一半不取决于你怎么玩；进行中先抛结算的报错，不搜计划。
+ * 7. 房里多乱：受控世界上算准间数、实际和期望（整班不摘牌的请勿打扰房不算，会摘牌的按续住房算，不管你做没做；
+ *    权重加起来不是 1 时按和归一；ODD_PARAMS 下打扫分钟从参数读）；只由世界定。
  *
  * 局面在 tests/helpers/settlement.ts。预期的成绩从 score 和 runShift 算，不写死新手的数；你的数照局面的说明写。
+ * 全知的数从 oraclePlan 算，只有局面说明里讲了全知怎么走的（beatOracleGame）才写出来。
  */
 
 import { describe, expect, it } from 'vitest';
-import { initial, runShift, score, type RoomId, type State, type World } from '../src/engine';
+import { initial, PARAMS, runShift, score, type Params, type RoomId, type State, type World } from '../src/engine';
+import { oraclePlan } from '../src/policies/oracle';
 import { penaltyRows, PENALTY_KINDS, settle, verdictOf, type Settlement } from '../src/ui/settlement';
 import { act, errorOf, last, play, waitUntil, withRush } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
-import { deepFreeze } from './helpers/play';
+import { at, deepFreeze } from './helpers/play';
 import {
+  beatOracleGame,
   behindGame,
+  busyGame,
   cleanGame,
   cutGame,
   dndGame,
   evenGame,
+  followPlanGame,
   forcedGame,
+  gainThenLoseGame,
+  idleBetweenRoomsGame,
+  idleGame,
   leadGame,
+  loseThenGainGame,
   NOVICE_GHOST,
   refusedGame,
+  type Game,
 } from './helpers/settlement';
 import { controlledWorld, departure, dnd, stayover } from './helpers/world';
 
@@ -239,7 +254,7 @@ describe('结论和成绩表的行', () => {
     expect(verdictOf(-37)).toStrictEqual({ code: 'behind', minutes: 37 });
   });
 
-  it('penaltyRows：两边任一边罚过的类，按贵宾、催房、没做完的顺序；只有新手罚过的也列', () => {
+  it('penaltyRows：你、新手、全知任一边罚过的类，按贵宾、催房、没做完的顺序；只有新手或只有全知罚过的也列', () => {
     const card = (rooms: Partial<Settlement['you']['penaltyRooms']>): Settlement['you'] => ({
       score: score(leadGame().world, leadGame().state),
       penaltyRooms: { ...NO_ROOMS, ...rooms },
@@ -247,9 +262,17 @@ describe('结论和成绩表的行', () => {
       forced: false,
       log: [],
     });
-    const settlement = (you: Settlement['you'], novice: Settlement['you']): Settlement => ({ you, novice, lead: 0 });
+    const settlement = (you: Settlement['you'], novice: Settlement['you'], oracle = card({})): Settlement => ({
+      you,
+      novice,
+      oracle,
+      lead: 0,
+      regret: 0,
+      mess: { rooms: 0, actual: 0, expected: 0 },
+    });
     expect(penaltyRows(settlement(card({ unfinished: [1201] }), card({ vipLate: [1307] })))).toEqual(['vipLate', 'unfinished']);
     expect(penaltyRows(settlement(card({}), card({ rushLate: [1201] })))).toEqual(['rushLate']);
+    expect(penaltyRows(settlement(card({}), card({}), card({ unfinished: [1201] })))).toEqual(['unfinished']);
     expect(penaltyRows(settlement(card({}), card({})))).toEqual([]);
   });
 });
@@ -284,5 +307,171 @@ describe('房间对不上', () => {
     const { world } = leadGame();
     const mismatched: State = odd.state;
     expect(errorOf(() => settle(world, mismatched))).toBe('score: state 和 world 的房间对不上');
+  });
+});
+
+/** 第 6 条用的局面：标准档和 ODD_PARAMS，你比全知早、晚、一样的都有。 */
+function oracleGames(): readonly (readonly [string, Game])[] {
+  return [
+    ['leadGame', leadGame()],
+    ['dndGame', dndGame()],
+    ['cutGame', cutGame()],
+    ['forcedGame（ODD_PARAMS）', forcedGame()],
+    ['refusedGame', refusedGame()],
+    ['beatOracleGame', beatOracleGame()],
+    ['loseThenGainGame', loseThenGainGame()],
+  ];
+}
+
+describe('全知的成绩单：从开工照 oraclePlan 的计划用 apply 做一班', () => {
+  it('七个局面：全知的成绩单和你照这份计划做时你的那一份完全相同（成绩、罚在哪几间、还挂着的、强制下班、日志）', () => {
+    for (const [name, { world, state }] of oracleGames()) {
+      const followed = followPlanGame(world).state;
+      expect(settle(world, state).oracle, name).toStrictEqual(settle(world, followed).you);
+    }
+  });
+
+  it('全知的等效下班时间就是计划给出的；日志里的动作就是计划的动作，一个不差', () => {
+    for (const [name, { world, state }] of oracleGames()) {
+      const plan = oraclePlan(world, initial(world));
+      const { oracle } = settle(world, state);
+      expect(oracle.score.equivalentFinish, name).toBe(plan.equivalentFinish);
+      expect(oracle.log.map((entry) => entry.action), name).toStrictEqual([...plan.actions]);
+    }
+  });
+
+  it('beatOracleGame：你 239，全知 243，遗憾值是 -4（全知是近似的，不敲会被拒的门）；新手比全知晚', () => {
+    const { world, state } = beatOracleGame();
+    const result = settle(world, state);
+    expect(result.you.score.equivalentFinish).toBe(239);
+    expect(result.oracle.score.equivalentFinish).toBe(243);
+    expect(result.regret).toBe(-4);
+    expect(result.oracle.penaltyRooms).toStrictEqual(NO_ROOMS);
+    expect(result.novice.score.equivalentFinish).toBeGreaterThan(243);
+  });
+
+  it('遗憾值是你的等效下班时间减全知的：照计划做是 0，refusedGame 2，dndGame 95，loseThenGainGame 26，forcedGame（ODD_PARAMS）495', () => {
+    const cases: readonly (readonly [Game, number])[] = [
+      [followPlanGame(leadGame().world), 0],
+      [refusedGame(), 2],
+      [dndGame(), 95],
+      [loseThenGainGame(), 26],
+      [forcedGame(), 495],
+    ];
+    for (const [{ world, state }, regret] of cases) {
+      const result = settle(world, state);
+      expect(result.regret).toBe(regret);
+      expect(result.regret).toBe(result.you.score.equivalentFinish - result.oracle.score.equivalentFinish);
+    }
+  });
+
+  it('全知不晚于新手（十二个局面，标准档和 ODD_PARAMS）', () => {
+    const games = [
+      ...oracleGames().map(([, game]) => game),
+      evenGame(),
+      behindGame(),
+      cleanGame(),
+      busyGame(),
+      idleBetweenRoomsGame(),
+      gainThenLoseGame(),
+    ];
+    for (const { world, state } of games) {
+      const result = settle(world, state);
+      expect(result.oracle.score.equivalentFinish).toBeLessThanOrEqual(result.novice.score.equivalentFinish);
+    }
+  });
+
+  it('全知那一半不取决于你怎么玩：同一个世界上 leadGame、evenGame、behindGame、照计划做的全知成绩单 JSON 相同', () => {
+    const { world } = leadGame();
+    const halves = new Set(
+      [leadGame(), evenGame(), behindGame(), followPlanGame(world)].map(({ world: w, state }) => JSON.stringify(settle(w, state).oracle)),
+    );
+    expect(halves.size).toBe(1);
+  });
+
+  it('先查结束：束宽改成 0、一搜计划就抛错的世界上，进行中抛的仍是结算的那一句（不搜计划）；结束以后才抛全知的报错', () => {
+    const { world, state } = cleanGame();
+    const broken: World = { ...world, params: { ...world.params, oracle: { beamWidth: 0 } } };
+    expect(errorOf(() => oraclePlan(broken, initial(broken)))).toContain('束宽');
+    expect(errorOf(() => settle(broken, initial(broken)))).toBe('结算：班次还没结束，收工还车以后才有结算');
+    expect(errorOf(() => settle(broken, state))).toContain('束宽');
+  });
+
+  it('深度冻结的 world 和 state 照样算，全知、遗憾值和房里多乱都和没冻结时相同（ODD_PARAMS 和 beatOracleGame）', () => {
+    for (const make of [forcedGame, beatOracleGame]) {
+      const plain = make();
+      const expected = settle(plain.world, plain.state);
+      const frozen = make();
+      const result = settle(deepFreeze(frozen.world), deepFreeze(frozen.state));
+      expect(result.oracle).toStrictEqual(expected.oracle);
+      expect(result.regret).toBe(expected.regret);
+      expect(result.mess).toStrictEqual(expected.mess);
+      expect(settle(plain.world, plain.state)).toStrictEqual(expected);
+    }
+  });
+});
+
+/** 浮点误差以内相等（期望是几个小数相加）。 */
+function expectMess(settlement: Settlement, rooms: number, actual: number, expected: number): void {
+  expect(settlement.mess.rooms).toBe(rooms);
+  expect(settlement.mess.actual).toBe(actual);
+  expect(settlement.mess.expected).toBeCloseTo(expected, 9);
+}
+
+/** 标准档换了两种线索的脏乱权重、加起来不是 1：商务续住 2:1:1（和 4），住一晚退房 0.1:0.1:0.2（和 0.4）。 */
+const SKEWED: Params = {
+  ...PARAMS.standard,
+  stayClues: {
+    ...PARAMS.standard.stayClues,
+    business: { ...PARAMS.standard.stayClues.business, mess: { tidy: 2, normal: 1, disaster: 1 } },
+  },
+  departureClues: {
+    ...PARAMS.standard.departureClues,
+    oneNight: { ...PARAMS.standard.departureClues.oneNight, mess: { tidy: 0.1, normal: 0.1, disaster: 0.2 } },
+  },
+};
+
+describe('房里多乱', () => {
+  it('只算能做的房间：整班不摘牌的请勿打扰房不算，会摘牌的按续住房算（你一间没做也算）；实际按真相的档位，期望按线索的分布', () => {
+    // 标准档：退房房 24、30、48 分钟，续住房和请勿打扰房 12、15、24 分钟（整洁、普通、灾难）。
+    // 1201 聚会或家庭的退房房，灾难：实际 48，期望 0.05 × 24 + 0.35 × 30 + 0.6 × 48 = 40.5。
+    // 1202 家庭的续住房，整洁：实际 12，期望 0.1 × 12 + 0.4 × 15 + 0.5 × 24 = 19.2。
+    // 1203 游客的请勿打扰房，200 摘牌，普通：实际 15，期望 0.25 × 12 + 0.5 × 15 + 0.25 × 24 = 16.5。
+    // 1204 长住的请勿打扰房，整班不摘牌，灾难：不算；没写到的 11 间也是整班不摘牌的请勿打扰房，不算。
+    const world = controlledWorld({
+      1201: departure({ clue: 'partyOrFamily', mess: 'disaster' }),
+      1202: stayover({ clue: 'family', mess: 'tidy' }),
+      1203: dnd({ clue: 'tourist', dndLiftsAt: 200 }),
+      1204: dnd({ clue: 'longStay', mess: 'disaster' }),
+    });
+    const { state } = idleGame(world);
+    expectMess(settle(world, state), 3, 75, 76.2);
+  });
+
+  it('leadGame：1201 商务的续住房、1307 住一晚的退房房，都是普通：2 间，实际 15 + 30，期望 14.4 + 29.4', () => {
+    const { world, state } = leadGame();
+    expectMess(settle(world, state), 2, 45, 43.8);
+  });
+
+  it('dndGame：200 摘牌的 1207（商务，普通）按续住房算：2 间，实际 15 + 15，期望 14.4 + 14.4', () => {
+    const { world, state } = dndGame();
+    expectMess(settle(world, state), 2, 30, 28.8);
+  });
+
+  it('权重加起来不是 1 时按和归一：商务续住（普通）期望 (2 × 12 + 15 + 24) / 4，住一晚退房（灾难）期望 (0.1 × 24 + 0.1 × 30 + 0.2 × 48) / 0.4', () => {
+    const world = controlledWorld({ 1201: stayover(), 1307: departure({ mess: 'disaster' }) }, { params: SKEWED });
+    const { state } = idleGame(world);
+    expectMess(settle(world, state), 2, 15 + 48, 15.75 + 37.5);
+  });
+
+  it('ODD_PARAMS（forcedGame）：打扫分钟从参数读，退房房 30、50、60，续住房 15、25、30：2 间，实际 50 + 25，期望 43 + 20.5', () => {
+    const { world, state } = forcedGame();
+    expectMess(settle(world, state), 2, 75, 63.5);
+  });
+
+  it('只由世界定，和你怎么做无关：同一个世界上 leadGame、evenGame、behindGame、什么也不做的一班，房里多乱相同', () => {
+    const { world } = leadGame();
+    const all = [leadGame(), evenGame(), behindGame(), idleGame(world)].map(({ world: w, state }) => settle(w, state).mess);
+    for (const mess of all) expect(mess).toStrictEqual(at(all, 0));
   });
 });

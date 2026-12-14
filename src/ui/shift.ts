@@ -4,8 +4,9 @@
  *
  * 1. src/ui 里拿 World 和 State 的只有这个文件和 settlement.ts。班次进行中，界面经 screenProps 只拿到 observe 的结果
  *    （View）、world.params 和正在预览的动作：主界面和四个部件的属性里没有 World 和 State。首页经 homeProps 只拿到 params 和能不能选难度。班次结束以后，结算页经
- *    settlementProps 拿结算数据（settlement.ts 的 settle：你和新手的成绩单）和 params，也拿不到 World 和 State。
- *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps 这些名字，
+ *    settlementProps 拿结算数据（settlement.ts 的 settle：你、新手和全知的成绩单）和 params，App 画完结算页以后再经
+ *    hindsightProps 拿事后看（settlement.ts 的 hindsight），也拿不到 World 和 State。
+ *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps、hindsight、hindsightProps 这些名字，
  *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
  *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、再玩这一局和换一局），不进 screenProps，
  *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。
@@ -54,7 +55,7 @@ import {
   type World,
 } from '../engine';
 import type { ShiftLink } from './link';
-import { settle, type Settlement } from './settlement';
+import { hindsight, settle, type Hindsight, type Settlement } from './settlement';
 
 /** 现在显示哪一屏：班次主界面，或者班次结束以后的结算页。 */
 export type ShiftPage = 'home' | 'shift' | 'settlement';
@@ -94,13 +95,13 @@ export interface ScreenData extends ScreenProps {
   readonly selected: Action | null;
 }
 
-/** 班次结束以后结算页拿到的全部：两边的成绩单和公开的参数。 */
 /** 首页拿的：这一班的参数，和能不能选难度。 */
 export interface HomeData {
   readonly params: Params;
   readonly picking: boolean;
 }
 
+/** 班次结束以后结算页一画出来就拿到的：你、新手、全知三边的成绩单和公开的参数。事后看另由 hindsightProps 给，画完以后再算。 */
 export interface SettlementData {
   readonly settlement: Settlement;
   readonly params: Params;
@@ -169,11 +170,19 @@ export function screenProps(model: ShiftModel): ScreenData {
 }
 
 /**
- * 班次结束以后结算页能拿到的全部：settle 算出的两边的成绩单和 world.params，不给 World、State 和种子。
- * 班次还没结束时抛错（settle 的报错），这时不跑新手。
+ * 班次结束以后结算页能拿到的全部：settle 算出的你、新手和全知的成绩单和 world.params，不给 World、State 和种子。
+ * 班次还没结束时抛错（settle 的报错），这时不跑新手和全知。
  */
 export function settlementProps(model: ShiftModel): SettlementData {
   return { settlement: settle(model.world, model.state), params: model.world.params };
+}
+
+/**
+ * 班次结束以后的事后看（settlement.ts 的 hindsight）：要搜二十几次计划，App 画完结算页以后再调，结果交给结算页。
+ * 不给 World、State 和种子。班次还没结束时抛错（hindsight 的报错）。
+ */
+export function hindsightProps(model: ShiftModel): Hindsight {
+  return hindsight(model.world, model.state);
 }
 
 /** 这一班的链接（种子和难度档）：只给 App 写网址、复制链接、再玩这一局和换一局用，不进 screenProps 和 settlementProps。 */
