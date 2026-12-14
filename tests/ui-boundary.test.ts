@@ -37,9 +37,9 @@
  *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
- * 8. 只有入口能导入 address.ts：openAddress、watchAddress 和 copyLink 默认读 window，拿得到这一班的种子，所以 src/ui、
- *    src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入。结算页的再玩这一局、换一局和复制链接也是
- *    App 传进来的回调，结算页自己不导入它。
+ * 8. 只有入口能导入 address.ts：openAddress、watchAddress、copyLink 和 copyChallenge 默认读 window，拿得到这一班的种子，
+ *    所以 src/ui、src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入。结算页的再玩这一局、换一局、
+ *    复制链接和复制挑战也是 App 传进来的回调，结算页自己不导入它。
  * 9. 策略只经结算的数据模块进界面：从 src/ui、src/content、src/App.tsx 和 src/main.tsx 的每个文件出发，沿 src 里的相对导入
  *    传递地走（经过引擎、模拟器这些别的目录也算），每一条从 src/policies 以外指进 src/policies 的导入（看不出模块名的动态导入
  *    也记下），合起来正好是 src/ui/settlement.ts 的两条，'../policies/novice' 和 '../policies/oracle'：界面里只有它导入策略，

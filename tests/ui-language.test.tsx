@@ -45,6 +45,7 @@ import { zhUi } from '../src/content/zh/ui';
 import { App, AppView } from '../src/App';
 import { initial, observe, type Action, type State, type World } from '../src/engine';
 import { CopyLinkView, type CopyStatus } from '../src/ui/CopyLink';
+import type { PlayOutcome } from '../src/ui/records';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
 import { RouteMap } from '../src/ui/RouteMap';
@@ -524,19 +525,36 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     ['一类都没罚过', cleanGame()],
   ];
 
-  /** 用测试语言画结算页：结算数据和事后看（null 是还没算好）。 */
-  function screenIn(settlement: Settlement, game: Game, found: Hindsight | 'failed' | null): string {
+  /** 练习的一次：和以前最好的一次比早了，没存进去。 */
+  const PRACTICE: PlayOutcome = {
+    play: 3,
+    result: { finish: 455, lead: 12, regret: 30 },
+    first: { finish: 480, lead: 0, regret: 50 },
+    previousBest: { finish: 461, lead: 6, regret: 36, play: 2 },
+    stale: false,
+    saved: false,
+  };
+
+  /** 用测试语言画结算页：结算数据、事后看（null 是还没算好）和记下的这一次（默认是练习的一次）。 */
+  function screenIn(
+    settlement: Settlement,
+    game: Game,
+    found: Hindsight | 'failed' | null,
+    record: PlayOutcome | null = PRACTICE,
+  ): string {
     return renderToStaticMarkup(
       inTestLanguage(
         <SettlementScreen
           settlement={settlement}
           params={game.world.params}
           hindsight={found}
+          record={record}
           onBack={ignore}
           onReplay={ignore}
           onNewShift={ignore}
           onHome={ignore}
           onCopyLink={copyNothing}
+          onCopyChallenge={copyNothing}
         />,
       ),
     );
@@ -615,6 +633,31 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.tidier 10]',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
+  });
+
+  it('你的记录：练习的几句、第一次、存下了，都没有中文，标记都在；复制挑战的按钮也是', () => {
+    const game = leadGame();
+    const settlement = settle(game.world, game.state);
+    const practice = screenIn(settlement, game, null);
+    expect(chineseIn(practice)).toEqual([]);
+    for (const marker of [
+      '<h2>[records.title]</h2>',
+      '<p>[records.practice 3 16:30]</p>',
+      '<p>[records.newBest 16:11 2 6]</p>',
+      '<p class="st-record-note">[records.notSaved]</p>',
+      'data-copy="challenge">[challenge.copy]</button>',
+      'data-copy="link">[link.copy]</button>',
+    ]) {
+      expect(practice, marker).toContain(marker);
+    }
+    const first: PlayOutcome = { ...PRACTICE, play: 1, first: PRACTICE.result, previousBest: null, stale: false, saved: true };
+    const firstPage = screenIn(settlement, game, null, first);
+    expect(chineseIn(firstPage)).toEqual([]);
+    expect(firstPage).toContain('<p>[records.firstPlay]</p><p class="st-record-note">[records.local]</p>');
+    const stalePage = screenIn(settlement, game, null, { ...first, stale: true });
+    expect(chineseIn(stalePage)).toEqual([]);
+    expect(stalePage).toContain('<p>[records.staleFirst]</p><p class="st-record-note">[records.local]</p>');
+    expect(screenIn(settlement, game, null, null)).not.toContain('[records.title]');
   });
 
   it('事后看算的时候抛了错：没有中文，写没算出来的标记，不再写正在算', () => {
@@ -724,13 +767,18 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
 });
 
 describe('复制链接和 App 也从 context 取字', () => {
-  it('复制链接的三种状态：一个中文字符都没有，按钮和说明的标记都在', () => {
-    const notes: Readonly<Record<CopyStatus, string>> = { idle: '', copied: '[link.copied]', failed: '[link.copyFailed]' };
-    for (const status of ['idle', 'copied', 'failed'] as const) {
-      const html = renderToStaticMarkup(inTestLanguage(<CopyLinkView status={status} onCopy={ignore} />));
-      expect(chineseIn(html), status).toEqual([]);
-      expect(html, status).toContain('[link.copy]');
-      expect(html, status).toContain(`<span class="copy-link-note" role="status">${notes[status]}</span>`);
+  it('复制链接、复制挑战的三种状态：一个中文字符都没有，按钮和说明的标记都在', () => {
+    for (const kind of ['link', 'challenge'] as const) {
+      const notes: Readonly<Record<CopyStatus, string>> = { idle: '', copied: `[${kind}.copied]`, failed: `[${kind}.copyFailed]` };
+      for (const status of ['idle', 'copied', 'failed'] as const) {
+        const html = renderToStaticMarkup(
+          inTestLanguage(<CopyLinkView kinds={['challenge', 'link']} note={{ kind, status }} onCopy={ignore} />),
+        );
+        expect(chineseIn(html), `${kind} ${status}`).toEqual([]);
+        expect(html, status).toContain('[link.copy]');
+        expect(html, status).toContain('[challenge.copy]');
+        expect(html, status).toContain(`<span class="copy-link-note" role="status">${notes[status]}</span>`);
+      }
     }
   });
 
@@ -856,10 +904,10 @@ function providerWiringProblems(source: string): string[] {
 }
 
 describe('入口的接线', () => {
-  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性在 tests/ui-app.test.tsx 查）', () => {
-    expect(stripComments(mainSource)).toMatch(
-      /<LanguageProvider\s+store=\{\s*browserStore\(\)\s*\}\s*>\s*<App\b[^<>]*\/>\s*<\/LanguageProvider>/,
-    );
+  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore() 取的那一个（App 的属性在 tests/ui-app.test.tsx 查）', () => {
+    const code = stripComments(mainSource);
+    expect(code).toMatch(/\bconst\s+store\s*=\s*browserStore\(\)\s*;/);
+    expect(code).toMatch(/<LanguageProvider\s+store=\{\s*store\s*\}\s*>\s*<App\b[^<>]*\/>\s*<\/LanguageProvider>/);
   });
 
   it('LanguageProvider 的接线：开局读存储；切换走 languageState、交给它 useState 的 setter，当前语言变了就换 context 的值；<html lang> 跟着；渲染时不写存储', () => {

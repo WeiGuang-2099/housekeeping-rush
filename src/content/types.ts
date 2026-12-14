@@ -58,8 +58,10 @@ export interface UiText {
   readonly preview: PreviewText;
   readonly illegal: IllegalText;
   readonly link: LinkText;
+  readonly challenge: ChallengeText;
   readonly shortcuts: ShortcutsText;
   readonly settlement: SettlementText;
+  readonly records: RecordsText;
   readonly home: HomeText;
   readonly guide: GuideText;
   /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
@@ -73,6 +75,19 @@ export interface LinkText {
   /** 按钮旁边那一行：复制成功、复制失败。平常是空的，不用文字。 */
   readonly copied: string;
   readonly copyFailed: string;
+}
+
+/**
+ * 结算页的复制挑战（docs/DESIGN.md 技术架构的"本机成绩"）：按钮的字和复制以后那一行提示同 link（和复制链接共用那一行，
+ * 后点的那个说了算），再加复制出去的那段话。
+ */
+export interface ChallengeText extends LinkText {
+  /**
+   * 复制出去的一段话加链接。tier 是档名；finish 是你的等效下班时间（钟点）；novice、oracle 是和新手、全知比的半句，由界面
+   * 拼好（同结算页的"比新手早 12 分钟""离全知还差 30 分钟"）；play 是这是你第几次玩完这一班，大于 1 是练习，要写明；
+   * href 是这一班的链接（只带 seed 和 tier），放在最后。
+   */
+  readonly text: (tier: string, finish: string, novice: string, oracle: string, play: number, href: string) => string;
 }
 
 /** 键盘的快捷键（src/ui/shortcuts.ts）：正在预览时 Enter 确认、Esc 取消。写在动作栏确认、取消按钮的提示文字（title）里。 */
@@ -226,6 +241,39 @@ export interface SettlementText {
   readonly replay: string;
   readonly newShift: string;
   readonly home: string;
+}
+
+/**
+ * 本机成绩（docs/DESIGN.md 技术架构的"本机成绩"，src/ui/records.ts）：结算页"你的记录"那一块，和首页的上次成绩。
+ * 钟点由界面用 clock.ts 换好再传进来；play、plays 是第几次、玩完了几次，minutes 是正的分钟数。
+ */
+export interface RecordsText {
+  /** 结算页那一块的标题。 */
+  readonly title: string;
+  /** 第一次玩完这一班：这次算数，再玩算练习。 */
+  readonly firstPlay: string;
+  /** 第一次玩完，但以前在旧版本（规则、参数或生成改过以前）玩过这一班：那时的成绩不拿来比，这次算数，再玩算练习。 */
+  readonly staleFirst: string;
+  /** 第 play 次玩完（大于 1）：算练习；算数的第一次，等效下班时间 first。 */
+  readonly practice: (play: number, first: string) => string;
+  /**
+   * 练习时和这一次以前最好的一次（best 是它的等效下班时间，bestPlay 是第几次）比：比它早 minutes 分钟，是新的最好；
+   * 一样；比它晚 minutes 分钟。
+   */
+  readonly newBest: (best: string, bestPlay: number, minutes: number) => string;
+  readonly tieBest: (best: string, bestPlay: number) => string;
+  readonly belowBest: (best: string, bestPlay: number, minutes: number) => string;
+  /** 最后一句：成绩只存在这个浏览器里；这次没能存下（没有存储、读不出、写不进）。首页也用 local。 */
+  readonly local: string;
+  readonly notSaved: string;
+  /**
+   * 首页的上次成绩。这一班你玩过：plays 次，第一次的等效下班时间 first，最好的 best（plays 为 1 时和 first 相同，不用写）；
+   * 只在旧版本玩过这一班：那时的成绩不拿来比，不写；没玩过这一班：上次玩完的那一班是 tier 档，等效下班时间 finish，
+   * novice、oracle 同 ChallengeText 的那两个半句。
+   */
+  readonly homeShift: (plays: number, first: string, best: string) => string;
+  readonly homeStale: string;
+  readonly homeLast: (tier: string, finish: string, novice: string, oracle: string) => string;
 }
 
 /**

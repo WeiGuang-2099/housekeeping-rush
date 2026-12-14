@@ -4,11 +4,13 @@
  * 是关口以后的第 2 批提前加的（2026-12-14），星级和老手等阶段 2。
  *
  * 1. 属性只有结算数据和 params（shift.ts 的 SettlementData，由 settlementProps 给出）、事后看（hindsight，App 画完结算页
- *    以后才算好，之前是 null，算的时候抛了错是 'failed'），加上五个回调：回到班次、再玩这一局、换一局、回首页（在那里换难度）、复制链接。拿不到
- *    World、State 和种子，复制的是什么、换成哪一班都由 App 决定。结算页揭晓真相是允许的（新手和全知的路线、它们在哪被拒、
- *    收工时你不知道的摘牌）。
+ *    以后才算好，之前是 null，算的时候抛了错是 'failed'）、本机成绩记下的这一次（record，records.ts 的 PlayOutcome，
+ *    App 在画到屏幕上以前记好，之前是 null），加上六个回调：回到班次、再玩这一局、换一局、回首页（在那里换难度）、
+ *    复制链接、复制挑战。拿不到 World、State 和种子，复制的是什么、换成哪一班都由 App 决定。结算页揭晓真相是允许的
+ *    （新手和全知的路线、它们在哪被拒、收工时你不知道的摘牌）。
  * 2. 从上到下，也是 DOM 的顺序和 Tab 的顺序：页头（游戏名、难度档、"结算"、回到班次）；结论（图标加一句和新手比的早晚，
- *    下面是三边的等效下班时间、遗憾值、等效下班时间怎么算、新手是谁、全知是谁）；成绩表、表下说明、事后看和四个按钮；
+ *    下面是三边的等效下班时间、遗憾值、等效下班时间怎么算、新手是谁、全知是谁）；成绩表、表下说明、事后看、你的记录和
+ *    五个按钮（再玩这一局、换一局、回首页、复制挑战、复制链接，后两个共用一行提示）；
  *    轨迹图（对手切换、显示切换、图）。宽屏上轨迹图在左、成绩表那一栏在右（index.css 的 grid-template-areas），窄屏一列，
  *    照 DOM 的顺序排。
  * 3. 结论前面一个图标（icons.tsx 的 VerdictIcon），不用颜色表示好坏。结论的 h2 挂上以后取得焦点（tabIndex 为 -1），
@@ -27,15 +29,19 @@
  *    按 rival、shown 画；这里只把状态接上（渲染测试才测得到各种组合）。换对手不改显示哪几条：只看对手时换了对手，
  *    看的就是新的对手。
  * 7. 强调色在这一页只给对手的线（设计里对手的线用强调色，新手和全知一样），按钮和切换不用强调色（index.css）。
+ * 8. 你的记录（关口以后的第 3 批，RecordBlock）：这是第几次玩完这一班、算数还是练习、和以前最好的一次比、旧版本的成绩
+ *    不拿来比（format.ts 的 recordLines），最后一句小字成绩只存在这个浏览器里或者没能存下（recordNote）。record 为 null
+ *    （还没记下）时整块不画：App 在画到屏幕上以前就记好了，用户看不到空的那一刻。
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useText } from '../content';
 import { toClock, type Params } from '../engine';
 import { CopyLink } from './CopyLink';
-import { forcedNote, penaltyCell, regretText, shownText, sideName, verdictText } from './format';
+import { forcedNote, penaltyCell, recordLines, recordNote, regretText, shownText, sideName, verdictText } from './format';
 import { HindsightBlock } from './HindsightBlock';
 import { VerdictIcon } from './icons';
+import type { PlayOutcome } from './records';
 import { RIVALS, ROUTE_SHOWN, SIDES, type Rival, type RouteShown } from './route';
 import { RouteMap } from './RouteMap';
 import { penaltyRows, verdictOf, type Hindsight, type PenaltyKind, type ScoreCard, type Settlement } from './settlement';
@@ -44,6 +50,8 @@ import type { SettlementData } from './shift';
 export interface SettlementScreenProps extends SettlementData {
   /** 事后看：App 画完结算页以后才算好，之前是 null，算的时候抛了错是 'failed'（App.tsx 开头第 9 条）。 */
   readonly hindsight: Hindsight | 'failed' | null;
+  /** 本机成绩记下的这一次：App 在画到屏幕上以前记好，之前是 null（App.tsx 开头第 10 条）。 */
+  readonly record: PlayOutcome | null;
   /** 回到班次结束时的主界面。 */
   readonly onBack: () => void;
   /** 再玩这一局：同一个种子和难度档，从开工重来。 */
@@ -54,17 +62,21 @@ export interface SettlementScreenProps extends SettlementData {
   readonly onHome: () => void;
   /** 复制这一班的链接，返回是否成功（交给 CopyLink）。只是一个回调，结算页不知道种子。 */
   readonly onCopyLink: () => Promise<boolean>;
+  /** 复制挑战（一段话加这一班的链接），返回是否成功。话由 App 拼，结算页不知道种子。 */
+  readonly onCopyChallenge: () => Promise<boolean>;
 }
 
 export function SettlementScreen({
   settlement,
   params,
   hindsight,
+  record,
   onBack,
   onReplay,
   onNewShift,
   onHome,
   onCopyLink,
+  onCopyChallenge,
 }: SettlementScreenProps) {
   const t = useText();
   const [rival, setRival] = useState<Rival>('novice');
@@ -113,6 +125,7 @@ export function SettlementScreen({
           {rows.includes('unfinished') && <p className="st-note">{t.settlement.unfinishedNote}</p>}
           {you.hungAtQuit.length > 0 && <p className="st-note">{t.settlement.hungNote(you.hungAtQuit)}</p>}
           <HindsightBlock hindsight={hindsight} mess={settlement.mess} params={params} />
+          <RecordBlock outcome={record} />
           <div className="st-actions">
             <button type="button" className="st-replay st-button" onClick={onReplay}>
               {t.settlement.replay}
@@ -123,7 +136,7 @@ export function SettlementScreen({
             <button type="button" className="st-home st-button" onClick={onHome}>
               {t.settlement.home}
             </button>
-            <CopyLink onCopy={onCopyLink} />
+            <CopyLink onCopy={onCopyLink} onCopyChallenge={onCopyChallenge} />
           </div>
         </aside>
 
@@ -135,6 +148,26 @@ export function SettlementScreen({
         </section>
       </div>
     </main>
+  );
+}
+
+export interface RecordBlockProps {
+  /** 本机成绩记下的这一次；还没记下时为 null，整块不画。 */
+  readonly outcome: PlayOutcome | null;
+}
+
+/** 你的记录那一块（文件开头第 8 条）。 */
+export function RecordBlock({ outcome }: RecordBlockProps) {
+  const t = useText();
+  if (outcome === null) return null;
+  return (
+    <section className="st-record">
+      <h2>{t.records.title}</h2>
+      {recordLines(outcome, t).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      <p className="st-record-note">{recordNote(outcome, t)}</p>
+    </section>
   );
 }
 

@@ -1212,6 +1212,35 @@ body {
   margin: 0;
 }
 
+/*
+ * 你的记录（SettlementScreen.tsx 的 RecordBlock，关口以后的第 3 批）：在事后看的后面、按钮的前面，和事后看一个样子，上面一条
+ * 细线，标题一样大。最后一句（成绩只存在这个浏览器里，或者没能存下）小一号，用 --quiet。几句都不让最后一个字单独占一行
+ * （text-wrap: pretty，不然窄的那一栏里会折成"再玩算练 / 习"）。
+ */
+.st-record {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.st-record h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.st-record p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.st-record-note {
+  color: var(--quiet);
+  font-size: 13px;
+}
+
 .st-hs-body {
   display: grid;
   gap: 6px;
@@ -1247,8 +1276,9 @@ body {
 }
 
 /*
- * 复制链接在主界面的页头里靠右（margin-left: auto），在这里跟着两个按钮排。它的提示在主界面以按钮右边为准向左展开；
- * 这里窄屏上复制链接会换到第二行最左边，向左展开就跑出屏幕，所以把提示锚到这一整行按钮下面，左右和这一行对齐。
+ * 复制链接在主界面的页头里靠右（margin-left: auto），在这里和复制挑战一起跟着前面三个按钮排：外面那一层 .copy-link 不生成
+ * 盒子（display: contents），两个复制按钮和别的按钮一样各自换行。提示在主界面以按钮右边为准向左展开；这里窄屏上复制按钮
+ * 会换到第二行最左边，向左展开就跑出屏幕，所以把提示锚到这一整行按钮下面，左右和这一行对齐（两个复制按钮共用这一行提示）。
  * 焦点框用墨色：这一页的强调色只给对手的线。
  */
 .st-actions {
@@ -1256,8 +1286,7 @@ body {
 }
 
 .st-actions .copy-link {
-  position: static;
-  margin-left: 0;
+  display: contents;
 }
 
 .st-actions .copy-link-note {
@@ -1643,6 +1672,29 @@ body {
 .home-go:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -6px;
+}
+
+/*
+ * 上次成绩（HomeScreen.tsx 开头第 6 条）：表头下面一句，用强调色（对 --sheet 约 4.8:1），像拿笔写在单子上的；下面一句小字
+ * 用 --quiet，说成绩只存在这个浏览器里。
+ */
+.home-record {
+  margin: 18px 0 0;
+}
+
+.home-record-line {
+  margin: 0;
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.home-record-note {
+  margin: 2px 0 0;
+  color: var(--quiet);
+  font-size: 13px;
 }
 
 .home-intro {

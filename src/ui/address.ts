@@ -17,7 +17,8 @@
  *    网址和世界就对不上了。
  * 4. 复制链接：复制的是按正在玩的这一班生成的链接（shareHref），不是地址栏原样。在函数体里同步调用 writeText，
  *    前面不 await 任何东西：Safari 只认用户手势里同步发起的剪贴板写入。不安全的 http（例如用局域网 IP 打开）和一些
- *    内置浏览器里没有剪贴板接口，失败时给 false，界面提示从地址栏复制。
+ *    内置浏览器里没有剪贴板接口，失败时给 false，界面提示从地址栏复制。复制挑战（结算页）也一样，只是写进去的是
+ *    App 用这个链接拼成的一段话。
  */
 
 import { hasSeed, linkHref, randomSeed, resolveLink, SEED_LENGTH, shareHref, type ShiftLink } from './link';
@@ -87,10 +88,27 @@ export function watchAddress(
  * 自己不抛错，promise 也不会失败。writeText 在函数体里同步调用（见文件开头第 4 条）。
  */
 export function copyLink(link: ShiftLink, host: BrowserHost = window): Promise<boolean> {
+  return copyComposed(link, (href) => href, host);
+}
+
+/**
+ * 复制挑战（docs/DESIGN.md 技术架构的"本机成绩"）：compose 拿这一班的分享链接（shareHref，同 copyLink）拼成一段话，
+ * 写进剪贴板。结果同 copyLink；compose 抛错也是 false。compose 和 writeText 都在函数体里同步调用。
+ */
+export function copyChallenge(
+  link: ShiftLink,
+  compose: (href: string) => string,
+  host: BrowserHost = window,
+): Promise<boolean> {
+  return copyComposed(link, compose, host);
+}
+
+/** copyLink 和 copyChallenge 共用：把 compose(分享链接) 写进剪贴板，规则见 copyLink。 */
+function copyComposed(link: ShiftLink, compose: (href: string) => string, host: BrowserHost): Promise<boolean> {
   try {
     const clipboard = host.navigator.clipboard;
     if (clipboard === undefined) return Promise.resolve(false);
-    return clipboard.writeText(shareHref(host.location.href, link)).then(
+    return clipboard.writeText(compose(shareHref(host.location.href, link))).then(
       () => true,
       () => false,
     );

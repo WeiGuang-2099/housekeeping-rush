@@ -5,7 +5,9 @@
  * 以及跟在后面的在门口看到的摘牌）、复制链接的结果，
  * 以及结算页的三边、结论、遗憾值、显示切换（只看对手的那个跟着对手换）、罚时的格子、强制下班的说明、三种记号的提示文字、
  * 事后看（每一步的两行：你做了什么按动作和结果，全知那时会做什么、要先等到几点；敲门被拒那一句）和房里多乱那一句
- * （MESS_LUCK_SLACK 两侧和四舍五入的边界）都查。
+ * （MESS_LUCK_SLACK 两侧和四舍五入的边界）都查；本机成绩（关口以后的第 3 批）：复制两种按钮的字和提示、复制挑战的那段话
+ * （第一次和练习、早晚一样的三种比法、链接放在最后），结算页"你的记录"的几句（第一次、练习时和以前最好的一次比的三种、
+ * 旧版本、存没存下）和首页的上次成绩（这一班玩过一次、几次，没玩过写上次那一班）也查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处钉住中文的样子）。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
@@ -31,12 +33,15 @@ import {
   actionTitle,
   adviceText,
   cannotText,
+  challengeText,
+  copyLabel,
   copyNoteText,
   crossTitle,
   descriptionText,
   didText,
   factText,
   forcedNote,
+  homeRecordText,
   illegalText,
   knotTitle,
   MESS_LUCK_SLACK,
@@ -45,6 +50,8 @@ import {
   openedText,
   penaltyCell,
   planLines,
+  recordLines,
+  recordNote,
   refusalsText,
   regretText,
   resultLines,
@@ -760,12 +767,147 @@ describe('cannotText', () => {
   });
 });
 
-describe('copyNoteText', () => {
-  it('平常是空串；已复制、失败各取语言包里对应的那一句', () => {
-    expect(copyNoteText('idle', t)).toBe('');
-    expect(copyNoteText('copied', t)).toBe(t.link.copied);
-    expect(copyNoteText('failed', t)).toBe(t.link.copyFailed);
-    expect(t.link.copied).not.toBe(t.link.copyFailed);
+describe('copyNoteText、copyLabel', () => {
+  it('平常是空串（不管上一次点的是哪个按钮）；已复制、失败按按钮各取语言包里对应的那一句', () => {
+    expect(copyNoteText({ kind: 'link', status: 'idle' }, t)).toBe('');
+    expect(copyNoteText({ kind: 'challenge', status: 'idle' }, t)).toBe('');
+    expect(copyNoteText({ kind: 'link', status: 'copied' }, t)).toBe(t.link.copied);
+    expect(copyNoteText({ kind: 'link', status: 'failed' }, t)).toBe(t.link.copyFailed);
+    expect(copyNoteText({ kind: 'challenge', status: 'copied' }, t)).toBe(t.challenge.copied);
+    expect(copyNoteText({ kind: 'challenge', status: 'failed' }, t)).toBe(t.challenge.copyFailed);
+    expect(new Set([t.link.copied, t.link.copyFailed, t.challenge.copied, t.challenge.copyFailed]).size).toBe(4);
+  });
+
+  it('按钮上的字：复制链接、复制挑战', () => {
+    expect(copyLabel('link', t)).toBe(t.link.copy);
+    expect(copyLabel('challenge', t)).toBe(t.challenge.copy);
+    expect(t.link.copy).not.toBe(t.challenge.copy);
+  });
+});
+
+describe('challengeText：复制挑战的那段话', () => {
+  const href = 'https://example.test/housekeeping-rush/?seed=k7m2qx&tier=weekend';
+
+  it('第一次：档名、等效下班时间、比新手早几分钟、离全知还差几分钟，链接放在最后，不写练习', () => {
+    const text = challengeText({ tier: 'weekend', result: { finish: 455, lead: 12, regret: 30 }, play: 1 }, href, t);
+    expect(text).toBe(
+      t.challenge.text(t.tier.weekend, '16:05', t.settlement.ahead(12), t.settlement.regretBehind(30), 1, href),
+    );
+    expect(text).toBe(
+      `客房冲刺，周末档：我的等效下班时间是 16:05，比新手早 12 分钟，离全知还差 30 分钟。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+    );
+  });
+
+  it('还没记下（play 为 null）当第一次写', () => {
+    const facts = { tier: 'standard', result: { finish: 455, lead: 12, regret: 30 } } as const;
+    expect(challengeText({ ...facts, play: null }, href, t)).toBe(challengeText({ ...facts, play: 1 }, href, t));
+    // 中文的表里第 0 次和第 1 次写出来一样，测试语言照原样带上参数，才看得出交进去的是 1。
+    expect(challengeText({ ...facts, play: null }, href, TEST_UI)).toBe(challengeText({ ...facts, play: 1 }, href, TEST_UI));
+  });
+
+  it('练习：写明是第几次、练习', () => {
+    const text = challengeText({ tier: 'tight', result: { finish: 455, lead: 12, regret: 30 }, play: 3 }, href, t);
+    expect(text).toBe(t.challenge.text(t.tier.tight, '16:05', t.settlement.ahead(12), t.settlement.regretBehind(30), 3, href));
+    expect(text).toContain('我第 3 次玩这一班（练习），等效下班时间 16:05');
+    expect(text.endsWith(href)).toBe(true);
+    // 第 2 次就是练习（第一次以后都是）。
+    const second = challengeText({ tier: 'tight', result: { finish: 455, lead: 12, regret: 30 }, play: 2 }, href, t);
+    expect(second).toContain('我第 2 次玩这一班（练习），等效下班时间 16:05');
+  });
+
+  it('和新手、全知比的两个半句同结算页：晚、一样、比全知还早', () => {
+    const behind = challengeText({ tier: 'standard', result: { finish: 500, lead: -7, regret: -3 }, play: 1 }, href, t);
+    expect(behind).toContain(t.settlement.behind(7));
+    expect(behind).toContain(t.settlement.regretAhead(3));
+    const even = challengeText({ tier: 'standard', result: { finish: 500, lead: 0, regret: 0 }, play: 1 }, href, t);
+    expect(even).toContain(t.settlement.even);
+    expect(even).toContain(t.settlement.regretEven);
+  });
+
+  it('等效下班时间过了 24 点也照 toClock 写', () => {
+    const late = challengeText({ tier: 'standard', result: { finish: 1250, lead: -727, regret: 800 }, play: 1 }, href, t);
+    expect(late).toContain(toClock(1250));
+  });
+});
+
+describe('recordLines、recordNote：结算页"你的记录"', () => {
+  const result = { finish: 455, lead: 12, regret: 30 };
+
+  it('第一次：一句，这次算数、再玩算练习；存下了写成绩只存在这个浏览器里，没存下写没能存下', () => {
+    const first = { play: 1, result, first: result, previousBest: null, stale: false, saved: true };
+    expect(recordLines(first, t)).toEqual([t.records.firstPlay]);
+    expect(recordNote(first, t)).toBe(t.records.local);
+    expect(recordNote({ ...first, saved: false }, t)).toBe(t.records.notSaved);
+    expect(t.records.local).toContain('只存在这个浏览器里');
+  });
+
+  it('以前有别的版本的记录：只一句，换成改过以后第一次、那时的成绩不拿来比（不说"第一次玩完这一班"）', () => {
+    const first = { play: 1, result, first: result, previousBest: null, stale: true, saved: true };
+    expect(recordLines(first, t)).toEqual([t.records.staleFirst]);
+    expect(t.records.staleFirst).toContain('那时的成绩不拿来比');
+    expect(t.records.staleFirst).not.toContain(t.records.firstPlay);
+  });
+
+  it('练习：第几次、算数的第一次的等效下班时间；再和以前最好的一次比，早了是新的最好', () => {
+    const outcome = {
+      play: 3,
+      result,
+      first: { finish: 480, lead: 0, regret: 50 },
+      previousBest: { finish: 461, lead: 6, regret: 36, play: 2 },
+      stale: false,
+      saved: true,
+    };
+    expect(recordLines(outcome, t)).toEqual([t.records.practice(3, '16:30'), t.records.newBest('16:11', 2, 6)]);
+    expect(recordLines(outcome, t)[1]).toBe('你在这一班原来最好的是第 2 次，16:11；这次早 6 分钟，是新的最好。');
+  });
+
+  it('练习：和以前最好的一次一样、比它晚（写它是第几次）', () => {
+    const base = { play: 2, result, first: result, stale: false, saved: true };
+    expect(recordLines({ ...base, previousBest: { ...result, play: 1 } }, t)).toEqual([
+      t.records.practice(2, '16:05'),
+      t.records.tieBest('16:05', 1),
+    ]);
+    expect(t.records.tieBest('16:05', 1)).toBe('你在这一班最好的是第 1 次，16:05；这次一样早。');
+    // 最好的一次是练习的那一次时写它是第几次。
+    expect(recordLines({ ...base, play: 4, previousBest: { ...result, play: 3 } }, t)).toEqual([
+      t.records.practice(4, '16:05'),
+      t.records.tieBest('16:05', 3),
+    ]);
+    expect(recordLines({ ...base, previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } }, t)).toEqual([
+      t.records.practice(2, '16:05'),
+      t.records.belowBest('15:50', 1, 15),
+    ]);
+  });
+});
+
+describe('homeRecordText：首页的上次成绩', () => {
+  it('这一班玩过一次：只写那一次的等效下班时间；几次：第一次和最好的一次', () => {
+    const first = { finish: 480, lead: 0, regret: 50 };
+    const best = { finish: 455, lead: 25, regret: 25, play: 3 };
+    expect(homeRecordText({ kind: 'shift', plays: 1, first, best: { ...first, play: 1 } }, t)).toBe(
+      t.records.homeShift(1, '16:30', '16:30'),
+    );
+    expect(homeRecordText({ kind: 'shift', plays: 1, first, best: { ...first, play: 1 } }, t)).toBe(
+      '你玩过这一班，等效下班时间 16:30；再玩算练习。',
+    );
+    expect(homeRecordText({ kind: 'shift', plays: 3, first, best }, t)).toBe(t.records.homeShift(3, '16:30', '16:05'));
+    expect(homeRecordText({ kind: 'shift', plays: 3, first, best }, t)).toBe(
+      '你玩过这一班 3 次：第一次等效下班时间 16:30，最好的一次 16:05；再玩算练习。',
+    );
+  });
+
+  it('这一班只在旧版本玩过：说那时的成绩不拿来比，不写那时的成绩', () => {
+    expect(homeRecordText({ kind: 'stale' }, t)).toBe(t.records.homeStale);
+    expect(t.records.homeStale).toContain('那时的成绩不拿来比');
+  });
+
+  it('没玩过这一班：上次玩完的那一班的档、等效下班时间、和新手、全知比的两个半句', () => {
+    expect(homeRecordText({ kind: 'last', tier: 'tight', last: { finish: 455, lead: -5, regret: 0 } }, t)).toBe(
+      t.records.homeLast(t.tier.tight, '16:05', t.settlement.behind(5), t.settlement.regretEven),
+    );
+    expect(homeRecordText({ kind: 'last', tier: 'tight', last: { finish: 455, lead: -5, regret: 0 } }, t)).toBe(
+      '上次（紧档）：等效下班时间 16:05，比新手晚 5 分钟，和全知一样。',
+    );
   });
 });
 
@@ -1124,8 +1266,11 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
   it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、上一个动作的几种结果、复制链接的结果，结果里都没有中文', () => {
     const texts = [
       ...facts.map((fact) => factText(fact, TEST_UI)),
-      copyNoteText('copied', TEST_UI),
-      copyNoteText('failed', TEST_UI),
+      copyNoteText({ kind: 'link', status: 'copied' }, TEST_UI),
+      copyNoteText({ kind: 'link', status: 'failed' }, TEST_UI),
+      copyNoteText({ kind: 'challenge', status: 'copied' }, TEST_UI),
+      copyNoteText({ kind: 'challenge', status: 'failed' }, TEST_UI),
+      copyLabel('challenge', TEST_UI),
       ...tags.map((tag) => tagText(tag, TEST_UI)),
       ...Object.values(reasons).map((reason) => illegalText(reason, TEST_UI)),
       ...actions.map((action) => actionTitle(action, TEST_UI)),
@@ -1231,8 +1376,27 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       '[settlement.knotTitle [settlement.you] 1307 08:40 09:10]',
     );
     expect(opened).toBe('[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]');
-    expect(copyNoteText('copied', TEST_UI)).toBe('[link.copied]');
-    expect(copyNoteText('failed', TEST_UI)).toBe('[link.copyFailed]');
+    expect(copyNoteText({ kind: 'link', status: 'copied' }, TEST_UI)).toBe('[link.copied]');
+    expect(copyNoteText({ kind: 'link', status: 'failed' }, TEST_UI)).toBe('[link.copyFailed]');
+    expect(copyNoteText({ kind: 'challenge', status: 'failed' }, TEST_UI)).toBe('[challenge.copyFailed]');
+    expect(
+      challengeText({ tier: 'weekend', result: { finish: 455, lead: 12, regret: -3 }, play: 2 }, 'https://x.test/', TEST_UI),
+    ).toBe('[challenge.text [tier.weekend] 16:05 [settlement.ahead 12] [settlement.regretAhead 3] 2 https://x.test/]');
+    const practice = {
+      play: 2,
+      result: { finish: 455, lead: 12, regret: 30 },
+      first: { finish: 480, lead: 0, regret: 50 },
+      previousBest: { finish: 480, lead: 0, regret: 50, play: 1 },
+      stale: false,
+      saved: false,
+    };
+    expect(recordLines(practice, TEST_UI)).toEqual(['[records.practice 2 16:30]', '[records.newBest 16:30 1 25]']);
+    expect(recordLines({ ...practice, play: 1, previousBest: null, stale: true }, TEST_UI)).toEqual(['[records.staleFirst]']);
+    expect(homeRecordText({ kind: 'stale' }, TEST_UI)).toBe('[records.homeStale]');
+    expect(recordNote(practice, TEST_UI)).toBe('[records.notSaved]');
+    expect(homeRecordText({ kind: 'last', tier: 'tight', last: { finish: 455, lead: 0, regret: 9 } }, TEST_UI)).toBe(
+      '[records.homeLast [tier.tight] 16:05 [settlement.even] [settlement.regretBehind 9]]',
+    );
     // 同样的输入用中文的表确实有中文，上面的对照才有意义。
     expect(chineseIn(roomSummary(infoAt(world, cleaned, 1207), t)).length).toBeGreaterThan(0);
   });

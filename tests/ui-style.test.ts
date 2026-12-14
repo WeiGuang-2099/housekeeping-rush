@@ -30,6 +30,10 @@
  *    比最高的时间轴（按 Timeline.tsx 画出来的轨道算）高，下面比量过的动作栏高；不用页面的 scroll-padding（那样一按 Tab
  *    进动作栏页面就跳到最底下）。
  * 12. 做完的房间折成一行以后（同一天）：summary 只占字的宽度，手形指针，有焦点框。
+ * 13. 本机成绩和复制挑战（关口以后的第 3 批，同一天）：结算页按钮那一行里，复制挑战和复制链接跟着前面三个按钮排，外面那一层
+ *    .copy-link 不生成盒子（display: contents），提示锚在整行按钮下面、左右和这一行对齐（.st-actions 是定位的祖先）。
+ *    "你的记录"最后一句和首页上次成绩下面的小字用 --quiet，首页上次成绩那一句用强调色，对 --sheet 都不低于 4.5:1（两处的
+ *    底色都是 --sheet）；这几句都用 text-wrap: pretty，不让最后一个字单独占一行。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -547,5 +551,33 @@ describe('做完的房间折成一行', () => {
     expect(topLevel('.ts-more > summary', 'width')).toBe('max-content');
     expect(topLevel('.ts-more > summary', 'cursor')).toBe('pointer');
     expect(topLevel('.ts-more > summary:focus-visible', 'outline')).toBe('2px solid var(--accent)');
+  });
+});
+
+describe('本机成绩和复制挑战', () => {
+  it('结算页的两个复制按钮跟着前面的按钮排：.st-actions 里的 .copy-link 不生成盒子；提示锚在整行按钮下面、左右对齐', () => {
+    expect(topLevel('.st-actions .copy-link', 'display')).toBe('contents');
+    // 不生成盒子的元素当不了定位的祖先：提示的位置按 .st-actions 算，它得是定位的。
+    expect(rulesFor('.st-actions', null).some((rule) => rule.declarations['position'] === 'relative')).toBe(true);
+    expect(topLevel('.st-actions .copy-link-note', 'left')).toBe('0');
+    expect(topLevel('.st-actions .copy-link-note', 'right')).toBe('0');
+    // 窄屏也不改回去。
+    expect(rulesFor('.st-actions .copy-link', NARROW)).toEqual([]);
+  });
+
+  it('"你的记录"最后一句和首页上次成绩下面的小字用 --quiet，上次成绩那一句用强调色，对 --sheet 都不低于 4.5:1', () => {
+    expect(topLevel('.st-record-note', 'color')).toBe('var(--quiet)');
+    expect(topLevel('.home-record-note', 'color')).toBe('var(--quiet)');
+    expect(topLevel('.home-record-line', 'color')).toBe('var(--accent)');
+    // 底色：结算页旁边那一栏和首页的派房单都是 --sheet。
+    expect(topLevel('.st-side', 'background')).toBe('var(--sheet)');
+    expect(topLevel('.home-sheet', 'background')).toBe('var(--sheet)');
+    expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(rootColor('--accent'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('"你的记录"的几句和首页上次成绩那一句不让最后一个字单独占一行（text-wrap: pretty）', () => {
+    expect(topLevel('.st-record p', 'text-wrap')).toBe('pretty');
+    expect(topLevel('.home-record-line', 'text-wrap')).toBe('pretty');
   });
 });

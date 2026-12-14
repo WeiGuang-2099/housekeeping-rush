@@ -17,8 +17,11 @@ function tenthsOf(percent: number): string {
   return percent % 10 === 0 ? `${digit}成` : `${digit}成多`;
 }
 
+/** 游戏名：主界面顶上，也写进复制挑战的那段话。 */
+const TITLE = '客房冲刺';
+
 export const zhUi: UiText = {
-  title: '客房冲刺',
+  title: TITLE,
   goal: (vipLate, unfinished) =>
     `成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
   tier: { standard: '标准档', tight: '紧档', weekend: '周末档' },
@@ -215,6 +218,16 @@ export const zhUi: UiText = {
     copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址',
   },
 
+  challenge: {
+    copy: '复制挑战',
+    copied: '已复制挑战，发给朋友，打开链接就是同一班',
+    copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址，再写上你的成绩',
+    text: (tier, finish, novice, oracle, play, href) =>
+      `${TITLE}，${tier}：${
+        play > 1 ? `我第 ${play} 次玩这一班（练习），等效下班时间 ${finish}` : `我的等效下班时间是 ${finish}`
+      }，${novice}，${oracle}。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+  },
+
   shortcuts: {
     confirm: '也可以按 Enter',
     cancel: '也可以按 Esc',
@@ -307,6 +320,24 @@ export const zhUi: UiText = {
     replay: '再玩这一局',
     newShift: '换一局',
     home: '回首页',
+  },
+
+  records: {
+    title: '你的记录',
+    firstPlay: '这是你第一次玩完这一班，这次的成绩算数；再玩算练习。',
+    staleFirst: '你在旧版本玩过这一班，后来规则或班次改过，那时的成绩不拿来比。这是改过以后你第一次玩完，这次的成绩算数；再玩算练习。',
+    practice: (play, first) => `这是你第 ${play} 次玩完这一班，算练习；算数的是第一次，等效下班时间 ${first}。`,
+    newBest: (best, bestPlay, minutes) => `你在这一班原来最好的是第 ${bestPlay} 次，${best}；这次早 ${minutes} 分钟，是新的最好。`,
+    tieBest: (best, bestPlay) => `你在这一班最好的是第 ${bestPlay} 次，${best}；这次一样早。`,
+    belowBest: (best, bestPlay, minutes) => `你在这一班最好的是第 ${bestPlay} 次，${best}；这次晚 ${minutes} 分钟。`,
+    local: '成绩只存在这个浏览器里，换个浏览器或者清除网站数据就没了。',
+    notSaved: '这个浏览器没能存下这次的成绩，下次打开不记得。',
+    homeShift: (plays, first, best) =>
+      plays === 1
+        ? `你玩过这一班，等效下班时间 ${first}；再玩算练习。`
+        : `你玩过这一班 ${plays} 次：第一次等效下班时间 ${first}，最好的一次 ${best}；再玩算练习。`,
+    homeStale: '你在旧版本玩过这一班，后来规则或班次改过，那时的成绩不拿来比；这次玩完的成绩算数。',
+    homeLast: (tier, finish, novice, oracle) => `上次（${tier}）：等效下班时间 ${finish}，${novice}，${oracle}。`,
   },
 
   home: {

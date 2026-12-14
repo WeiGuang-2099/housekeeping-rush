@@ -8,13 +8,23 @@
  * 2. pushLink：pushState 正好一次，state 为 null，别的参数保留。
  * 3. watchAddress：只在 popstate 上挂一个监听器；前进后退时读地址栏（要改正就先改正）再回调；取消监听以后不再回调。
  * 4. copyLink：复制的是按这一班生成、只带 seed 和 tier 的链接；writeText 在函数体里同步调用；成功为 true，
- *    拒绝、同步抛错、没有剪贴板为 false，promise 都不会失败。
+ *    拒绝、同步抛错、没有剪贴板为 false，promise 都不会失败。copyChallenge 一样，只是写进去的是 compose 用这个链接拼成的字；
+ *    compose 抛错也是 false。
  * 5. newSeed：用 crypto.getRandomValues 取整数。
  * 6. 和 reducer 连起来：结算页的换一局（pushLink 再 start）以后前进后退，开的是网址指向的那一班；只改 # 后面原样不动。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyLink, newSeed, openAddress, openLanding, pushLink, replaceLink, watchAddress } from '../src/ui/address';
+import {
+  copyChallenge,
+  copyLink,
+  newSeed,
+  openAddress,
+  openLanding,
+  pushLink,
+  replaceLink,
+  watchAddress,
+} from '../src/ui/address';
 import { linkHref, randomSeed, type ShiftLink } from '../src/ui/link';
 import { shiftReducer, startShift, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { fakeHost, type ClipboardMode, type FakeHost } from './helpers/browser';
@@ -237,6 +247,49 @@ describe('copyLink', () => {
       expect(fake.written, mode).toEqual(mode === 'none' ? [] : [`${BASE}?seed=a&tier=tight`]);
     }
     expect(results).toEqual({ ok: true, reject: false, throw: false, none: false });
+  });
+});
+
+describe('copyChallenge', () => {
+  /** 记下收到的链接，拼成一段话。 */
+  function composer(): { readonly seen: string[]; readonly compose: (href: string) => string } {
+    const seen: string[] = [];
+    return { seen, compose: (href) => (seen.push(href), `挑战：${href}。`) };
+  }
+
+  it('compose 收到的是这一班的链接（只带 seed 和 tier），写进剪贴板的是它拼成的字；不碰历史记录', async () => {
+    const fake = fakeHost(`${BASE}?seed=other&tier=weekend&from=singlemessage#x`);
+    const { seen, compose } = composer();
+    expect(await copyChallenge({ seed: 'k7m2qx', tier: 'standard' }, compose, fake.host)).toBe(true);
+    expect(seen).toEqual([`${BASE}?seed=k7m2qx&tier=standard`]);
+    expect(fake.written).toEqual([`挑战：${BASE}?seed=k7m2qx&tier=standard。`]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('返回的 promise 还没完成时，writeText 已经收到这段话：同步调用', async () => {
+    const fake = fakeHost(`${BASE}?seed=a&tier=tight`);
+    const promise = copyChallenge({ seed: 'a', tier: 'tight' }, composer().compose, fake.host);
+    expect(fake.written).toEqual([`挑战：${BASE}?seed=a&tier=tight。`]);
+    await promise;
+  });
+
+  it('成功为 true；拒绝、同步抛错、没有剪贴板为 false；promise 都不会失败', async () => {
+    const results: Record<ClipboardMode, boolean> = { ok: false, reject: true, throw: true, none: true };
+    for (const mode of ['ok', 'reject', 'throw', 'none'] as const) {
+      const fake = fakeHost(`${BASE}?seed=a&tier=tight`, mode);
+      results[mode] = await copyChallenge({ seed: 'a', tier: 'tight' }, composer().compose, fake.host);
+      expect(fake.written, mode).toEqual(mode === 'none' ? [] : [`挑战：${BASE}?seed=a&tier=tight。`]);
+    }
+    expect(results).toEqual({ ok: true, reject: false, throw: false, none: false });
+  });
+
+  it('compose 抛错：false，promise 不会失败，剪贴板里什么也没写', async () => {
+    const fake = fakeHost(`${BASE}?seed=a&tier=tight`);
+    const throwing = (): string => {
+      throw new Error('测试：拼字抛错');
+    };
+    expect(await copyChallenge({ seed: 'a', tier: 'tight' }, throwing, fake.host)).toBe(false);
+    expect(fake.written).toEqual([]);
   });
 });
 

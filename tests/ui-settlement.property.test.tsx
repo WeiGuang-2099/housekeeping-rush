@@ -179,11 +179,13 @@ describe('结算页：画得出来', () => {
                 settlement={data.settlement}
                 params={data.params}
                 hindsight={null}
+                record={null}
                 onBack={ignore}
                 onReplay={ignore}
                 onNewShift={ignore}
                 onHome={ignore}
                 onCopyLink={copyNothing}
+                onCopyChallenge={copyNothing}
               />,
             );
             for (const side of ['you', 'novice'] as const) {

@@ -2,7 +2,8 @@
  * 首页（src/ui/HomeScreen.tsx）和"怎么玩"（src/ui/Guide.tsx）画出来的样子：派房单的表头（四格、难度那一格能选和不能选
  * 两种、开工）、三档的说明、开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读
  * （ODD_PARAMS 也跑）；点击这条路；接线。三种房间下面的客人类型（format.ts 的 clueLines）：每种房画在哪、三档和 ODD_PARAMS
- * 钉住中文、"几成"的写法两侧、用测试语言画没有中文。
+ * 钉住中文、"几成"的写法两侧、用测试语言画没有中文。上次成绩（关口以后的第 3 批）：没有记录不画；这一班玩过、只在旧版本玩过、没玩过三种
+ * 写在表头下面、开场前面，下面一句成绩只存在这个浏览器里；用测试语言画没有中文。
  */
 
 import type { FormEvent } from 'react';
@@ -20,6 +21,7 @@ import {
   guideNotes,
   guideRoomText,
   homeFacts,
+  homeRecordText,
   messLeanText,
   stayClueText,
   tierNote,
@@ -28,6 +30,7 @@ import { Guide, sampleRooms } from '../src/ui/Guide';
 import { HomeScreen, TIERS as HOME_TIERS } from '../src/ui/HomeScreen';
 import { StatusIcon } from '../src/ui/icons';
 import { clueHints, shiftOutline, type MessLean } from '../src/ui/outline';
+import type { HomeRecord } from '../src/ui/records';
 import { percentOf } from '../src/ui/timelineModel';
 import { inTestLanguage, TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
@@ -40,8 +43,8 @@ const ignore = (): void => undefined;
 /** 三档加 ODD_PARAMS：ODD_PARAMS 的楼层、房间数、分钟数和份数都和三档不同，查数字是不是从参数读的。 */
 const PARAM_SETS = [...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const];
 
-function homeHtml(params: Params, picking: boolean): string {
-  return renderToStaticMarkup(<HomeScreen params={params} picking={picking} onPick={ignore} onStart={ignore} />);
+function homeHtml(params: Params, picking: boolean, record: HomeRecord | null = null): string {
+  return renderToStaticMarkup(<HomeScreen params={params} picking={picking} record={record} onPick={ignore} onStart={ignore} />);
 }
 
 function guideHtml(params: Params): string {
@@ -145,6 +148,7 @@ describe('首页', () => {
     const tree = callInRender(HomeScreen, {
       params: PARAMS.standard,
       picking: true,
+      record: null,
       onPick: (tier: Tier) => {
         picks.push(tier);
       },
@@ -182,8 +186,29 @@ describe('首页', () => {
   });
 
   it('不能选难度时元素树里没有单选按钮，也就没有地方调 onPick', () => {
-    const tree = callInRender(HomeScreen, { params: PARAMS.weekend, picking: false, onPick: ignore, onStart: ignore });
+    const tree = callInRender(HomeScreen, { params: PARAMS.weekend, picking: false, record: null, onPick: ignore, onStart: ignore });
     expect(elementsIn(tree).filter((element) => element.type === 'input' || element.type === 'fieldset')).toEqual([]);
+  });
+
+  it('上次成绩：没有记录（null）不画；有就在表头下面、开场前面写一句，下面一句成绩只存在这个浏览器里；别的部分逐字不变', () => {
+    const plain = homeHtml(PARAMS.standard, true);
+    expect(plain).not.toContain('home-record');
+    const cases: readonly HomeRecord[] = [
+      { kind: 'shift', plays: 1, first: { finish: 480, lead: 0, regret: 50 }, best: { finish: 480, lead: 0, regret: 50, play: 1 } },
+      { kind: 'shift', plays: 3, first: { finish: 480, lead: 0, regret: 50 }, best: { finish: 455, lead: 25, regret: 25, play: 3 } },
+      { kind: 'last', tier: 'weekend', last: { finish: 455, lead: -5, regret: 0 } },
+      { kind: 'stale' },
+    ];
+    for (const record of cases) {
+      const html = homeHtml(PARAMS.standard, true, record);
+      const block = `<div class="home-record"><p class="home-record-line">${homeRecordText(record, zhUi)}</p><p class="home-record-note">${zhUi.records.local}</p></div>`;
+      expect(html, record.kind).toContain(`</form>${block}<p class="home-intro">`);
+      expect(html.replace(block, ''), record.kind).toBe(plain);
+    }
+    expect(homeHtml(PARAMS.standard, true, cases[2] ?? null)).toContain(
+      '上次（周末档）：等效下班时间 16:05，比新手晚 5 分钟，和全知一样。',
+    );
+    expect(homeHtml(PARAMS.standard, true, { kind: 'stale' })).toContain(zhUi.records.homeStale);
   });
 
   it('接线（照源码查）：游戏名挂上 ref、tabIndex 为 -1；画出来以后取得焦点，只在第一次', () => {
@@ -476,8 +501,14 @@ describe('怎么玩（Guide）', () => {
       '<p class="guide-same">[guide.sameClues]</p>',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
-    const home = renderToStaticMarkup(inTestLanguage(<HomeScreen params={PARAMS.weekend} picking onPick={ignore} onStart={ignore} />));
+    const record: HomeRecord = { kind: 'last', tier: 'tight', last: { finish: 455, lead: 12, regret: 30 } };
+    const home = renderToStaticMarkup(
+      inTestLanguage(<HomeScreen params={PARAMS.weekend} picking record={record} onPick={ignore} onStart={ignore} />),
+    );
     expect(chineseIn(home)).toEqual([]);
+    expect(home).toContain(
+      '<p class="home-record-line">[records.homeLast [tier.tight] 16:05 [settlement.ahead 12] [settlement.regretBehind 30]]</p><p class="home-record-note">[records.local]</p>',
+    );
     expect(home).toContain('<dt>[clue.family]</dt><dd>[guide.stayClue 100 09:45 12:00 [guide.messLean.messy]]</dd>');
   });
 

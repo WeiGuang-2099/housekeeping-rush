@@ -1,14 +1,25 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看和房里多乱，
- * route.ts 的三边、对手、显示切换和三种记号），按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。
+ * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接和复制挑战的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看
+ * 和房里多乱，route.ts 的三边、对手、显示切换和三种记号），本机成绩（records.ts：结算页"你的记录"、首页的上次成绩）和
+ * 复制挑战的那段话，按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。
  * 不是组件，不调用 useText，文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都
  * 列全编号，漏写一个就过不了类型检查。
  */
 
-import { isDescriptionId, type UiText } from '../content';
-import { recall, toClock, type Action, type IllegalReason, type Minute, type Params, type RoomKind, type View } from '../engine';
-import type { CopyStatus } from './CopyLink';
+import { isDescriptionId, type LinkText, type UiText } from '../content';
+import {
+  recall,
+  toClock,
+  type Action,
+  type IllegalReason,
+  type Minute,
+  type Params,
+  type RoomKind,
+  type Tier,
+  type View,
+} from '../engine';
+import type { CopyKind, CopyNote } from './CopyLink';
 import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
 import { previewAction, type ActionPlan, type DeadlineCheck } from './preview';
 import {
@@ -25,8 +36,9 @@ import {
   type RoomInfo,
   type RoomTag,
 } from './rooms';
+import type { BestPlay, HomeRecord, PlayOutcome, PlayResult } from './records';
 import type { CrossMark, KnotMark, Rival, RouteShown, Side, WaitMark } from './route';
-import type { MessLuck, PenaltyKind, Refusal, ScoreCard, Segment, Verdict } from './settlement';
+import { verdictOf, type MessLuck, type PenaltyKind, type Refusal, type ScoreCard, type Segment, type Verdict } from './settlement';
 
 /** 一条已知信息的文字，任务单和平面图的提示文字共用。 */
 export function factText(fact: RoomFact, t: UiText): string {
@@ -317,15 +329,94 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
   }
 }
 
-/** 复制链接按钮旁边那一行字：平常为空，复制成功、失败各一句。 */
-export function copyNoteText(status: CopyStatus, t: UiText): string {
-  switch (status) {
+/** 复制链接、复制挑战两种按钮各自的那一节文字：按钮的字、复制成功和失败的提示。 */
+function copyTexts(kind: CopyKind, t: UiText): LinkText {
+  switch (kind) {
+    case 'link':
+      return t.link;
+    case 'challenge':
+      return t.challenge;
+  }
+}
+
+/** 复制按钮上的字：复制链接、复制挑战。 */
+export function copyLabel(kind: CopyKind, t: UiText): string {
+  return copyTexts(kind, t).copy;
+}
+
+/** 复制按钮旁边那一行字：平常为空；复制成功、失败各一句，按上一次点的是哪个按钮取。 */
+export function copyNoteText(note: CopyNote, t: UiText): string {
+  switch (note.status) {
     case 'idle':
       return '';
     case 'copied':
-      return t.link.copied;
+      return copyTexts(note.kind, t).copied;
     case 'failed':
-      return t.link.copyFailed;
+      return copyTexts(note.kind, t).copyFailed;
+  }
+}
+
+/** 复制挑战要的：这一班的档、这一次的成绩，和这是第几次玩完这一班（还没记下时为 null，当第一次写）。 */
+export interface ChallengeFacts {
+  readonly tier: Tier;
+  readonly result: PlayResult;
+  readonly play: number | null;
+}
+
+/** 复制挑战的那段话（docs/DESIGN.md 技术架构的"本机成绩"）：和新手、全知比的两个半句同结算页，链接放在最后。 */
+export function challengeText(facts: ChallengeFacts, href: string, t: UiText): string {
+  const { result } = facts;
+  return t.challenge.text(
+    t.tier[facts.tier],
+    toClock(result.finish),
+    verdictText(verdictOf(result.lead), t),
+    regretText(result.regret, t),
+    facts.play ?? 1,
+    href,
+  );
+}
+
+/**
+ * 结算页"你的记录"那一块的几句（records.ts 的 PlayOutcome）：第一次玩完写这次算数（以前有别的版本的记录时换成改过以后
+ * 第一次，那时的成绩不拿来比；stale 只和第一次一起出现）；第几次写练习、算数的第一次，再和这一次以前最好的一次比。
+ * 最后那一句小字另由 recordNote 给。
+ */
+export function recordLines(outcome: PlayOutcome, t: UiText): string[] {
+  const text = t.records;
+  if (outcome.play === 1) return [outcome.stale ? text.staleFirst : text.firstPlay];
+  const lines = [text.practice(outcome.play, toClock(outcome.first.finish))];
+  if (outcome.previousBest !== null) lines.push(bestText(outcome.result.finish, outcome.previousBest, t));
+  return lines;
+}
+
+/** "你的记录"最后那一句小字：成绩只存在这个浏览器里；没存下时换成没能存下。 */
+export function recordNote(outcome: PlayOutcome, t: UiText): string {
+  return outcome.saved ? t.records.local : t.records.notSaved;
+}
+
+/** 练习时这一次（等效下班时间 finish）和以前最好的一次（连同是第几次）比：早了是新的最好，一样，晚了。 */
+function bestText(finish: Minute, best: BestPlay, t: UiText): string {
+  const text = t.records;
+  const clock = toClock(best.finish);
+  if (finish < best.finish) return text.newBest(clock, best.play, best.finish - finish);
+  if (finish === best.finish) return text.tieBest(clock, best.play);
+  return text.belowBest(clock, best.play, finish - best.finish);
+}
+
+/** 首页的上次成绩写成一句（records.ts 的 HomeRecord）：这一班你玩过几次，只在旧版本玩过，或者上次玩完的那一班。 */
+export function homeRecordText(record: HomeRecord, t: UiText): string {
+  switch (record.kind) {
+    case 'shift':
+      return t.records.homeShift(record.plays, toClock(record.first.finish), toClock(record.best.finish));
+    case 'stale':
+      return t.records.homeStale;
+    case 'last':
+      return t.records.homeLast(
+        t.tier[record.tier],
+        toClock(record.last.finish),
+        verdictText(verdictOf(record.last.lead), t),
+        regretText(record.last.regret, t),
+      );
   }
 }
 

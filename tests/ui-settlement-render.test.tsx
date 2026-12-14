@@ -10,14 +10,17 @@
  *    时间怎么算；新手是谁；全知是谁）、成绩表的列（colgroup：行头一列，你、新手、全知三列）、行和格子（还完车和等效
  *    下班时间分开写，全知那一格是全知的成绩单，强制下班的说明挂在那一边，罚时的格子带房号，一类都没罚过时只有一行罚时）、
  *    表下的说明（没做完的按真相算；你收工时还挂着请勿打扰的房间不算没做完，只按你的 hungAtQuit 写，空的不写）、事后看、
- *    三个按钮、两排切换（和谁比、看哪几条）、DOM 的顺序（成绩表、事后看、按钮在轨迹图前面）。
+ *    三个按钮加复制挑战和复制链接、两排切换（和谁比、看哪几条）、DOM 的顺序（成绩表、事后看、你的记录、按钮在轨迹图前面）。
+ *    你的记录（关口以后的第 3 批，RecordBlock）：record 为 null 时不画；第一次、练习（新的最好、一样、更晚）、旧版本、
+ *    没存下的几句和 format.ts 的 recordLines、recordNote 一致，放在事后看后面、按钮前面。
  * 2. 事后看的五种样子：正在算（hindsight 为 null，那一段 aria-busy）；有列出的几步（开头一句、ol、每项两行，和 format.ts 的
  *    momentText、adviceText 一致，按给的顺序）；只有敲门被拒；两样都没有；你比全知早。两样都有时开头、列表、敲门被拒依次
  *    出现。房里多乱的三种写法和界线（2、3、-2、-3），正在算时就有。真的局面（hindsight 算出来的）也各画一遍。
  * 3. 轨迹图：两条线的点就是 routeDrawing 的点；结的编号、提示文字；等待的圆点；截断的结、被拒的叉；图例只列画了的（只有
  *    截断的结时不列"打扫"，截断的钟点从参数读，ODD_PARAMS 是 16:30）；对手是全知时画的是全知的日志（is-oracle，图例和
  *    aria-label 跟着换，新手的一个记号都没有）；shown 为 you、rival 时只画那一边；深度冻结的结算数据照样画得出来。
- * 4. 点击这条路（tests/helpers/probe.tsx 的探针）：结算页的四个按钮和复制链接收到的就是传进来的回调，两排切换的按钮点了
+ * 4. 点击这条路（tests/helpers/probe.tsx 的探针）：结算页的四个按钮、复制链接和复制挑战收到的就是传进来的回调，你的记录
+ *    那一块收到的就是 record，两排切换的按钮点了
  *    交给 onRival、onShow 那一个值，轨迹图收到的是三边的日志、显示哪几条和对手，事后看那一块收到的是 hindsight、mess 和
  *    params；班次结束后动作栏的"看结算"点了调 onSettlement，主界面把它交给动作栏；主界面的游戏名挂了 ref、tabIndex 为 -1。
  * 5. 接线（照源码查）：显示切换的状态从两条都看开始、对手从新手开始，两排切换和轨迹图都按它们画；结论挂上以后取得焦点；
@@ -37,13 +40,14 @@ import { initial, observe, toClock, type Action, type LogEntry, type Params } fr
 import { ActionBar } from '../src/ui/ActionBar';
 import { CopyLink } from '../src/ui/CopyLink';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
-import { adviceText, messLuckText, momentText, refusalsText } from '../src/ui/format';
+import { adviceText, messLuckText, momentText, recordLines, recordNote, refusalsText } from '../src/ui/format';
+import type { PlayOutcome } from '../src/ui/records';
 import { HindsightBlock, type HindsightBlockProps } from '../src/ui/HindsightBlock';
 import { StatusIcon, VerdictIcon } from '../src/ui/icons';
 import { RouteMap, type RouteMapProps } from '../src/ui/RouteMap';
 import { CROSS_ARM, routeDrawing, routeOf, waitRadius, type Rival, type RouteShown, type Side } from '../src/ui/route';
 import { hindsight, settle, verdictOf, type Hindsight, type KeyMoment, type Settlement, type VerdictCode } from '../src/ui/settlement';
-import { RivalSwitch, SettlementScreen, ShownSwitch, type SettlementScreenProps } from '../src/ui/SettlementScreen';
+import { RecordBlock, RivalSwitch, SettlementScreen, ShownSwitch, type SettlementScreenProps } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { act, play, waitUntil, withRush } from './helpers/drive';
 import { deepFreeze } from './helpers/play';
@@ -110,18 +114,25 @@ function notesIn(html: string): string[] {
   return [...html.matchAll(/<p class="st-note">([^<]*)<\/p>/g)].map((match) => match[1] ?? '');
 }
 
-/** 结算数据直接画成结算页（不经局面，用来改动结算数据里的一项）；hindsight 不给就是还没算好。 */
-function screenOf(settlement: Settlement, params: Params, found: Hindsight | 'failed' | null = null): string {
+/** 结算数据直接画成结算页（不经局面，用来改动结算数据里的一项）；hindsight 不给就是还没算好，record 不给就是还没记下。 */
+function screenOf(
+  settlement: Settlement,
+  params: Params,
+  found: Hindsight | 'failed' | null = null,
+  record: PlayOutcome | null = null,
+): string {
   return renderToStaticMarkup(
     <SettlementScreen
       settlement={settlement}
       params={params}
       hindsight={found}
+      record={record}
       onBack={ignore}
       onReplay={ignore}
       onNewShift={ignore}
       onHome={ignore}
       onCopyLink={copyNothing}
+      onCopyChallenge={copyNothing}
     />,
   );
 }
@@ -317,7 +328,7 @@ describe('结算页：leadGame（你比新手早）', () => {
     expect(you.score.walkedMinutes).toBe(18);
   });
 
-  it('两排切换：和谁比（新手按下）、看哪几条（两条都看按下，第三个是只看新手）；三个按钮和复制链接都在；成绩表、事后看和按钮在轨迹图前面', () => {
+  it('两排切换：和谁比（新手按下）、看哪几条（两条都看按下，第三个是只看新手）；三个按钮、复制挑战和复制链接都在；成绩表、事后看和按钮在轨迹图前面', () => {
     expect(switchIn(html, 'data-rival')).toEqual([
       ['novice', true, text.novice],
       ['oracle', false, text.oracle],
@@ -333,15 +344,63 @@ describe('结算页：leadGame（你比新手早）', () => {
     expect(html).toContain(`<div class="st-shown" role="group" aria-label="${text.shownLabel}">`);
     expect(html.indexOf('class="st-rival"')).toBeLessThan(html.indexOf('class="st-shown"'));
     expect(html).toContain(
-      `<div class="st-actions"><button type="button" class="st-replay st-button">${text.replay}</button><button type="button" class="st-new st-button">${text.newShift}</button><button type="button" class="st-home st-button">${text.home}</button><div class="copy-link">`,
+      `<div class="st-actions"><button type="button" class="st-replay st-button">${text.replay}</button><button type="button" class="st-new st-button">${text.newShift}</button><button type="button" class="st-home st-button">${text.home}</button><div class="copy-link"><button type="button" class="copy-link-button" data-copy="challenge">${zhUi.challenge.copy}</button><button type="button" class="copy-link-button" data-copy="link">${zhUi.link.copy}</button><span class="copy-link-note" role="status"></span></div></div>`,
     );
     expect(html.split('data-copy="link"').length - 1).toBe(1);
+    expect(html.split('data-copy="challenge"').length - 1).toBe(1);
     expect(html.indexOf('class="st-side"')).toBeGreaterThan(html.indexOf('class="st-verdict'));
     expect(html.indexOf('class="st-side"')).toBeLessThan(html.indexOf('class="st-route"'));
     expect(html.indexOf('class="st-table"')).toBeLessThan(html.indexOf('class="st-hindsight"'));
     expect(html.indexOf('class="st-note"')).toBeLessThan(html.indexOf('class="st-hindsight"'));
     expect(html.indexOf('class="st-hindsight"')).toBeLessThan(html.indexOf('class="st-actions"'));
     expect(html).toContain(`<h2>${text.routeTitle}</h2>`);
+  });
+});
+
+describe('你的记录（RecordBlock）', () => {
+  const { settlement, params } = pageOf(leadGame());
+  const result = { finish: 455, lead: 12, regret: 30 };
+  const first: PlayOutcome = { play: 1, result, first: result, previousBest: null, stale: false, saved: true };
+  const recordIn = (html: string): string => /<section class="st-record">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+
+  it('还没记下（null）：整块不画，别的部分不变', () => {
+    expect(screenOf(settlement, params)).not.toContain('st-record');
+    const html = screenOf(settlement, params, null, first);
+    expect(html.replace(/<section class="st-record">[\s\S]*?<\/section>/, '')).toBe(screenOf(settlement, params));
+  });
+
+  it('第一次：标题、这次算数、成绩只存在这个浏览器里；在事后看后面、按钮前面', () => {
+    const html = screenOf(settlement, params, null, first);
+    expect(recordIn(html)).toBe(
+      `<h2>${zhUi.records.title}</h2><p>${zhUi.records.firstPlay}</p><p class="st-record-note">${zhUi.records.local}</p>`,
+    );
+    expect(html).toContain('</section><section class="st-record">');
+    expect(html.indexOf('class="st-hindsight"')).toBeLessThan(html.indexOf('class="st-record"'));
+    expect(html.indexOf('class="st-record"')).toBeLessThan(html.indexOf('class="st-actions"'));
+    expect(zhUi.records.title).toBe('你的记录');
+    expect(zhUi.records.firstPlay).toContain('算数');
+    expect(zhUi.records.firstPlay).toContain('练习');
+  });
+
+  it('练习、旧版本、没存下：每一句都是 recordLines、recordNote 给的，按顺序', () => {
+    const outcomes: readonly PlayOutcome[] = [
+      { ...first, play: 2, first: { finish: 470, lead: -3, regret: 45 }, previousBest: { finish: 470, lead: -3, regret: 45, play: 1 } },
+      { ...first, play: 4, first: { finish: 470, lead: -3, regret: 45 }, previousBest: { ...result, play: 3 }, saved: false },
+      { ...first, play: 3, first: { finish: 440, lead: 27, regret: 15 }, previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } },
+      { ...first, stale: true },
+    ];
+    for (const outcome of outcomes) {
+      const lines = recordLines(outcome, zhUi).map((line) => `<p>${line}</p>`).join('');
+      expect(recordIn(screenOf(settlement, params, null, outcome)), JSON.stringify(outcome)).toBe(
+        `<h2>${zhUi.records.title}</h2>${lines}<p class="st-record-note">${recordNote(outcome, zhUi)}</p>`,
+      );
+    }
+    expect(recordIn(screenOf(settlement, params, null, outcomes[0] ?? first))).toContain(
+      '这是你第 2 次玩完这一班，算练习；算数的是第一次，等效下班时间 16:20。',
+    );
+    expect(recordIn(screenOf(settlement, params, null, outcomes[2] ?? first))).toContain(
+      '你在这一班最好的是第 1 次，15:50；这次晚 15 分钟。',
+    );
   });
 });
 
@@ -888,17 +947,20 @@ describe('两排切换', () => {
 });
 
 describe('点击这条路：把组件当函数调，查返回的元素树', () => {
-  it('结算页：回到班次、再玩这一局、换一局、回首页的按钮只挂了 onClick，就是传进来的回调；复制链接收到的是 onCopyLink', () => {
+  it('结算页：回到班次、再玩这一局、换一局、回首页的按钮只挂了 onClick，就是传进来的回调；复制链接收到的是 onCopyLink、复制挑战收到的是 onCopyChallenge；你的记录收到的就是 record', () => {
     const game = leadGame();
+    const result = { finish: 455, lead: 12, regret: 30 };
     const props: SettlementScreenProps = {
       settlement: settle(game.world, game.state),
       params: game.world.params,
       hindsight: null,
+      record: { play: 1, result, first: result, previousBest: null, stale: false, saved: true },
       onBack: () => undefined,
       onReplay: () => undefined,
       onNewShift: () => undefined,
       onHome: () => undefined,
       onCopyLink: () => Promise.resolve(true),
+      onCopyChallenge: () => Promise.resolve(false),
     };
     const tree = callInRender(SettlementScreen, props);
     const cases = [
@@ -914,6 +976,8 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
       expect(propsOf(button).onClick, name).toBe(callback);
     }
     expect(propsOf(onlyElement(tree, CopyLink)).onCopy).toBe(props.onCopyLink);
+    expect(propsOf(onlyElement(tree, CopyLink)).onCopyChallenge).toBe(props.onCopyChallenge);
+    expect(propsOf(onlyElement(tree, RecordBlock)).outcome).toBe(props.record);
   });
 
   it('结算页：两排切换和轨迹图开始都是新手、两条都看；轨迹图收到的是三边的日志和 params；事后看那一块收到 hindsight、mess 和 params；结论的 h2 挂了 ref、tabIndex 为 -1', () => {
@@ -924,11 +988,13 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
       settlement,
       params: game.world.params,
       hindsight: found,
+      record: null,
       onBack: ignore,
       onReplay: ignore,
       onNewShift: ignore,
       onHome: ignore,
       onCopyLink: copyNothing,
+      onCopyChallenge: copyNothing,
     });
     const rivalSwitch = propsOf(onlyElement(tree, RivalSwitch));
     expect(rivalSwitch.rival).toBe('novice');

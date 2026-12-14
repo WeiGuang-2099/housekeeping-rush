@@ -8,7 +8,7 @@
  *    hindsightProps 拿事后看（settlement.ts 的 hindsight），也拿不到 World 和 State。
  *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps、hindsight、hindsightProps 这些名字，
  *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
- *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、再玩这一局和换一局），不进 screenProps，
+ *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、复制挑战、再玩这一局和换一局），不进 screenProps，
  *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。recordKey（这一班在本机成绩
  *    里的身份，records.ts）也读 world.seed 和整个世界，同样只给 App。
  * 2. 消息（docs/DESIGN.md 核心循环的第 2 步）：
