@@ -52,7 +52,7 @@ import { hindsight, settle, type Hindsight, type KeyMoment, type Settlement } fr
 import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { shiftReducer, startShift } from '../src/ui/shift';
-import { browserStore, readItem, writeItem, type KeyValueStore } from '../src/ui/storage';
+import { browserStore, readItem, tryReadItem, writeItem, type KeyValueStore } from '../src/ui/storage';
 import { act, errorOf, play, waitUntil } from './helpers/drive';
 import {
   brokenStore,
@@ -205,6 +205,14 @@ describe('记住选择的存储', () => {
     expect(writeItem(null, 'k', 'v')).toBe(false);
     expect(readItem(brokenStore, 'k')).toBeNull();
     expect(writeItem(brokenStore, 'k', 'v')).toBe(false);
+  });
+
+  it('tryReadItem：分得清没有和读不出：没有这个键给 null，没有存储、读的时候抛错给 undefined；读得出照常给值', () => {
+    const store = memoryStore({ k: 'v' });
+    expect(tryReadItem(store, 'k')).toBe('v');
+    expect(tryReadItem(store, 'missing')).toBeNull();
+    expect(tryReadItem(null, 'k')).toBeUndefined();
+    expect(tryReadItem(brokenStore, 'k')).toBeUndefined();
   });
 
   it('browserStore：Node 里不抛错；全局的 localStorage 没有方法时给 null，有方法时给它本身，一访问就抛错时给 null', () => {

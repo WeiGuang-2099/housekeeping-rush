@@ -1,5 +1,5 @@
 /**
- * 本机存储（docs/DESIGN.md 技术选型的"存储"）：现在只记选的语言（language.ts），阶段 3 的首次成绩和进度也用它。
+ * 本机存储（docs/DESIGN.md 技术选型的"存储"）：记选的语言（language.ts）和本机成绩（records.ts），阶段 3 的进度也用它。
  * 读写都包在 try/catch 里：拿不到存储、读不出、写不进（存满了、禁用了存储、某些隐私模式）时游戏照样能玩，只是下次打开不记得。
  * 纯函数加一个读全局的 browserStore，存储由调用方传进来，测试传一个假的。
  */
@@ -35,13 +35,21 @@ function isStore(value: unknown): value is KeyValueStore {
   );
 }
 
-/** 读 key。没有存储、或者读的时候抛错，都给 null。 */
+/** 读 key。没有这个键、没有存储、读的时候抛错，都给 null。只要个值、不管读没读出来的用它（language.ts）。 */
 export function readItem(store: KeyValueStore | null, key: string): string | null {
-  if (store === null) return null;
+  return tryReadItem(store, key) ?? null;
+}
+
+/**
+ * 读 key，分得清没有和读不出：没有这个键给 null；没有存储、读的时候抛错给 undefined。读完还要写回去的用它
+ * （records.ts：读不出就不写，免得把读不出的那些冲掉）。
+ */
+export function tryReadItem(store: KeyValueStore | null, key: string): string | null | undefined {
+  if (store === null) return undefined;
   try {
     return store.getItem(key);
   } catch {
-    return null;
+    return undefined;
   }
 }
 

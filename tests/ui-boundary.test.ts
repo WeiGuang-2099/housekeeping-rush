@@ -9,8 +9,9 @@
  * 2. 引擎一律从对外入口导入：src/ui、src/content、src/App.tsx 和 src/main.tsx 导入的模块，按路径解析后落在 src/engine 下的，
  *    只能是 src/engine 本身（或者写全的 src/engine/index），'../engine/rules' 这类写法都会被拦下。看不出模块名的动态导入也算违规。
  * 3. 班次进行中界面只读 View：src/ui 下除了例外名单（HOLDS_WORLD）以外的文件，导入子句里不出现拿得到 World、State 的名字
- *    （World、State、observe、generate、apply 这些，reducer 的 ShiftModel、startShift、读种子的 shiftLink 等，以及结算的
- *    settle、settlementProps），也不整体导入、不动态导入、不用 require（整体导入以后用 engine.World，按名字就查不到了）。
+ *    （World、State、observe、generate、apply 这些，reducer 的 ShiftModel、startShift、读种子的 shiftLink 和本机成绩的
+ *    recordKey 等，以及结算的 settle、settlementProps），也不整体导入、不动态导入、不用 require（整体导入以后用
+ *    engine.World，按名字就查不到了）。
  *    例外名单是 reducer（src/ui/shift.ts，持有 World 和 State）和结算的数据（src/ui/settlement.ts，班次结束以后拿 World 和
  *    State 算两边的成绩单），按相对路径比，src/ui 的子目录里以后有同名的文件也照样查；结算页和轨迹图的组件只拿结算数据和
  *    params，不在例外里。回放（阶段 2）读 World，到那一项再加。
@@ -180,6 +181,9 @@ const WORLD_NAMES: readonly string[] = [
   // 事后看：拿 World 和 State 沿你的日志搜计划（关口以后的第 2 批）。App 从 ./ui/shift 导入 hindsightProps；类型 Hindsight 不算。
   'hindsight',
   'hindsightProps',
+  // 本机成绩的键：读 world.seed，按种子重新生成一份不带描述的世界算版本标记（关口以后的第 3 批）。只给 App；
+  // records.ts 的 recordPlay、readHome 只收算好的键，类型 RecordKey 不算。
+  'recordKey',
 ];
 const WHOLE_MODULE = '整体导入';
 const DYNAMIC_LOAD = '动态导入';
@@ -444,7 +448,7 @@ describe('引擎一律从对外入口导入', () => {
 describe('班次进行中界面只读 View', () => {
   const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(path));
 
-  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型；结算的数据不在里面', () => {
+  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型，本机成绩；结算的数据不在里面', () => {
     const names = viewOnly.map(([path]) => fileName(path));
     expect(names).toEqual(
       expect.arrayContaining([
@@ -460,6 +464,7 @@ describe('班次进行中界面只读 View', () => {
         'RouteMap.tsx',
         'route.ts',
         'FloorBase.tsx',
+        'records.ts',
       ]),
     );
     expect(names).not.toContain('settlement.ts');
@@ -769,6 +774,11 @@ describe('检测函数自检', () => {
     expect(worldAccessIn("import { type Settlement, verdictOf } from './settlement';")).toEqual([]);
     expect(worldAccessIn("import type { SettlementData } from './shift';")).toEqual([]);
     expect(worldAccessIn("import { penaltyRows, type ScoreCard } from './settlement';")).toEqual([]);
+  });
+
+  it('只读 View 的检查：本机成绩的 recordKey 会被抓到；records.ts 的函数和类型 RecordKey 不算', () => {
+    expect(worldAccessIn("import { recordKey, type RecordKey } from './shift';")).toEqual(['recordKey']);
+    expect(worldAccessIn("import { readHome, recordPlay, type RecordKey } from './records';")).toEqual([]);
   });
 
   it('只读 View 的检查：导入子句里的名字（含类型、别名）、整体导入和动态导入都会被抓到；更长的名字和注释里的不算', () => {

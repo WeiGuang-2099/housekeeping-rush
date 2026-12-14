@@ -9,7 +9,8 @@
  *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps、hindsight、hindsightProps 这些名字，
  *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
  *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、再玩这一局和换一局），不进 screenProps，
- *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。
+ *    主界面和结算页拿不到种子（tests/ui-boundary.test.ts 同样查 src/ui 下别的文件不导入它）。recordKey（这一班在本机成绩
+ *    里的身份，records.ts）也读 world.seed 和整个世界，同样只给 App。
  * 2. 消息（docs/DESIGN.md 核心循环的第 2 步）：
  *    - 打开页面时先到首页（openHome）：这一班已经生成好，开工就是它。网址没带种子时 picking 为 true，首页可以选难度；
  *      带了种子（别人给的链接，试玩用的也是）就只开这一班，不能改难度。
@@ -55,6 +56,7 @@ import {
   type World,
 } from '../engine';
 import type { ShiftLink } from './link';
+import { recordParams, recordVersion, type RecordKey } from './records';
 import { hindsight, settle, type Hindsight, type Settlement } from './settlement';
 
 /** 现在显示哪一屏：班次主界面，或者班次结束以后的结算页。 */
@@ -188,4 +190,16 @@ export function hindsightProps(model: ShiftModel): Hindsight {
 /** 这一班的链接（种子和难度档）：只给 App 写网址、复制链接、再玩这一局和换一局用，不进 screenProps 和 settlementProps。 */
 export function shiftLink(model: ShiftModel): ShiftLink {
   return { seed: model.world.seed, tier: model.world.params.tier };
+}
+
+/**
+ * 这一班在本机成绩里的身份（records.ts 开头第 3 条）：种子、难度档和版本标记。指纹的原文是不带描述目录重新生成的世界
+ * （描述改了不换标记）的房间和事件，加上去掉只给幽灵和星级用的数值以后的参数（recordParams）。只给 App 记成绩、读首页的
+ * 上次成绩，不进 screenProps、homeProps 和 settlementProps（和 shiftLink 一样读 world.seed）。
+ */
+export function recordKey(model: ShiftModel): RecordKey {
+  const { seed, params } = model.world;
+  const plain = generate(seed, params);
+  const fingerprint = JSON.stringify({ rooms: plain.rooms, events: plain.events, params: recordParams(params) });
+  return { seed, tier: params.tier, version: recordVersion(fingerprint) };
 }
