@@ -502,6 +502,20 @@ function previewTextOf(html: string): string {
   return match[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 }
 
+/** 合法动作的预览里那几句代价（ab-lines 的每一项），按出现的顺序。 */
+function planLinesOf(html: string): string[] {
+  const list = /<ul class="ab-lines">([\s\S]*?)<\/ul>/.exec(html);
+  if (list?.[1] === undefined) throw new Error('预览里没有那几句代价');
+  return [...list[1].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1] ?? '');
+}
+
+/** 没选动作时预览那一块的 HTML：上一个动作的结果（ab-result）和说明（ab-hint），只有这一块的内容。 */
+function idleOf(html: string): string {
+  const match = /<div class="ab-preview" aria-live="polite" aria-label="[^"]*">([\s\S]*?)<\/div><div class="ab-buttons">/.exec(html);
+  if (match?.[1] === undefined) throw new Error('没有预览那一块');
+  return match[1];
+}
+
 describe('动作预览', () => {
   const world = controlledWorld({
     1201: departure(),
@@ -652,11 +666,49 @@ describe('动作预览', () => {
     );
   });
 
-  it('预览休息：步行、几点开始到几点，加一句休息的规矩', () => {
+  it('预览休息：已经在服务间时不写步行，只写几点开始到几点，加一句休息的规矩', () => {
     const state = waitUntil(world, initial(world), world.params.shift.breakEarliest);
-    const text = previewTextOf(renderScreen(world, state, act.break()));
-    expect(text).toContain(zhUi.preview.breakPlan('10:30', '11:00'));
-    expect(text).toContain(zhUi.preview.breakRule);
+    const html = renderScreen(world, state, act.break());
+    expect(planLinesOf(html)).toEqual([zhUi.preview.breakPlan('10:30', '11:00'), zhUi.preview.breakRule]);
+    expect(previewTextOf(html)).not.toContain(zhUi.preview.walk(0, '10:30'));
+  });
+
+  it('预览休息：从门口走回服务间时先写步行几分钟、几点到', () => {
+    // 做完 1204 停在门位 2：118 出发，120 到服务间。
+    const atDoor = waitUntil(world, play(world, initial(world), act.service(1204)), world.params.shift.breakEarliest - 2);
+    expect(planLinesOf(renderScreen(world, atDoor, act.break()))).toEqual([
+      zhUi.preview.walk(2, '10:30'),
+      zhUi.preview.breakPlan('10:30', '11:00'),
+      zhUi.preview.breakRule,
+    ]);
+  });
+
+  it('预览补货、收工还车：在服务间时照样写"就在这里"', () => {
+    const restock = planLinesOf(renderScreen(world, initial(world), act.restock()));
+    expect(restock[0]).toBe(zhUi.preview.walk(0, '08:30'));
+    // 收工还车要先做完退房房和续住房：换一个只有整班不摘牌的请勿打扰房的世界。
+    const empty = controlledWorld({});
+    const rested = play(empty, waitUntil(empty, initial(empty), empty.params.shift.breakEarliest), act.break());
+    const finish = planLinesOf(renderScreen(empty, rested, act.finish()));
+    expect(finish[0]).toBe(zhUi.preview.walk(0, '11:00'));
+  });
+
+  it('补完货、没选动作：动作栏写几点补完、车里几份，不写提示；预览动作时让给预览，做了下一个动作就没有了', () => {
+    // 做完 1204（门位 2）是 17，车里剩 7 份；走回服务间 2 分钟，补货 5 分钟，24（08:54）补完，补满 8 份。
+    const restocked = play(world, initial(world), act.service(1204), act.restock());
+    expect(restocked.cart).toBe(world.params.cart.capacity);
+    const html = renderScreen(world, restocked);
+    expect(idleOf(html)).toBe(`<p class="ab-result">${zhUi.preview.restocked('08:54', world.params.cart.capacity)}</p>`);
+    expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
+    expect(renderScreen(world, restocked, act.wait(1))).not.toContain('ab-result');
+    expect(previewTextOf(renderScreen(world, play(world, restocked, act.wait(1))))).toContain(zhUi.preview.hint);
+  });
+
+  it('休息完、没选动作：动作栏写几点休息完，不写提示', () => {
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const html = renderScreen(world, rested);
+    expect(idleOf(html)).toBe(`<p class="ab-result">${zhUi.preview.rested('11:00')}</p>`);
+    expect(renderScreen(world, rested, act.wait(1))).not.toContain('ab-result');
   });
 
   it('预览打扫：还没休息、到 14:30（含）才结束时，写接下来只能休息；早上出发不写', () => {
@@ -880,5 +932,82 @@ describe('房间描述', () => {
     expect(text).toContain(zhUi.illegal.afterHardStop('17:00'));
     // 先写开门看到，紧接着写原因：index.css 的 .ab-result + .ab-hint 靠这个相邻的先后，读屏软件也先读描述。
     expect(html).toMatch(/<p class="ab-result">[^<]*<\/p><p class="ab-hint">/);
+  });
+});
+
+describe('在门口看到摘牌', () => {
+  const text1207 = zhUi.descriptions['stayover.business.normal.1'].text;
+
+  /** 任务单里这间房那一行写着已摘牌。 */
+  function liftedRow(html: string, room: number): boolean {
+    return rowOf(html, room).includes(`class="ts-fact is-lifted">${zhUi.taskSheet.lifted}<`);
+  }
+
+  it('路过看到一间、打扫完有描述的房间：先写开门看到，紧挨着写在门口看到，不写提示；任务单那一行改成已摘牌', () => {
+    // 1205（门位 3）在 150 摘牌：150 从服务间去 1207（门位 4），153 经过门位 3 看到它，154 到门口，169 做完。
+    const world = controlledWorld({
+      1205: dnd({ dndLiftsAt: 150 }),
+      1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    });
+    const before = waitUntil(world, initial(world), 150);
+    expect(liftedRow(renderScreen(world, before), 1205)).toBe(false);
+    const state = play(world, before, act.service(1207));
+    const html = renderScreen(world, state);
+    expect(idleOf(html)).toBe(
+      `<p class="ab-result">${zhUi.preview.opened(1207, text1207)}</p><p class="ab-result">${zhUi.preview.noticed([1205])}</p>`,
+    );
+    expect(liftedRow(html, 1205)).toBe(true);
+    // 预览动作时两句都让给预览；做了下一个动作（在门口等 1 分钟，什么都没看到）就没有了，写提示，任务单照样是已摘牌。
+    expect(renderScreen(world, state, act.wait(1))).not.toContain('ab-result');
+    const next = renderScreen(world, play(world, state, act.wait(1)));
+    expect(next).not.toContain('ab-result');
+    expect(previewTextOf(next)).toContain(zhUi.preview.hint);
+    expect(liftedRow(next, 1205)).toBe(true);
+  });
+
+  it('补货的路上看到两间：先写几点补完，再写在门口看到，房号按 view.rooms 的顺序', () => {
+    // 同 rules.service.test.ts：1201（门位 1）和 1205（门位 3）都在 170 摘牌。150 去 1208，169 做完，等 1 分钟到 170；
+    // 回服务间补货：171 经过门位 3 看到 1205，173 经过门位 1 看到 1201，174 到服务间，179（11:29）补完。
+    const world = controlledWorld({ 1201: dnd({ dndLiftsAt: 170 }), 1205: dnd({ dndLiftsAt: 170 }), 1208: stayover() });
+    const state = play(world, waitUntil(world, initial(world), 150), act.service(1208), act.wait(1), act.restock());
+    const html = renderScreen(world, state);
+    expect(idleOf(html)).toBe(
+      `<p class="ab-result">${zhUi.preview.restocked('11:29', 8)}</p><p class="ab-result">${zhUi.preview.noticed([1201, 1205])}</p>`,
+    );
+    expect([liftedRow(html, 1201), liftedRow(html, 1205)]).toEqual([true, true]);
+  });
+
+  it('只有在门口看到的那一句：在 1206 门口等到 1205 摘牌，不写提示', () => {
+    // 开工去 1206（门位 3），18 做完，原地等到 150，最后一次等待结束时看到 1205。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1206: stayover() });
+    const waited = waitUntil(world, play(world, initial(world), act.service(1206)), 150);
+    expect(idleOf(renderScreen(world, waited))).toBe(`<p class="ab-result">${zhUi.preview.noticed([1205])}</p>`);
+  });
+
+  it('14:30 起只能休息：两句结果照写，后面紧跟原因', () => {
+    // 1205 在 300 摘牌：341 从服务间去 1207，344 经过门位 3 看到它，345 到门口，360（14:30）做完，还没休息。
+    const world = controlledWorld({
+      1205: dnd({ dndLiftsAt: 300 }),
+      1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    });
+    const state = play(world, waitUntil(world, initial(world), 341), act.service(1207));
+    expect(state.minute).toBe(world.params.shift.breakLatest);
+    expect(idleOf(renderScreen(world, state))).toBe(
+      `<p class="ab-result">${zhUi.preview.opened(1207, text1207)}</p>` +
+        `<p class="ab-result">${zhUi.preview.noticed([1205])}</p>` +
+        `<p class="ab-hint">${zhUi.illegal.mustBreak('14:30')}</p>`,
+    );
+  });
+
+  it('收工还车的路上看到摘牌：班次结束以后只写几点还完车，不写在门口看到', () => {
+    // 10:30 在服务间休息到 11:00，去 1207 打扫，169 做完，在门口等到 200（1205 在 200 摘牌）；
+    // 收工还车：201 经过门位 3 看到 1205，204 到服务间，209（11:59）还完车。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 200 }), 1207: stayover() });
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const ended = play(world, waitUntil(world, play(world, rested, act.service(1207)), 200), act.finish());
+    expect(last(ended)).toMatchObject({ end: 209, outcome: { type: 'finished' }, noticedLifted: [1205] });
+    const html = renderScreen(world, ended);
+    expect(idleOf(html)).toBe(`<p class="ab-hint">${zhUi.preview.ended('11:59')}</p>`);
+    expect(liftedRow(html, 1205)).toBe(true);
   });
 });

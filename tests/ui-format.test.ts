@@ -1,7 +1,8 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、收工时还不知道摘牌的
- * 请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么）、复制链接的结果，
+ * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、已经在服务间时休息不写步行、
+ * 收工时还不知道摘牌的请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么、补完货、休息完，
+ * 以及跟在后面的在门口看到的摘牌）、复制链接的结果，
  * 以及结算页的两边、结论、显示切换、罚时的格子、强制下班的说明和三种记号的提示文字都查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处钉住中文的样子）。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
@@ -37,7 +38,7 @@ import {
   openedText,
   penaltyCell,
   planLines,
-  resultText,
+  resultLines,
   roomSummary,
   shownText,
   sideName,
@@ -177,8 +178,9 @@ describe('openedText', () => {
   });
 });
 
-describe('resultText：动作栏里上一个动作的结果', () => {
+describe('resultLines：动作栏里上一个动作的结果', () => {
   // 1201 开工前已退，1202 在 50 退房；1305 在 1 摘牌；1203 的客人 100 才出门；1207 有描述。没写到的房间整班不摘牌。
+  // 下面这些动作都没走到 13 楼，路上看不到 1305 摘牌，这一步在门口看到的摘牌都是空的，只有动作本身的那一句。
   const world = controlledWorld({
     1201: departure(),
     1202: departure({ availableFrom: 50 }),
@@ -189,38 +191,56 @@ describe('resultText：动作栏里上一个动作的结果', () => {
   const viewOf = (state: State) => observe(world, state);
   const start = initial(world);
 
-  it('开工、等待、补货、休息之后都是 null', () => {
-    expect(resultText(viewOf(start), t)).toBeNull();
-    expect(resultText(viewOf(play(world, start, act.wait(1))), t)).toBeNull();
-    const restocked = play(world, start, act.service(1203), act.restock());
-    expect(last(restocked).outcome.type).toBe('restocked');
-    expect(resultText(viewOf(restocked), t)).toBeNull();
-    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
-    expect(resultText(viewOf(rested), t)).toBeNull();
+  it('开工（没有日志）、等待之后都是空的', () => {
+    expect(resultLines(viewOf(start), t)).toEqual([]);
+    const waited = play(world, start, act.wait(1));
+    expect(last(waited).noticedLifted).toEqual([]);
+    expect(resultLines(viewOf(waited), t)).toEqual([]);
   });
 
   it('开门打扫完有描述的房间：就是 openedText 的开门看到', () => {
     const cleaned = play(world, start, act.service(1207));
+    expect(last(cleaned).noticedLifted).toEqual([]);
     const opened = openedText(viewOf(cleaned), t);
-    expect(opened).not.toBeNull();
-    expect(resultText(viewOf(cleaned), t)).toBe(opened);
+    if (opened === null) throw new Error('打扫完 1207 应当有开门看到');
+    expect(resultLines(viewOf(cleaned), t)).toEqual([opened]);
   });
 
   it('敲门被拒：房号和客人说的回来时间换成钟点；做了下一个动作就没有了', () => {
     const refused = play(world, start, act.service(1203));
     expect(last(refused).outcome).toEqual({ type: 'knockRefused', room: 1203, comeBackAt: 105 });
-    expect(resultText(viewOf(refused), t)).toBe(t.preview.refused(1203, '10:15'));
-    expect(resultText(viewOf(play(world, refused, act.wait(1))), t)).toBeNull();
+    expect(resultLines(viewOf(refused), t)).toEqual([t.preview.refused(1203, '10:15')]);
+    expect(resultLines(viewOf(play(world, refused, act.wait(1))), t)).toEqual([]);
   });
 
   it('打电话：主管这次新报的已退房间和摘牌的请勿打扰房；马上再打一次，没有新的；50 以后再打，只报 1202 已退', () => {
     const first = play(world, start, act.call());
-    expect(resultText(viewOf(first), t)).toBe(t.preview.called([1201], [1305]));
+    expect(resultLines(viewOf(first), t)).toEqual([t.preview.called([1201], [1305])]);
     const again = play(world, first, act.call());
-    expect(resultText(viewOf(again), t)).toBe(t.preview.called([], []));
+    expect(resultLines(viewOf(again), t)).toEqual([t.preview.called([], [])]);
     const later = play(world, waitUntil(world, again, 50), act.call());
-    expect(resultText(viewOf(later), t)).toBe(t.preview.called([1202], []));
-    expect(resultText(viewOf(play(world, later, act.wait(1))), t)).toBeNull();
+    expect(resultLines(viewOf(later), t)).toEqual([t.preview.called([1202], [])]);
+    expect(resultLines(viewOf(play(world, later, act.wait(1))), t)).toEqual([]);
+  });
+
+  it('补货：几点补完（那条日志的 end）、车里几份（View 的 cart）；做了下一个动作就没有了', () => {
+    // 开工去 1207（门位 4）：4 到门口，19 做完，车里剩 7 份；走回服务间 4 分钟，补货 5 分钟，28（08:58）补完，车里 8 份。
+    const restocked = play(world, start, act.service(1207), act.restock());
+    expect(last(restocked)).toMatchObject({ end: 28, outcome: { type: 'restocked' }, noticedLifted: [] });
+    expect(resultLines(viewOf(restocked), t)).toEqual([t.preview.restocked('08:58', 8)]);
+    expect(world.params.cart.capacity).toBe(8);
+    expect(resultLines(viewOf(play(world, restocked, act.wait(1))), t)).toEqual([]);
+    // 份数取的是 View 的 cart：紧档的车装 6 份。
+    const tight = controlledWorld({}, { tier: 'tight' });
+    expect(resultLines(observe(tight, play(tight, initial(tight), act.restock())), t)).toEqual([
+      t.preview.restocked(toClock(tight.params.cart.restockMinutes), 6),
+    ]);
+  });
+
+  it('休息：几点休息完（那条日志的 end）；做了下一个动作就没有了', () => {
+    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+    expect(resultLines(viewOf(rested), t)).toEqual([t.preview.rested('11:00')]);
+    expect(resultLines(viewOf(play(world, rested, act.wait(1))), t)).toEqual([]);
   });
 
   it('钉住中文的样子：敲门被拒写客人在房里；主管报的已退和摘牌各一段，房号用顿号连；什么都没报也写一句', () => {
@@ -229,6 +249,80 @@ describe('resultText：动作栏里上一个动作的结果', () => {
     expect(t.preview.called([1303], [])).toBe('主管报：1303 已退');
     expect(t.preview.called([], [1305])).toBe('主管报：1305 已摘牌');
     expect(t.preview.called([], [])).toBe('主管报：没有新的已退房间，也没有新摘牌的请勿打扰房');
+  });
+
+  it('钉住中文的样子：补完货写钟点和车里几份；休息完写钟点；在门口看到的摘牌，房号用顿号连', () => {
+    expect(t.preview.restocked('10:39', 8)).toBe('10:39 补完货，车里 8 份');
+    expect(t.preview.restocked('10:39', 6)).toBe('10:39 补完货，车里 6 份');
+    expect(t.preview.rested('11:04')).toBe('11:04 休息完');
+    expect(t.preview.noticed([1207])).toBe('在门口看到 1207 摘牌了');
+    expect(t.preview.noticed([1203, 1305])).toBe('在门口看到 1203、1305 摘牌了');
+  });
+});
+
+describe('resultLines：在门口看到的摘牌跟在动作本身的结果后面', () => {
+  // 1205（门位 3）在 150 摘牌。没写到的房间整班不摘牌。
+  const opened1207 = t.preview.opened(1207, t.descriptions['stayover.business.normal.1'].text);
+
+  it('开门看到加一间：150 从服务间去 1207，153 经过 1205 的门位 3 看到它摘牌了；先写开门看到，再写在门口看到', () => {
+    const world = controlledWorld({
+      1205: dnd({ dndLiftsAt: 150 }),
+      1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+    });
+    const state = play(world, waitUntil(world, initial(world), 150), act.service(1207));
+    expect(last(state).noticedLifted).toEqual([1205]);
+    expect(resultLines(observe(world, state), t)).toEqual([opened1207, t.preview.noticed([1205])]);
+    expect(resultLines(observe(world, play(world, state, act.wait(1))), t)).toEqual([]);
+  });
+
+  it('补完货加几间：房号按 view.rooms 的顺序，不按看到的先后', () => {
+    // 同 rules.service.test.ts：1201（门位 1）和 1205（门位 3）都在 170 摘牌。150 去 1208，169 做完，等 1 分钟到 170；
+    // 回服务间补货：171 经过门位 3 看到 1205，173 经过门位 1 看到 1201，174 到服务间，179（11:29）补完。
+    const world = controlledWorld({ 1201: dnd({ dndLiftsAt: 170 }), 1205: dnd({ dndLiftsAt: 170 }), 1208: stayover() });
+    const state = play(world, waitUntil(world, initial(world), 150), act.service(1208), act.wait(1), act.restock());
+    expect(resultLines(observe(world, state), t)).toEqual([t.preview.restocked('11:29', 8), t.preview.noticed([1201, 1205])]);
+  });
+
+  it('敲门被拒、休息也会顺带看到：被拒、休息完那一句在前', () => {
+    // 1207 的客人 300 才出门：150 出发，153 经过门位 3 看到 1205，154 到门口被拒，客人说 13:30 以后再来。
+    const knock = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1207: stayover({ availableFrom: 300 }) });
+    const refused = play(knock, waitUntil(knock, initial(knock), 150), act.service(1207));
+    expect(resultLines(observe(knock, refused), t)).toEqual([t.preview.refused(1207, '13:30'), t.preview.noticed([1205])]);
+    // 开工打扫 1207，19 做完，在门口等到 150 再去休息：151 经过门位 3 看到 1205，154 到服务间，184（11:34）休息完。
+    const rest = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1207: stayover() });
+    const atDoor = waitUntil(rest, play(rest, initial(rest), act.service(1207)), 150);
+    const rested = play(rest, atDoor, act.break());
+    expect(resultLines(observe(rest, rested), t)).toEqual([t.preview.rested('11:34'), t.preview.noticed([1205])]);
+  });
+
+  it('只有在门口看到的那一句：在 1206 门口等到 1205 摘牌；开门的房间没有描述时也只有这一句', () => {
+    // 开工去 1206（门位 3），18 做完，原地等到 150，最后一次等待结束时看到 1205。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1206: stayover(), 1207: stayover() });
+    const waited = waitUntil(world, play(world, initial(world), act.service(1206)), 150);
+    expect(resultLines(observe(world, waited), t)).toEqual([t.preview.noticed([1205])]);
+    // 1207 没有描述，没有开门看到；路上看到 1205 照写。
+    const cleaned = play(world, waitUntil(world, initial(world), 150), act.service(1207));
+    expect(last(cleaned).outcome).toMatchObject({ type: 'cleaned', room: 1207 });
+    expect(resultLines(observe(world, cleaned), t)).toEqual([t.preview.noticed([1205])]);
+  });
+
+  it('打电话报的摘牌只写在主管报的那一句里，没有在门口看到那一句', () => {
+    // 在服务间等到 148 打电话，150 挂断，1205 由电话报摘牌。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }) });
+    const called = play(world, waitUntil(world, initial(world), 148), act.call());
+    expect(resultLines(observe(world, called), t)).toEqual([t.preview.called([], [1205])]);
+  });
+
+  it('收工还车的路上看到的也照样推出来：只看最后一条日志（班次结束以后动作栏不写它，见 ActionBar.tsx）', () => {
+    // 10:30 在服务间休息到 11:00，去 1207 打扫，169 做完，在门口等到 200（1205 在 200 摘牌）；
+    // 收工还车：201 经过门位 3 看到 1205，204 到服务间，209 还完车。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 200 }), 1207: stayover() });
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const atDoor = waitUntil(world, play(world, rested, act.service(1207)), 200);
+    const ended = play(world, atDoor, act.finish());
+    expect(ended.ended).toBe('returned');
+    expect(last(ended)).toMatchObject({ end: 209, outcome: { type: 'finished' }, noticedLifted: [1205] });
+    expect(resultLines(observe(world, ended), t)).toEqual([t.preview.noticed([1205])]);
   });
 });
 
@@ -409,6 +503,32 @@ describe('planLines', () => {
       t.preview.breakRule,
     ]);
     expect(planLines({ type: 'wait', minutes: 4, end: 4 }, view, params, t)).toEqual([t.preview.waitPlan(4, '08:34')]);
+  });
+
+  it('休息：已经在服务间（walk 为 0）时不写"就在这里，几点开始"，下一句就写了几点开始；补货、收工还车照写', () => {
+    expect(planLines({ type: 'break', walk: 0, start: 124, end: 154 }, view, params, t)).toEqual([
+      t.preview.breakPlan('10:34', '11:04'),
+      t.preview.breakRule,
+    ]);
+    // 走 1 分钟也写步行：只有 0 不写。
+    expect(planLines({ type: 'break', walk: 1, start: 124, end: 154 }, view, params, t)).toEqual([
+      t.preview.walk(1, '10:34'),
+      t.preview.breakPlan('10:34', '11:04'),
+      t.preview.breakRule,
+    ]);
+    // 补货和收工还车的"就在这里"后面写的是几点补完、几点还完车，不重复，照写。
+    expect(planLines({ type: 'restock', walk: 0, arrival: 124, end: 129, refill: 2 }, view, params, t)).toEqual([
+      t.preview.walk(0, '10:34'),
+      t.preview.restockPlan('10:39', params.cart.capacity),
+    ]);
+    const known: View = { ...view, rooms: view.rooms.map((room) => ({ ...room, dndLifted: true })) };
+    expect(planLines({ type: 'finish', walk: 0, end: 129, forced: false }, { ...known, minute: 124 }, params, t)).toEqual([
+      t.preview.walk(0, '10:34'),
+      t.preview.finishPlan('10:39'),
+    ]);
+    // 钉住中文的样子：原来两句是"就在这里，10:34 开始"和"10:34 开始休息，11:04 休息完"，说的是同一个钟点。
+    expect(t.preview.walk(0, '10:34')).toBe('就在这里，10:34 开始');
+    expect(t.preview.breakPlan('10:34', '11:04')).toBe('10:34 开始休息，11:04 休息完');
   });
 
   it('收工还车（含强制下班）：没有还不知道摘牌的请勿打扰房时只写步行、还车和强制下班', () => {
@@ -705,7 +825,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     { type: 'finish', walk: 4, end: 9, forced: true },
   ];
 
-  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、上一个动作的三种结果、复制链接的结果，结果里都没有中文', () => {
+  it('已知信息、方块说明、21 个原因、预览的标题和代价、完整说明、上一个动作的几种结果、复制链接的结果，结果里都没有中文', () => {
     const texts = [
       ...facts.map((fact) => factText(fact, TEST_UI)),
       copyNoteText('copied', TEST_UI),
@@ -719,14 +839,25 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     const opened = openedText(view, TEST_UI);
     if (opened === null) throw new Error('打扫完 1207 应当有开门看到');
     texts.push(opened);
-    // 敲门被拒、打完电话的两句：1203 的客人 100 才出门；1201 开工前已退。
+    // 敲门被拒、打完电话、补完货、休息完各一句：1203 的客人 100 才出门；1201 开工前已退。
     const knockWorld = controlledWorld({ 1201: departure(), 1203: stayover({ availableFrom: 100 }) });
-    const refused = resultText(observe(knockWorld, play(knockWorld, initial(knockWorld), act.service(1203))), TEST_UI);
-    const called = resultText(observe(knockWorld, play(knockWorld, initial(knockWorld), act.call())), TEST_UI);
-    if (refused === null || called === null) throw new Error('敲门被拒、打完电话应当各有一句结果');
-    texts.push(refused, called);
-    expect(refused).toBe('[preview.refused 1203 10:15]');
-    expect(called).toBe('[preview.called 1201 ]');
+    const knockStart = initial(knockWorld);
+    const resultsAfter = (state: State): string[] => resultLines(observe(knockWorld, state), TEST_UI);
+    const refused = resultsAfter(play(knockWorld, knockStart, act.service(1203)));
+    const called = resultsAfter(play(knockWorld, knockStart, act.call()));
+    // 被拒在 3 结束，走回服务间 2 分钟，补货 5 分钟，10（08:40）补完。
+    const restocked = resultsAfter(play(knockWorld, knockStart, act.service(1203), act.restock()));
+    const rested = resultsAfter(play(knockWorld, waitUntil(knockWorld, knockStart, params.shift.breakEarliest), act.break()));
+    expect(refused).toEqual(['[preview.refused 1203 10:15]']);
+    expect(called).toEqual(['[preview.called 1201 ]']);
+    expect(restocked).toEqual(['[preview.restocked 08:40 8]']);
+    expect(rested).toEqual(['[preview.rested 11:00]']);
+    // 在门口看到的摘牌跟在补完货后面（同 rules.service.test.ts 的路过用例）：1201、1205 在 170 摘牌，补货的路上看到。
+    const liftWorld = controlledWorld({ 1201: dnd({ dndLiftsAt: 170 }), 1205: dnd({ dndLiftsAt: 170 }), 1208: stayover() });
+    const lifted = play(liftWorld, waitUntil(liftWorld, initial(liftWorld), 150), act.service(1208), act.wait(1), act.restock());
+    const noticed = resultLines(observe(liftWorld, lifted), TEST_UI);
+    expect(noticed).toEqual(['[preview.restocked 11:29 8]', '[preview.noticed 1201,1205]']);
+    texts.push(...refused, ...called, ...restocked, ...rested, ...noticed);
     // 预览里新加的几句确实写出来了：之后一定、可能只能休息，休息的规矩，收工时还不知道摘牌的请勿打扰房。
     const lines = plans.flatMap((plan) => planLines(plan, view, params, TEST_UI));
     for (const marker of ['[preview.breakNextMaybe 14:30]', '[preview.breakNextSure 14:30]', '[preview.breakRule]']) {

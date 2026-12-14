@@ -11,7 +11,18 @@ import { recall, toClock, type Action, type IllegalReason, type Params, type Roo
 import type { CopyStatus } from './CopyLink';
 import { cleaningRange, type EntryKind, type FlagKind } from './outline';
 import type { ActionPlan, DeadlineCheck } from './preview';
-import { justCalled, justOpened, justRefused, splitHung, type RoomFact, type RoomInfo, type RoomTag } from './rooms';
+import {
+  justCalled,
+  justNoticed,
+  justOpened,
+  justRefused,
+  justRestocked,
+  justRested,
+  splitHung,
+  type RoomFact,
+  type RoomInfo,
+  type RoomTag,
+} from './rooms';
 import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
 import type { PenaltyKind, ScoreCard, Verdict } from './settlement';
 
@@ -95,17 +106,34 @@ export function openedText(view: View, t: UiText): string | null {
 }
 
 /**
- * 动作栏没选动作时写在提示位置上的一句：上一个动作的结果（只看最后一条日志，rooms.ts 的 justOpened、justRefused、
- * justCalled）。开门打扫了一间有描述的房间写开门看到（openedText）；敲门被拒写客人说几点以后再来；打给主管写这次新报的
- * 已退房间和已摘牌的请勿打扰房，什么都没报也写一句。别的动作、开工时、开门的房间没有描述时都是 null。
+ * 动作栏没选动作时写在提示位置上的几句：上一个动作的结果，只看最后一条日志（rooms.ts 文件开头第 6、7 条），按这个顺序：
+ * 1. 动作本身的结果，最多一句：开门打扫了一间有描述的房间写开门看到（openedText）；敲门被拒写客人说几点以后再来；
+ *    打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点补完、车里几份；休息写几点休息完。
+ *    等待、收工还车、开门的房间没有描述时没有这一句。
+ * 2. 这一步在门口看到摘了牌的请勿打扰房（justNoticed），有就写一句，跟在第 1 句后面；哪种动作都可能有。
+ * 开工时（没有日志）是空的。班次结束以后动作栏只写几点还完车（ActionBar.tsx），不用这里的结果。
  */
-export function resultText(view: View, t: UiText): string | null {
+export function resultLines(view: View, t: UiText): string[] {
+  const lines: string[] = [];
+  const outcome = outcomeText(view, t);
+  if (outcome !== null) lines.push(outcome);
+  const noticed = justNoticed(view);
+  if (noticed.length > 0) lines.push(t.preview.noticed(noticed));
+  return lines;
+}
+
+/** resultLines 的第 1 句：动作本身的结果；没有为 null。 */
+function outcomeText(view: View, t: UiText): string | null {
   const opened = openedText(view, t);
   if (opened !== null) return opened;
   const refused = justRefused(view);
   if (refused !== null) return t.preview.refused(refused.room, toClock(refused.comeBackAt));
   const called = justCalled(view);
   if (called !== null) return t.preview.called(called.departed, called.lifted);
+  const restocked = justRestocked(view);
+  if (restocked !== null) return t.preview.restocked(toClock(restocked.at), restocked.cart);
+  const rested = justRested(view);
+  if (rested !== null) return t.preview.rested(toClock(rested));
   return null;
 }
 
@@ -209,7 +237,8 @@ function deadlineText(check: DeadlineCheck, t: UiText): string {
 /**
  * 合法动作的预览写成几句话，按显示的顺序（preview.ts 的计划）：
  * 打扫是步行、接着做（有的话）、打扫多久、几点做完或者 17:00 前做不完、客人可能在（有的话）、之后只能休息（一定或可能的话）、
- * 布草、这间房的时限；补货是步行和几点补完；休息是步行、几点开始到几点、休息的规矩；收工还车是步行、几点还完车、
+ * 布草、这间房的时限；补货是步行和几点补完；休息是步行（已经在服务间时不写："就在这里，几点开始"和下一句的几点开始
+ * 休息说的是同一个钟点）、几点开始到几点、休息的规矩；收工还车是步行、几点还完车、
  * 强制下班（17:00 起）、还不知道摘牌的请勿打扰房（名单是 recall 的 stillHung，按 rooms.ts 的 splitHung 分成两句，
  * 有的才写：还说不准会不会摘牌的，罚时是 params.penalties.unfinished；今天不会摘牌了的，不算没做完）；
  * 打电话是几点挂断；等待是等几分钟、到几点。
@@ -239,7 +268,7 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
       return [text.callPlan(toClock(plan.end))];
     case 'break':
       return [
-        text.walk(plan.walk, toClock(plan.start)),
+        ...(plan.walk > 0 ? [text.walk(plan.walk, toClock(plan.start))] : []),
         text.breakPlan(toClock(plan.start), toClock(plan.end)),
         text.breakRule,
       ];

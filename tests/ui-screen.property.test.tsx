@@ -20,8 +20,13 @@
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
  *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。每个状态另画一次不预览时（没选动作，
  *    或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts 和 format.ts）：开门的打扫是那一间的
- *    房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，别的时候没有。
- *    自检确认三种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述。
+ *    房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，补货是补完的钟点和车里的份数，休息是
+ *    休息完的钟点，别的动作没有这一句；这条日志的 noticedLifted 不空时，后面再跟一句在门口看到，正好列出这几间，
+ *    每一间在 View 里都是已摘牌、没做完的请勿打扰房，任务单那一行写已摘牌。班次结束以后一句都没有。
+ *    自检确认动作本身的五种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述。
+ *    在门口看到摘牌大约三班里才有一班，随机的二十班里可能一次都没有（四套参数合起来，跑几百次会碰上一次），所以它的
+ *    自检另用固定种子的样本（fc.sample）：样本的轨迹里有在门口看到的步，不预览时的动作栏画出了那一句，跟在动作本身的
+ *    结果后面。
  * 3. 测试语言：用测试语言包（tests/helpers/language.tsx 的 inTestLanguage）画随机合法序列的每个状态，一个中文字符都没有：
  *    组件的字都取自 context 里的当前语言。
  *
@@ -41,6 +46,7 @@ import {
   PARAMS,
   toClock,
   type Action,
+  type LogEntry,
   type Params,
   type RoomView,
   type State,
@@ -60,6 +66,8 @@ const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
 const TEST_LANGUAGE_RUNS = Math.max(1, Math.floor(UI_RUNS / 2));
 const prefixArb = fc.nat({ max: 60 });
 const noiseArb = fc.array(fc.nat(), { minLength: 1, maxLength: 64 });
+/** 在门口看到摘牌的自检用的固定种子（fc.sample 的 seed）。 */
+const SAMPLE_SEED = 20261214;
 
 const PARAM_SETS: readonly (readonly [string, Params])[] = [
   ...TIERS.map((tier) => [tier, PARAMS[tier]] as const),
@@ -153,10 +161,13 @@ function descriptionOf(room: RoomView): string | null {
   return zhUi.descriptions[id].text;
 }
 
-/** 上一个动作的结果是哪一种，自检用。 */
-type ResultKind = 'opened' | 'refused' | 'called';
+/** 动作本身的结果是哪一种，自检用；在门口看到的那一句是 noticed。 */
+type OutcomeKind = 'opened' | 'refused' | 'called' | 'restocked' | 'rested';
+type ResultKind = OutcomeKind | 'noticed';
 
-/** 上一个动作的结果：哪一种，整句，以及句子里必须原样出现的几段（房号、描述的正文、钟点）。 */
+const OUTCOME_KINDS: readonly OutcomeKind[] = ['opened', 'refused', 'called', 'restocked', 'rested'];
+
+/** 上一个动作的结果的一句：哪一种，整句，以及句子里必须原样出现的几段（房号、描述的正文、钟点、份数）。 */
 interface ExpectedResult {
   readonly kind: ResultKind;
   readonly text: string;
@@ -164,13 +175,28 @@ interface ExpectedResult {
 }
 
 /**
- * 不预览时动作栏该写的上一个动作的结果，照最后一条日志直接推，不用 rooms.ts 和 format.ts：开门的打扫（做完，或者做到
- * 17:00 截断）写那一间的房号和描述（没有描述就不写），敲门被拒写房号和回来时间，打电话写这通电话新报的房间；别的没有。
+ * 不预览时动作栏该写的上一个动作的结果，照最后一条日志直接推，不用 rooms.ts 和 format.ts：先是动作本身的那一句
+ * （outcomeResult），再是这条日志的 noticedLifted 不空时的在门口看到。开工时和班次结束以后都没有。
  * 整句由语言包的模板造，模板丢了房号或正文时期望值也会跟着丢，所以另外直接查 parts。
  */
-function expectedResult(view: View): ExpectedResult | null {
-  const outcome = view.log[view.log.length - 1]?.outcome;
-  if (outcome === undefined) return null;
+function expectedResults(view: View): ExpectedResult[] {
+  const entry = view.log[view.log.length - 1];
+  if (entry === undefined || view.ended !== null) return [];
+  const results: ExpectedResult[] = [];
+  const own = outcomeResult(view, entry);
+  if (own !== null) results.push(own);
+  const noticed = entry.noticedLifted;
+  if (noticed.length > 0) results.push({ kind: 'noticed', text: zhUi.preview.noticed(noticed), parts: noticed.map(String) });
+  return results;
+}
+
+/**
+ * 动作本身的那一句：开门的打扫（做完，或者做到 17:00 截断）写那一间的房号和描述（没有描述就不写），敲门被拒写房号和
+ * 回来时间，打电话写这通电话新报的房间，补货写补完的钟点（日志的 end）和车里的份数（View 的 cart），休息写休息完的钟点；
+ * 别的没有。
+ */
+function outcomeResult(view: View, entry: LogEntry): ExpectedResult | null {
+  const { outcome } = entry;
   switch (outcome.type) {
     case 'cleaned':
     case 'interrupted': {
@@ -190,6 +216,14 @@ function expectedResult(view: View): ExpectedResult | null {
         text: zhUi.preview.called(outcome.newlyDeparted, outcome.newlyLifted),
         parts: [...outcome.newlyDeparted, ...outcome.newlyLifted].map(String),
       };
+    case 'restocked': {
+      const clock = toClock(entry.end);
+      return { kind: 'restocked', text: zhUi.preview.restocked(clock, view.cart), parts: [clock, String(view.cart)] };
+    }
+    case 'breakTaken': {
+      const clock = toClock(entry.end);
+      return { kind: 'rested', text: zhUi.preview.rested(clock), parts: [clock] };
+    }
     default:
       return null;
   }
@@ -251,8 +285,8 @@ describe('主界面：画得出来', () => {
   it.each(PARAM_SETS)(
     '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart，描述逐间是这间房自己的，不预览时上一个动作的结果照最后一条日志写',
     (_name, params) => {
-      // 自检：三种结果确实都画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
-      const results: Record<ResultKind, number> = { opened: 0, refused: 0, called: 0 };
+      // 自检：动作本身的五种结果确实都画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
+      const results: Record<ResultKind, number> = { opened: 0, refused: 0, called: 0, restocked: 0, rested: 0, noticed: 0 };
       let crowded = 0;
       let liftNotes = 0;
       fc.assert(
@@ -315,19 +349,51 @@ describe('主界面：画得出来', () => {
 
             // 不预览时（没选动作，或者取消了预览）动作栏里上一个动作的结果，照最后一条日志直接推。
             const idle = texts(idleBarOf(world, state), RESULT);
-            const expected = expectedResult(view);
-            expect(idle, `${state.minute} 分钟`).toEqual(expected === null ? [] : [expected.text]);
-            if (expected !== null) {
-              for (const part of expected.parts) expect(idle[0], `${state.minute} 分钟`).toContain(part);
-              results[expected.kind]++;
+            const expected = expectedResults(view);
+            expect(idle, at).toEqual(expected.map((result) => result.text));
+            for (const [line, result] of expected.entries()) {
+              for (const part of result.parts) expect(idle[line], at).toContain(part);
+              results[result.kind]++;
+            }
+            // 在门口看到的每一间：View 里是已摘牌、没做完的请勿打扰房，任务单那一行写已摘牌。
+            if (view.ended === null) {
+              for (const id of view.log[view.log.length - 1]?.noticedLifted ?? []) {
+                const room = view.rooms.find((candidate) => candidate.id === id);
+                const label = `${at} 在门口看到 ${id}`;
+                expect([room?.kind, room?.dndLifted, room?.doneAt], label).toEqual(['dnd', true, null]);
+                expect(rows.get(id), label).toContain(`class="ts-fact is-lifted">${zhUi.taskSheet.lifted}<`);
+              }
             }
           }
         }),
         { numRuns: UI_RUNS },
       );
-      for (const kind of ['opened', 'refused', 'called'] as const) expect(results[kind], kind).toBeGreaterThan(0);
+      for (const kind of OUTCOME_KINDS) expect(results[kind], kind).toBeGreaterThan(0);
       expect(crowded).toBeGreaterThan(0);
       expect(liftNotes).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+});
+
+describe('主界面：在门口看到摘牌的自检', () => {
+  it.each(PARAM_SETS)(
+    '%s：固定种子的样本里有在门口看到摘牌的步，不预览时的动作栏画出了那一句，跟在动作本身的结果后面',
+    (_name, params) => {
+      let drawn = 0;
+      const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: UI_RUNS, seed: SAMPLE_SEED });
+      for (const [seed, picks] of samples) {
+        const world = generate(seed, params, GENERAL_POOL);
+        for (const state of playShift(world, picks).states) {
+          const expected = expectedResults(observe(world, state));
+          if (expected.length < 2 || expected.at(-1)?.kind !== 'noticed') continue;
+          expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
+            expected.map((result) => result.text),
+          );
+          drawn++;
+        }
+      }
+      expect(drawn).toBeGreaterThan(0);
     },
     TIMEOUT,
   );

@@ -10,9 +10,9 @@
  * 4. languageState：切换写存储、调 setCurrent；不认识的编号什么也不做；写不进存储也照样切换。
  * 5. 没套 Provider：中文，不能切换。
  * 6. Provider 开局的语言：存储里记着认识的语言就用它，否则用默认；渲染不写存储。
- * 7. 用测试语言画主界面的几种情形（页头带复制链接，班次结束时动作栏带"看结算"），以及复制链接的三种状态、App、
- *    结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过）、只看一边的轨迹图和结算页那一屏的 AppView，
- *    HTML 里一个中文字符都没有，测试语言的标记确实出现了。
+ * 7. 用测试语言画主界面的几种情形（页头带复制链接，班次结束时动作栏带"看结算"，没选动作时上一个动作的各种结果），
+ *    以及复制链接的三种状态、App、结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过）、
+ *    只看一边的轨迹图和结算页那一屏的 AppView，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
  * 8. 测试语言包的自检。
  * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性和读网址的接线在
  *    tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
@@ -76,7 +76,7 @@ import {
   type Game,
 } from './helpers/settlement';
 import { chineseIn, stripComments } from './helpers/source';
-import { controlledWorld, departure, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, stayover } from './helpers/world';
 
 /** 存储现在记着的全部内容。 */
 function contentsOf(store: ReturnType<typeof memoryStore>): Record<string, string> {
@@ -470,6 +470,36 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(testScreen(world, opened)).toContain(
       '<span class="ts-desc">[descriptions.stayover.business.normal.1.text]</span>',
     );
+  });
+});
+
+describe('补完货、休息完、在门口看到摘牌这几句结果也从 context 取字', () => {
+  // 1205（门位 3）在 150 摘牌，1207 有描述；没写到的房间整班不摘牌。
+  const world = controlledWorld({
+    1205: dnd({ dndLiftsAt: 150 }),
+    1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
+  });
+  const start = initial(world);
+  // 开工去 1207，19 做完，车里剩 7 份；走回服务间 4 分钟，补货 5 分钟，28（08:58）补完。
+  const restocked = play(world, start, act.service(1207), act.restock());
+  // 10:30 在服务间休息，11:00 休息完；接着去 1207，153 经过门位 3 看到 1205 摘牌了，169 做完。
+  const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+  const noticed = play(world, rested, act.service(1207));
+  const cases: readonly (readonly [string, State, string])[] = [
+    ['补完货以后', restocked, '<p class="ab-result">[preview.restocked 08:58 8]</p>'],
+    ['休息完以后', rested, '<p class="ab-result">[preview.rested 11:00]</p>'],
+    [
+      '开门看到、又在门口看到摘牌以后',
+      noticed,
+      '<p class="ab-result">[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]</p>' +
+        '<p class="ab-result">[preview.noticed 1205]</p>',
+    ],
+  ];
+
+  it.each(cases)('%s：一个中文字符都没有，结果是测试语言的标记', (_label, state, marker) => {
+    const html = testScreen(world, state);
+    expect(chineseIn(html)).toEqual([]);
+    expect(html).toContain(marker);
   });
 });
 

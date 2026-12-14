@@ -119,6 +119,9 @@ export const zhUi: UiText = {
       ];
       return news.length === 0 ? '主管报：没有新的已退房间，也没有新摘牌的请勿打扰房' : `主管报：${news.join('，')}`;
     },
+    restocked: (clock, cart) => `${clock} 补完货，车里 ${cart} 份`,
+    rested: (clock) => `${clock} 休息完`,
+    noticed: (rooms) => `在门口看到 ${rooms.join('、')} 摘牌了`,
     ended: (clock) => `${clock} 还完车，班次结束`,
     service: (room) => `去 ${room} 打扫`,
     restock: '回服务间补货',

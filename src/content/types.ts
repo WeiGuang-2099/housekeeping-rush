@@ -255,6 +255,15 @@ export interface PreviewText {
    * 电话只报新的变化，已经知道的不再报。
    */
   readonly called: (departed: readonly RoomId[], lifted: readonly RoomId[]) => string;
+  /** 同上，上一个动作补货：clock 是补完的时刻，cart 是车里现在的份数（补满了）。 */
+  readonly restocked: (clock: string, cart: number) => string;
+  /** 同上，上一个动作休息：clock 是休息完的时刻。 */
+  readonly rested: (clock: string) => string;
+  /**
+   * 同上，上一个动作路过或停留在门口时看到摘了牌的请勿打扰房（按 view.rooms 的顺序，至少一间）。哪种动作都可能有，
+   * 写在动作本身的那一句后面。打电话报的摘牌写在 called 里，不在这里。
+   */
+  readonly noticed: (rooms: readonly RoomId[]) => string;
   /** 班次已经结束（还完车）。clock 是还完车的时刻。 */
   readonly ended: (clock: string) => string;
   /** 各个动作的标题。 */
@@ -296,7 +305,10 @@ export interface PreviewText {
   readonly restockPlan: (clock: string, capacity: number) => string;
   /** 打电话：几点挂断，主管报的是挂断那一刻的房态。 */
   readonly callPlan: (clock: string) => string;
-  /** 休息：几点开始（到达服务间的时刻），几点休息完；休息的规矩（每班必须休息一次，休息过才能收工）。 */
+  /**
+   * 休息：几点开始（到达服务间的时刻），几点休息完；休息的规矩（每班必须休息一次，休息过才能收工）。
+   * 已经在服务间时不写步行那一句（walk 的"就在这里，几点开始"），这一句就写了几点开始。
+   */
   readonly breakPlan: (start: string, end: string) => string;
   readonly breakRule: string;
   /** 等待：等几分钟，到几点；选分钟数的那一排按钮的说明。 */

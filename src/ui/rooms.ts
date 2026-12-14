@@ -29,8 +29,11 @@
  * 6. 刚开过门的房间（justOpened）：最后一条日志是开门的打扫（做完，或者做到 17:00 被截断）时，就是那间房；
  *    没有日志、敲门被拒、别的动作都没有。动作栏没选动作时写"开门看到"的描述用它，不另外记状态，全由 View 推出：
  *    做了下一个动作就没有了。
- * 7. 同样只看最后一条日志的还有两个：刚敲门被拒（justRefused），是那间房和客人说的回来时间；刚打完电话（justCalled），
- *    是主管这次新报的已退房间和已摘牌的请勿打扰房（电话只报新的变化）。动作栏没选动作时写上一个动作的结果用它们。
+ * 7. 同样只看最后一条日志的还有这几个：刚敲门被拒（justRefused），是那间房和客人说的回来时间；刚打完电话（justCalled），
+ *    是主管这次新报的已退房间和已摘牌的请勿打扰房（电话只报新的变化）；刚补完货（justRestocked），是补完的时刻（那条日志的
+ *    end）和车里现在的份数（view.cart）；刚休息完（justRested），是休息完的时刻（end）。另有在门口看到的摘牌（justNoticed）：
+ *    这一步路过或停留在门位时新看到摘了牌的请勿打扰房（日志的 noticedLifted，电话报的不在里面），哪种动作都可能有，
+ *    常常是空的。动作栏没选动作时写上一个动作的结果用它们。
  * 8. 今天不会摘牌了（hungForGood）：摘牌只在 params.dnd 的 [liftFrom, liftTo) 里的某一分钟发生（generate.ts），
  *    这是任务单上写明的公开规则；确认仍挂牌的时刻 c 说明摘牌时刻晚于 c（rules.ts 按"摘牌时刻不晚于这一刻"揭晓）。
  *    c 不早于 liftTo - 1 时，时段里已经没有还能摘牌的分钟，这间房今天不会摘牌了：不算没做完，打电话、路过也问不出新消息。
@@ -248,6 +251,34 @@ export interface CallNews {
 export function justCalled(view: View): CallNews | null {
   const outcome = view.log[view.log.length - 1]?.outcome;
   return outcome?.type === 'called' ? { departed: outcome.newlyDeparted, lifted: outcome.newlyLifted } : null;
+}
+
+/** 刚补完货（见文件开头第 7 条）。 */
+export interface Restocked {
+  /** 补完的时刻：最后一条日志的 end。 */
+  readonly at: Minute;
+  /** 车里现在的份数（view.cart），补满了。 */
+  readonly cart: number;
+}
+
+/** 最后一条日志是补货时，补完的时刻和车里现在的份数；没有日志、别的动作都是 null。 */
+export function justRestocked(view: View): Restocked | null {
+  const entry = view.log[view.log.length - 1];
+  return entry?.outcome.type === 'restocked' ? { at: entry.end, cart: view.cart } : null;
+}
+
+/** 最后一条日志是休息时，休息完的时刻（那条日志的 end）；没有日志、别的动作都是 null。 */
+export function justRested(view: View): Minute | null {
+  const entry = view.log[view.log.length - 1];
+  return entry?.outcome.type === 'breakTaken' ? entry.end : null;
+}
+
+/**
+ * 最后一条日志里在门口看到摘了牌的请勿打扰房（见文件开头第 7 条）：日志的 noticedLifted，按 view.rooms 的顺序，
+ * 就是 View 里这一步从还不知道摘牌变成已摘牌、又不是电话报的那几间。哪种动作都可能有；没有日志、这一步没看到的是空的。
+ */
+export function justNoticed(view: View): readonly RoomId[] {
+  return view.log[view.log.length - 1]?.noticedLifted ?? [];
 }
 
 /** 平面图房间方块第二行的说明，见文件开头第 5 条。 */
