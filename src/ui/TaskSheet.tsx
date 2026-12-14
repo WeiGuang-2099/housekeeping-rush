@@ -5,7 +5,11 @@
  *
  * 房号也是按钮：点了预览去这间房打扫，和点平面图上的房间一样（能不能点按 preview.ts 的 canPick）。预览中的那一行描成强调色。
  * 按钮带 data-room，键盘的快捷键认得焦点停在哪间房上（shortcuts.ts）：焦点在正在预览的那间房上按 Enter 就是确认。
- * 开过门的房间在已知信息那一格最后另起一行写房间描述（View 里开门前是 null），做完的房间也写，颜色淡一档。
+ * 开过门的房间在已知信息那一格最后另起一行写房间描述（View 里开门前是 null）。做完的房间折成一行（FoldedFacts）：
+ * 已知信息那一格只露出几点做完（details 的 summary），超了时的贵宾、催房时限也露着（罚了分，要一直看得见）；别的已知信息
+ * （多乱、打扫多久，赶上了的时限）和描述收在里面，点开才看得到，颜色淡一档。做完一间，原来那一行有三四行高，手机上更高，任务单越做越长，要往下滚很远才看到
+ * 还没做的（2026-12-14 GPT 试玩反馈）。开门那一刻的描述照样写在动作栏的开门看到里，平面图方块的提示文字也照样有。
+ * 开过门却没做完的只有被 17:00 截断的那一间，照旧直接写描述，不折。
  * 还不知道摘牌的请勿打扰房（rooms.ts 的 hung 那一组）下面紧跟一行，横跨整张表：摘牌只在几点到几点之间
  * （params.dnd 的 liftFrom、liftTo）。这一组是空的就不写。
  */
@@ -16,7 +20,7 @@ import { recall, toClock, type Action } from '../engine';
 import { descriptionText, factText } from './format';
 import { StatusIcon } from './icons';
 import { canPick, type Preview } from './preview';
-import { roomInfos, taskGroup, taskSheetOrder } from './rooms';
+import { roomInfos, taskGroup, taskSheetOrder, type RoomFact } from './rooms';
 import type { ScreenProps } from './shift';
 
 /** 每一行的格数：图标、房号、房型、线索、已知信息。摘牌时段那一行横跨这么多格。这是表的结构，不是玩法数值。 */
@@ -80,12 +84,14 @@ export function TaskSheet({ view, params, preview = null, onSelect }: TaskSheetP
                   <td className="ts-kind">{t.kind[room.kind]}</td>
                   <td className="ts-clue">{t.clue[room.clue]}</td>
                   <td className="ts-facts">
-                    {info.facts.map((fact) => (
-                      <span key={fact.code} className={`ts-fact is-${fact.code}`}>
-                        {factText(fact, t)}
-                      </span>
-                    ))}
-                    {description !== null && <span className="ts-desc">{description}</span>}
+                    {room.doneAt !== null ? (
+                      <FoldedFacts facts={info.facts} description={description} />
+                    ) : (
+                      <>
+                        <FactSpans facts={info.facts} />
+                        {description !== null && <span className="ts-desc">{description}</span>}
+                      </>
+                    )}
                   </td>
                 </tr>
                 {index === lastHung && (
@@ -102,4 +108,48 @@ export function TaskSheet({ view, params, preview = null, onSelect }: TaskSheetP
       </table>
     </section>
   );
+}
+
+/** 已知信息，一条一个 span。 */
+function FactSpans({ facts }: { readonly facts: readonly RoomFact[] }) {
+  const t = useText();
+  return (
+    <>
+      {facts.map((fact) => (
+        <span key={fact.code} className={`ts-fact is-${fact.code}`}>
+          {factText(fact, t)}
+        </span>
+      ))}
+    </>
+  );
+}
+
+interface FoldedFactsProps {
+  /** 做完的房间的已知信息（rooms.ts 的 roomFacts），其中有一条几点做完。 */
+  readonly facts: readonly RoomFact[];
+  /** 房间描述；没有为 null。 */
+  readonly description: string | null;
+}
+
+/**
+ * 做完的房间折成一行（见文件开头）：summary 里是几点做完，超了时的贵宾、催房时限在它前面（shownWhenFolded）；
+ * 别的已知信息和描述收在 details 里。做完的房间都开过门，多乱一定知道，所以收在里面的至少有一条。
+ * 不给 open，由浏览器记着开没开：刚做完的那一行头一次折起来，是收着的；以后各行按 view.rooms 的顺序挪动时，
+ * key 是房号，还是那个元素，点开的照样开着。
+ */
+function FoldedFacts({ facts, description }: FoldedFactsProps) {
+  return (
+    <details className="ts-more">
+      <summary>
+        <FactSpans facts={facts.filter(shownWhenFolded)} />
+      </summary>
+      <FactSpans facts={facts.filter((fact) => !shownWhenFolded(fact))} />
+      {description !== null && <span className="ts-desc">{description}</span>}
+    </details>
+  );
+}
+
+/** 折起来以后还露在 summary 里的已知信息：几点做完，超了时的贵宾、催房时限。 */
+function shownWhenFolded(fact: RoomFact): boolean {
+  return fact.code === 'done' || ((fact.code === 'vip' || fact.code === 'rush') && fact.overdue);
 }

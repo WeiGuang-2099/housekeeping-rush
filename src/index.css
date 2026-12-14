@@ -594,6 +594,20 @@ body {
   color: var(--quiet);
 }
 
+/*
+ * 做完的房间折成一行（TaskSheet.tsx 的 FoldedFacts）：已知信息那一格只露出几点做完，点开再看多乱、打扫多久和描述。
+ * summary 照浏览器的样子带展开的三角，点得到的只有这一行字，不是整格。
+ */
+.ts-more > summary {
+  width: max-content;
+  cursor: pointer;
+}
+
+.ts-more > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* 还不知道摘牌的那一组下面的一行（TaskSheet.tsx）：摘牌只在几点到几点之间。和这一组一样用 --quiet，字小一号。 */
 .ts-table .ts-lift {
   padding: 0 0 8px;

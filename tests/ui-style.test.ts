@@ -29,6 +29,7 @@
  *    宽。键盘挪动焦点时让出时间轴和动作栏：主界面中间那一块（.shift-body）的控件上写 scroll-margin，上面只在够高的屏幕上、
  *    比最高的时间轴（按 Timeline.tsx 画出来的轨道算）高，下面比量过的动作栏高；不用页面的 scroll-padding（那样一按 Tab
  *    进动作栏页面就跳到最底下）。
+ * 12. 做完的房间折成一行以后（同一天）：summary 只占字的宽度，手形指针，有焦点框。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -538,5 +539,13 @@ describe('时间轴贴在屏幕顶上', () => {
     expect(has('scroll-padding')).toEqual([]);
     // 只写在 .shift-body 里面的元素上：时间轴、动作栏和页头不在里面（ShiftScreen.tsx）。
     expect(has('scroll-margin').map((other) => other.selectors)).toEqual([['.shift-body *'], ['.shift-body *']]);
+  });
+});
+
+describe('做完的房间折成一行', () => {
+  it('summary 只占这一行字的宽度，指针是手形；键盘走到时有焦点框', () => {
+    expect(topLevel('.ts-more > summary', 'width')).toBe('max-content');
+    expect(topLevel('.ts-more > summary', 'cursor')).toBe('pointer');
+    expect(topLevel('.ts-more > summary:focus-visible', 'outline')).toBe('2px solid var(--accent)');
   });
 });

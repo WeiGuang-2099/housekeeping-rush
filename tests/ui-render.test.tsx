@@ -96,6 +96,13 @@ function factsCellOf(html: string, room: number): string {
 /** 已知信息那一格先是一条以上的已知信息，最后是房间描述：已知信息写完才接描述（index.css 让 .ts-desc 另起一行）。 */
 const FACTS_THEN_DESCRIPTION = /^(?:<span class="ts-fact [^"]*">[^<]*<\/span>)+<span class="ts-desc">[^<]*<\/span>$/;
 
+/**
+ * 做完的房间折成一行（TaskSheet.tsx 的 FoldedFacts）：已知信息那一格是一个收着的 details，summary 里是几点做完，
+ * 超了时的贵宾、催房时限在它前面；后面是别的已知信息，有描述的最后是描述。
+ */
+const FOLDED =
+  /^<details class="ts-more"><summary>(?:<span class="ts-fact is-(?:vip|rush)">[^<]*<\/span>)*<span class="ts-fact is-done">[^<]*<\/span><\/summary>(?:<span class="ts-fact [^"]*">[^<]*<\/span>)+(?:<span class="ts-desc">[^<]*<\/span>)?<\/details>$/;
+
 /** 平面图上某间房方块第二行的字：房型简称和说明，去掉标签，中间隔一个空格。 */
 function tagOf(html: string, room: number): string {
   const start = html.indexOf(`data-room="${room}" data-status=`);
@@ -915,12 +922,55 @@ describe('房间描述', () => {
     expect(html).not.toContain(text1203);
   });
 
-  it('任务单的描述写在已知信息那一格的最后：做完的时刻和脏乱写完才接描述', () => {
+  it('做完的房间折成一行：已知信息那一格是收着的 details，summary 里只有几点做完；脏乱写完才接描述，都收在里面', () => {
     const cell = factsCellOf(renderScreen(world, cleaned), 1207);
-    expect(cell).toMatch(FACTS_THEN_DESCRIPTION);
-    expect(cell.endsWith(`<span class="ts-desc">${text1207}</span>`)).toBe(true);
-    expect(cell).toContain('class="ts-fact is-done"');
+    expect(cell).toMatch(FOLDED);
+    // 不给 open：开工以后第一次画出来是收着的，开没开由浏览器记着。
+    expect(cell).not.toMatch(/<details[^>]*\bopen\b/);
+    // 1207 开工就去，4 分钟到门口，打扫 15 分钟，08:49 做完。
+    expect(cell).toContain(`<summary><span class="ts-fact is-done">${zhUi.taskSheet.done('08:49')}</span></summary>`);
+    expect(cell.endsWith(`<span class="ts-desc">${text1207}</span></details>`)).toBe(true);
     expect(cell).toContain('class="ts-fact is-mess"');
+  });
+
+  it('没有描述的房间做完了也折，里面只有脏乱；赶上了的贵宾时限也收进去，summary 里照样只有几点做完', () => {
+    const vipWorld = controlledWorld({ 1201: departure({ vipDeadline: 270 }), 1205: stayover(), 1207: stayover() });
+    const html = renderScreen(vipWorld, play(vipWorld, initial(vipWorld), act.service(1205), act.call(), act.service(1201)));
+    const plain = factsCellOf(html, 1205);
+    expect(plain).toMatch(FOLDED);
+    expect(plain).not.toContain('ts-desc');
+    const vip = factsCellOf(html, 1201);
+    expect(vip).toMatch(FOLDED);
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(vip)?.[1] ?? '';
+    expect(summary).toMatch(/^<span class="ts-fact is-done">[^<]*<\/span>$/);
+    expect(vip.indexOf('class="ts-fact is-vip"')).toBeGreaterThan(vip.indexOf('</summary>'));
+    expect(vip).toContain('class="ts-fact is-mess"');
+    // 没做完的 1207 那一行不折。
+    expect(rowOf(html, 1207)).not.toContain('<details');
+  });
+
+  it('贵宾、催房超了时限：时限那一条留在 summary 里，写在几点做完前面（罚了分，要一直看得见）', () => {
+    // 1201 的贵宾时限是 32（09:02）：开工打电话，走到门位 1，打扫 30 分钟，33（09:03）做完，晚 1 分钟。
+    const lateWorld = controlledWorld({ 1201: departure({ vipDeadline: 32 }), 1207: stayover() });
+    const lateState = play(lateWorld, initial(lateWorld), act.call(), act.service(1201));
+    const done = `<span class="ts-fact is-done">${zhUi.taskSheet.done('09:03')}</span>`;
+    const vip = factsCellOf(renderScreen(lateWorld, lateState), 1201);
+    expect(vip).toMatch(FOLDED);
+    expect(/<summary>([\s\S]*?)<\/summary>/.exec(vip)?.[1]).toBe(
+      `<span class="ts-fact is-vip">${zhUi.taskSheet.vip('09:02', true)}</span>${done}`,
+    );
+    expect(vip.slice(vip.indexOf('</summary>'))).not.toContain('is-vip');
+    // 催房要到阶段 2 有了事件才有，这里直接改 View：1201 换成 32 的催房时限，一样留在 summary 里。
+    const view = observe(lateWorld, lateState);
+    const rushView = {
+      ...view,
+      rooms: view.rooms.map((room) => (room.id === 1201 ? { ...room, vipDeadline: null, rushDeadline: 32 } : room)),
+    };
+    const rush = factsCellOf(renderToStaticMarkup(<TaskSheet view={deepFreeze(rushView)} params={lateWorld.params} />), 1201);
+    expect(rush).toMatch(FOLDED);
+    expect(/<summary>([\s\S]*?)<\/summary>/.exec(rush)?.[1]).toBe(
+      `<span class="ts-fact is-rush">${zhUi.taskSheet.rush('09:02', true)}</span>${done}`,
+    );
   });
 
   it('两间带描述的房间先后开门（两种先后都试）：任务单那一行和方块的提示文字各写自己的描述，动作栏只写刚开门那一间的', () => {
@@ -991,8 +1041,9 @@ describe('房间描述', () => {
     expect(observe(cutWorld, cut).rooms.find((room) => room.id === 1201)?.doneAt).toBeNull();
     const html = renderScreen(cutWorld, cut);
     expect(rowOf(html, 1201)).toContain(`<span class="ts-desc">${textCut}</span>`);
-    // 没做完的那一行也是已知信息写完才接描述。
+    // 没做完的那一行不折，也是已知信息写完才接描述。
     expect(factsCellOf(html, 1201)).toMatch(FACTS_THEN_DESCRIPTION);
+    expect(rowOf(html, 1201)).not.toContain('<details');
     expect(titleOf(html, 1201)).toContain(textCut);
     const text = previewTextOf(html);
     expect(text).toContain(zhUi.preview.opened(1201, textCut));

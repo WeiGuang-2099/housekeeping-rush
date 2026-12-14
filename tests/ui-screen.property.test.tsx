@@ -18,7 +18,9 @@
  *    任务单的摘牌时段那一行：还有不知道摘牌、没做完的请勿打扰房时正好一行，紧跟在最后一个挂牌的行后面，钟点从
  *    params.dnd 读；没有这样的房间就不写。挂牌的房间照 View 直接数，不经 rooms.ts。
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
- *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。
+ *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。做完的房间那一行折起来：已知信息那一格是
+ *    一个没有 open 的 details，summary 里是几点做完（钟点照 View 的 doneAt 换），超了时的贵宾时限（照 View 的 doneAt 和
+ *    vipDeadline 直接比）在它前面，描述收在里面；没做完的行不折。
  *    每个状态另画一次不预览时（没选动作，或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts
  *    和 format.ts）：开门的打扫是那一间的房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，
  *    补货是补完的钟点和车里的份数，休息是休息完的钟点，别的动作没有这一句。做完一间房时再照 View 直接推两句：做完的是
@@ -28,7 +30,8 @@
  *    的步行分钟和 params 推）。这条日志的
  *    noticedLifted 不空时，最后再跟一句在门口看到，正好列出这几间，每一间在 View 里都是已摘牌、没做完的请勿打扰房，
  *    任务单那一行写已摘牌。班次结束以后一句都没有。
- *    自检确认动作本身的五种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述。
+ *    自检确认动作本身的五种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述，做完的房间折起来过（其中有
+ *    超了时的贵宾房）。
  *    在门口看到摘牌大约三班里才有一班，随机的二十班里可能一次都没有（四套参数合起来，跑几百次会碰上一次），所以它的
  *    自检另用固定种子的样本（fc.sample）：样本的轨迹里有在门口看到的步，不预览时的动作栏画出了那一句，跟在动作本身的
  *    结果后面。做完最后一间在随机的二十班里也不一定有（ODD_PARAMS 的楼层大，随机走做不完），它和贵宾房那一句的
@@ -161,6 +164,8 @@ function texts(html: string, pattern: RegExp): string[] {
 const ROW = /<tr[^>]*\bdata-room="(\d+)"[^>]*>([\s\S]*?)<\/tr>/g;
 const TITLE = /<g class="fp-room[^"]*" data-room="(\d+)"[^>]*><title>([\s\S]*?)<\/title>/g;
 const DESCRIPTION = /<span class="ts-desc">([\s\S]*?)<\/span>/g;
+/** 做完的房间折成的一行：没有 open 的 details，第一组是 summary 里的，第二组是收在里面的。 */
+const FOLDED = /<details class="ts-more"><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/;
 const RESULT = /<p class="ab-result">([\s\S]*?)<\/p>/g;
 
 /** 这间房该显示的描述正文：View 里的编号换成中文正文，开门前（编号为 null）是 null。按目录直接取，不经界面的函数。 */
@@ -356,6 +361,8 @@ describe('主界面：画得出来', () => {
       };
       let crowded = 0;
       let liftNotes = 0;
+      let folds = 0;
+      let lateVips = 0;
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
           const world = generate(seed, params, GENERAL_POOL);
@@ -405,6 +412,20 @@ describe('主界面：画得出来', () => {
               if (row === undefined || title === undefined) throw new Error(`${label}：任务单或平面图上没有这间房`);
               const text = descriptionOf(room);
               expect(texts(row, DESCRIPTION), label).toEqual(text === null ? [] : [text]);
+              // 做完的房间折成一行：收着的 details，summary 里是几点做完，超了时的贵宾时限在它前面，描述收在里面；
+              // 没做完的不折。阶段 1 没有催房。
+              const folded = FOLDED.exec(row);
+              if (room.doneAt === null) {
+                expect(folded, label).toBeNull();
+              } else {
+                const done = `<span class="ts-fact is-done">${zhUi.taskSheet.done(toClock(room.doneAt))}</span>`;
+                const late = room.vipDeadline !== null && room.doneAt > room.vipDeadline;
+                const vip = late ? `<span class="ts-fact is-vip">${zhUi.taskSheet.vip(toClock(room.vipDeadline ?? 0), true)}</span>` : '';
+                expect(folded?.[1], label).toBe(vip + done);
+                if (late) lateVips++;
+                expect(texts(folded?.[2] ?? '', DESCRIPTION), label).toEqual(text === null ? [] : [text]);
+                folds++;
+              }
               if (text === null) {
                 expect(title, label).not.toContain('\n');
               } else {
@@ -438,6 +459,8 @@ describe('主界面：画得出来', () => {
       for (const kind of OUTCOME_KINDS) expect(results[kind], kind).toBeGreaterThan(0);
       expect(crowded).toBeGreaterThan(0);
       expect(liftNotes).toBeGreaterThan(0);
+      expect(folds).toBeGreaterThan(0);
+      expect(lateVips).toBeGreaterThan(0);
     },
     TIMEOUT,
   );
