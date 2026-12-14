@@ -64,7 +64,8 @@ describe('factText', () => {
       [{ code: 'vip', deadline: 270, overdue: true }, t.taskSheet.vip('13:00', true)],
       [{ code: 'rush', deadline: 315, overdue: false }, t.taskSheet.rush('13:45', false)],
       [{ code: 'rush', deadline: 315, overdue: true }, t.taskSheet.rush('13:45', true)],
-      [{ code: 'lateCheckout' }, t.taskSheet.lateCheckout],
+      [{ code: 'lateCheckout', at: 210 }, t.taskSheet.lateCheckout('12:00')],
+      [{ code: 'lateCheckout', at: 240 }, t.taskSheet.lateCheckout('12:30')],
       [{ code: 'departed' }, t.taskSheet.departed],
       [{ code: 'notDeparted' }, t.taskSheet.notDeparted],
       [{ code: 'comeBack', at: 165 }, t.taskSheet.comeBack('11:15')],
@@ -86,6 +87,10 @@ describe('factText', () => {
     expect(t.taskSheet.hungForGood('13:59')).not.toBe(t.taskSheet.stillHung('13:59'));
     // 钉住中文的样子：确认的钟点写进去，说明今天不会摘牌了。
     expect(t.taskSheet.hungForGood('13:59')).toBe('13:59 确认仍挂牌，今天不会摘牌了');
+    // 延迟退房写上客人几点走，钟点取自这条已知信息（不同的钟点写出不同的句子）。
+    expect(t.taskSheet.lateCheckout('12:00')).toBe('延迟退房，12:00 退');
+    expect(t.taskSheet.lateCheckout('12:30')).not.toBe(t.taskSheet.lateCheckout('12:00'));
+    expect(factText({ code: 'lateCheckout', at: 210 }, TEST_UI)).toBe('[taskSheet.lateCheckout 12:00]');
     expect(t.taskSheet.workDone(39, 48)).not.toBe(t.taskSheet.workDone(48, 39));
     expect(new Set(Object.values(t.mess)).size).toBe(3);
   });
@@ -720,7 +725,7 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
   const facts: readonly RoomFact[] = [
     { code: 'vip', deadline: 270, overdue: true },
     { code: 'rush', deadline: 315, overdue: false },
-    { code: 'lateCheckout' },
+    { code: 'lateCheckout', at: 210 },
     { code: 'departed' },
     { code: 'notDeparted' },
     { code: 'comeBack', at: 165 },

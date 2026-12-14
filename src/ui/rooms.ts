@@ -13,7 +13,7 @@
  *
  * 3. 已知信息（RoomFact），一间房列成几条，顺序固定：
  *    贵宾时限、催房时限（overdue：做完了的看完成时刻是否晚于时限；没做完的看现在是否已经到了时限，
- *    因为动作至少花 1 分钟，到了时限还没做完就一定赶不上）；延迟退房；
+ *    因为动作至少花 1 分钟，到了时限还没做完就一定赶不上）；延迟退房和客人几点走（checkout.lateCheckout.at）；
  *    做完了的写完成时刻；没做完的按房型写进度：退房房写主管报没报已退；请勿打扰房还不知道摘牌的写最近一次确认仍挂牌的
  *    时刻（recall 的 confirmedAt，没确认过是 null），确认的时刻已经推得出今天不会摘牌的（第 8 条）换成另一条，
  *    已知摘牌的写已摘牌，再和续住房一样写回来时间，没有回来时间、也没开过门的写还没敲过门；
@@ -61,7 +61,7 @@ export type RoomStatus = 'done' | 'locked' | 'later' | 'open';
 export type RoomFact =
   | { readonly code: 'vip'; readonly deadline: Minute; readonly overdue: boolean }
   | { readonly code: 'rush'; readonly deadline: Minute; readonly overdue: boolean }
-  | { readonly code: 'lateCheckout' }
+  | { readonly code: 'lateCheckout'; readonly at: Minute }
   | { readonly code: 'departed' }
   | { readonly code: 'notDeparted' }
   | { readonly code: 'comeBack'; readonly at: Minute }
@@ -118,7 +118,7 @@ export function roomFacts(room: RoomView, now: Minute, params: Params, memory: R
   if (room.rushDeadline !== null) {
     facts.push({ code: 'rush', deadline: room.rushDeadline, overdue: isOverdue(room, room.rushDeadline, now) });
   }
-  if (room.lateCheckout) facts.push({ code: 'lateCheckout' });
+  if (room.lateCheckout) facts.push({ code: 'lateCheckout', at: params.checkout.lateCheckout.at });
   if (room.doneAt !== null) facts.push({ code: 'done', at: room.doneAt });
   else facts.push(...progressFacts(room, params, memory));
   if (room.mess !== null) {

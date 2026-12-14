@@ -1,15 +1,42 @@
 /**
  * "怎么玩"里"一班的时间"画什么（src/ui/outline.ts）：三档和 ODD_PARAMS 钉住，任意参数的性质（小旗分行、竖的时间表、
  * 半点的刻度），以及打扫的分钟数。
+ * 客人类型那几行的数（clueHints）：三档和 ODD_PARAMS 钉住；百分数和乱不乱的界线两侧；任意参数的性质；和 generate 掷出来的
+ * 世界对得上（出门时刻落在说的时段里，说都在的都在，在房里的比例接近说的百分数）。
  */
 
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
-import { PARAMS, SHIFT_START_OF_DAY, type Minute, type Params } from '../src/engine';
-import { cleaningRange, ENTRY_ORDER, FLAG_SPAN, shiftOutline, type EntryKind, type OutlineFlag } from '../src/ui/outline';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  generate,
+  PARAMS,
+  SHIFT_START_OF_DAY,
+  type MessDistribution,
+  type Minute,
+  type Params,
+  type RoomTruth,
+} from '../src/engine';
+import {
+  chancePercent,
+  cleaningRange,
+  clueHints,
+  DEPARTURE_CLUES,
+  ENTRY_ORDER,
+  FLAG_SPAN,
+  MESS_HEAVY,
+  MESS_SLACK,
+  messLean,
+  messPermille,
+  shiftOutline,
+  STAY_CLUES,
+  type ClueHints,
+  type EntryKind,
+  type MessLean,
+  type OutlineFlag,
+} from '../src/ui/outline';
 import { hourTicks } from '../src/ui/timelineModel';
 import { ODD_PARAMS } from './helpers/params';
-import { deepFreeze } from './helpers/play';
+import { deepFreeze, TIERS } from './helpers/play';
 
 describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
   const standardEntries = [
@@ -258,5 +285,315 @@ describe('shiftOutline：任意参数的性质', () => {
     );
     expect(multiLane).toBeGreaterThan(0);
     expect(shared).toBeGreaterThan(0);
+  });
+});
+
+/** 标准档的客人类型（紧档相同）：退房房的线索只管乱不乱。 */
+const STANDARD_HINTS: ClueHints = {
+  stay: [
+    { clue: 'business', inRoom: 30, leave: { from: 0, to: 60 }, mess: 'tidier' },
+    { clue: 'tourist', inRoom: 70, leave: { from: 15, to: 150 }, mess: 'messier' },
+    { clue: 'family', inRoom: 85, leave: { from: 45, to: 180 }, mess: 'messy' },
+    { clue: 'longStay', inRoom: 90, leave: { from: 150, to: 270 }, mess: 'usual' },
+  ],
+  departure: [
+    { clue: 'oneNight', mess: 'usual' },
+    { clue: 'threeNightsPlus', mess: 'messier' },
+    { clue: 'partyOrFamily', mess: 'messy' },
+  ],
+};
+
+describe('clueHints：三档和 ODD_PARAMS 钉住', () => {
+  it('标准档：开工时在房里三成、七成、八成五、九成，出门的时段照抄线索表；乱不乱四档都有', () => {
+    expect(clueHints(PARAMS.standard)).toEqual(STANDARD_HINTS);
+  });
+
+  it('紧档和标准档一样（两档只差布草车）', () => {
+    expect(clueHints(PARAMS.tight)).toEqual(STANDARD_HINTS);
+  });
+
+  it('周末档：在房里的机会都加 inRoomBoost（家庭和长住到顶，都在），出门的时段整体推迟 leaveDelay；乱不乱和标准档相同', () => {
+    expect(PARAMS.weekend.guests).toEqual({ leaveDelay: 30, inRoomBoost: 0.15 });
+    expect(clueHints(PARAMS.weekend)).toEqual({
+      stay: [
+        { clue: 'business', inRoom: 45, leave: { from: 30, to: 90 }, mess: 'tidier' },
+        { clue: 'tourist', inRoom: 85, leave: { from: 45, to: 180 }, mess: 'messier' },
+        { clue: 'family', inRoom: 100, leave: { from: 75, to: 210 }, mess: 'messy' },
+        { clue: 'longStay', inRoom: 100, leave: { from: 180, to: 300 }, mess: 'usual' },
+      ],
+      departure: STANDARD_HINTS.departure,
+    });
+  });
+
+  it('ODD_PARAMS：线索表同标准档，脏乱系数换了（0.75、1.25、1.5），乱不乱跟着系数变', () => {
+    expect(ODD_PARAMS.stayClues).toBe(PARAMS.standard.stayClues);
+    expect(clueHints(ODD_PARAMS)).toEqual({
+      stay: [
+        { clue: 'business', inRoom: 30, leave: { from: 0, to: 60 }, mess: 'tidier' },
+        { clue: 'tourist', inRoom: 70, leave: { from: 15, to: 150 }, mess: 'tidier' },
+        { clue: 'family', inRoom: 85, leave: { from: 45, to: 180 }, mess: 'messier' },
+        { clue: 'longStay', inRoom: 90, leave: { from: 150, to: 270 }, mess: 'tidier' },
+      ],
+      departure: [
+        { clue: 'oneNight', mess: 'tidier' },
+        { clue: 'threeNightsPlus', mess: 'usual' },
+        { clue: 'partyOrFamily', mess: 'messier' },
+      ],
+    });
+  });
+
+  it('打扫时间的期望比普通多或少千分之几：标准档和 ODD_PARAMS 的七条线索', () => {
+    const permilles = (params: Params): number[] => [
+      ...STAY_CLUES.map((clue) => messPermille(params.stayClues[clue].mess, params)),
+      ...DEPARTURE_CLUES.map((clue) => messPermille(params.departureClues[clue].mess, params)),
+    ];
+    // 商务、游客、家庭、长住；住一晚、住三晚以上、聚会或家庭。
+    expect(permilles(PARAMS.standard)).toEqual([-40, 100, 280, 0, -20, 180, 350]);
+    expect(permilles(ODD_PARAMS)).toEqual([-180, -50, 60, -100, -140, 10, 100]);
+  });
+
+  it('两张线索的列表正好是线索表的键，各不重复（少写一种，"三种房间"里就少一行）', () => {
+    for (const params of [PARAMS.standard, PARAMS.tight, PARAMS.weekend, ODD_PARAMS]) {
+      expect([...STAY_CLUES].sort()).toEqual(Object.keys(params.stayClues).sort());
+      expect([...DEPARTURE_CLUES].sort()).toEqual(Object.keys(params.departureClues).sort());
+    }
+    expect(new Set(STAY_CLUES).size).toBe(STAY_CLUES.length);
+    expect(new Set(DEPARTURE_CLUES).size).toBe(DEPARTURE_CLUES.length);
+  });
+});
+
+describe('乱不乱和百分数的界线', () => {
+  /** 标准档的系数下，一条线索的脏乱分布。 */
+  const dist = (tidy: number, normal: number, disaster: number): MessDistribution => ({ tidy, normal, disaster });
+
+  it('界线是千分之 30 和 250；正好在界线上的算进去，差千分之一就不算（标准档的系数，0.8、1.0、1.6）', () => {
+    expect([MESS_SLACK, MESS_HEAVY]).toEqual([30, 250]);
+    const cases: readonly (readonly [MessDistribution, number, MessLean])[] = [
+      [dist(0.15, 0.85, 0), -30, 'tidier'],
+      [dist(0.145, 0.855, 0), -29, 'usual'],
+      [dist(0, 1, 0), 0, 'usual'],
+      [dist(0.005, 0.945, 0.05), 29, 'usual'],
+      [dist(0, 0.95, 0.05), 30, 'messier'],
+      [dist(0.255, 0.245, 0.5), 249, 'messier'],
+      [dist(0.25, 0.25, 0.5), 250, 'messy'],
+      [dist(1, 0, 0), -200, 'tidier'],
+      [dist(0, 0, 1), 600, 'messy'],
+    ];
+    for (const [mess, permille, lean] of cases) {
+      expect(messPermille(mess, PARAMS.standard), JSON.stringify(mess)).toBe(permille);
+      expect(messLean(mess, PARAMS.standard), JSON.stringify(mess)).toBe(lean);
+    }
+  });
+
+  it('比的是普通那一档的系数：同一个分布，系数换了，千分之几跟着变', () => {
+    // 七成普通、三成灾难：标准档多 180，系数换成 0.5、1、1.2 只多 60，换成 0.75、1.25、1.5 只多 60。
+    const mess = dist(0, 0.7, 0.3);
+    expect(messPermille(mess, PARAMS.standard)).toBe(180);
+    const flat: Params = { ...PARAMS.standard, messMultiplier: { tidy: 0.5, normal: 1, disaster: 1.2 } };
+    expect(messPermille(mess, flat)).toBe(60);
+    expect(messLean(mess, flat)).toBe('messier');
+    expect(messPermille(mess, ODD_PARAMS)).toBe(60);
+  });
+
+  it('chancePercent：夹到 0 到 1 再四舍五入成整数；夹完不是 0 和 1 的不舍成 0 和 100', () => {
+    const cases: readonly (readonly [number, number])[] = [
+      [-0.2, 0],
+      [0, 0],
+      [Number.MIN_VALUE, 1],
+      [0.004, 1],
+      [0.016, 2],
+      [0.3, 30],
+      [0.3 + 0.15, 45],
+      [0.85, 85],
+      [0.994, 99],
+      [0.996, 99],
+      [0.9999, 99],
+      [0.85 + 0.15, 100],
+      [1, 100],
+      [0.9 + 0.15, 100],
+    ];
+    for (const [chance, percent] of cases) expect(chancePercent(chance), String(chance)).toBe(percent);
+    // 浮点数加出来的 0.44999999999999996 也是 45；0.996 四舍五入是 100，可它不是都在。
+    expect(0.3 + 0.15).not.toBe(0.45);
+    expect(Math.round(0.996 * 100)).toBe(100);
+  });
+});
+
+/** 一种脏乱分布：三个非负整数按比例换成概率，和为 1（差一点浮点误差）。 */
+const distributionArb: fc.Arbitrary<MessDistribution> = fc
+  .tuple(fc.nat({ max: 100 }), fc.nat({ max: 100 }), fc.nat({ max: 100 }))
+  .filter(([tidy, normal, disaster]) => tidy + normal + disaster > 0)
+  .map(([tidy, normal, disaster]) => {
+    const sum = tidy + normal + disaster;
+    return { tidy: tidy / sum, normal: normal / sum, disaster: disaster / sum };
+  });
+
+/** 开工时在房里的机会：常见的整数成、0 和 1，或者 0 到 1 之间任意一个数。 */
+const chanceArb = fc.oneof(fc.constantFrom(0, 0.05, 0.3, 0.85, 1), fc.double({ min: 0, max: 1, noNaN: true }));
+
+/** 续住的一种线索：在房里的机会、出门的时段（至少 1 分钟）、脏乱分布。share 不影响这几行，随便填。 */
+const stayClueArb = fc
+  .record({
+    inRoomAtStart: chanceArb,
+    leaveFrom: fc.integer({ min: 0, max: 300 }),
+    length: fc.integer({ min: 1, max: 200 }),
+    mess: distributionArb,
+  })
+  .map(({ inRoomAtStart, leaveFrom, length, mess }) => ({ share: 0.25, inRoomAtStart, leaveFrom, leaveTo: leaveFrom + length, mess }));
+
+const departureClueArb = distributionArb.map((mess) => ({ share: 1 / 3, mess }));
+
+/** 随机改动线索表、客人的推迟和加成、脏乱系数（整洁不大于普通，普通不大于灾难）。 */
+const clueParamsArb = fc
+  .record({
+    stay: fc.record({ business: stayClueArb, tourist: stayClueArb, family: stayClueArb, longStay: stayClueArb }),
+    departure: fc.record({ oneNight: departureClueArb, threeNightsPlus: departureClueArb, partyOrFamily: departureClueArb }),
+    leaveDelay: fc.integer({ min: 0, max: 120 }),
+    inRoomBoost: fc.oneof(fc.constant(0), fc.double({ min: -0.3, max: 0.6, noNaN: true })),
+    tidy: fc.integer({ min: 1, max: 100 }),
+    normal: fc.integer({ min: 0, max: 100 }),
+    disaster: fc.integer({ min: 0, max: 100 }),
+  })
+  .map(
+    ({ stay, departure, leaveDelay, inRoomBoost, tidy, normal, disaster }): Params =>
+      deepFreeze({
+        ...PARAMS.standard,
+        stayClues: stay,
+        departureClues: departure,
+        guests: { leaveDelay, inRoomBoost },
+        messMultiplier: { tidy: tidy / 100, normal: (tidy + normal) / 100, disaster: (tidy + normal + disaster) / 100 },
+      }),
+  );
+
+describe('clueHints：任意参数的性质', () => {
+  it('顺序是 STAY_CLUES、DEPARTURE_CLUES；出门的时段是线索表的时段整体推迟 leaveDelay；不修改传入的参数（深度冻结）', () => {
+    fc.assert(
+      fc.property(clueParamsArb, (params) => {
+        const hints = clueHints(params);
+        expect(hints.stay.map((hint) => hint.clue)).toEqual(STAY_CLUES);
+        expect(hints.departure.map((hint) => hint.clue)).toEqual(DEPARTURE_CLUES);
+        for (const hint of hints.stay) {
+          const { leaveFrom, leaveTo } = params.stayClues[hint.clue];
+          expect(hint.leave).toEqual({ from: leaveFrom + params.guests.leaveDelay, to: leaveTo + params.guests.leaveDelay });
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it('百分数：0 到 100 的整数；100 正好是加成以后不小于 1，0 正好是不大于 0；其余离真的机会不超过一个百分点', () => {
+    fc.assert(
+      fc.property(clueParamsArb, (params) => {
+        for (const hint of clueHints(params).stay) {
+          const chance = params.stayClues[hint.clue].inRoomAtStart + params.guests.inRoomBoost;
+          expect(Number.isInteger(hint.inRoom)).toBe(true);
+          expect(hint.inRoom === 100).toBe(chance >= 1);
+          expect(hint.inRoom === 0).toBe(chance <= 0);
+          // 最小的正数（Number.MIN_VALUE）是 1，差出来的正好是一个百分点。
+          if (chance > 0 && chance < 1) expect(Math.abs(hint.inRoom - chance * 100)).toBeLessThanOrEqual(1);
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('乱不乱：千分之几是期望比普通的系数多出的千分比，四舍五入；四档按两条界线分；退房、续住同一个算法', () => {
+    fc.assert(
+      fc.property(clueParamsArb, (params) => {
+        const { messMultiplier } = params;
+        const hints = clueHints(params);
+        const pairs = [
+          ...hints.stay.map((hint) => [params.stayClues[hint.clue].mess, hint.mess] as const),
+          ...hints.departure.map((hint) => [params.departureClues[hint.clue].mess, hint.mess] as const),
+        ];
+        for (const [mess, lean] of pairs) {
+          const expected = mess.tidy * messMultiplier.tidy + mess.normal * messMultiplier.normal + mess.disaster * messMultiplier.disaster;
+          const permille = messPermille(mess, params);
+          expect(Math.abs(permille - (expected / messMultiplier.normal - 1) * 1000)).toBeLessThanOrEqual(0.5 + 1e-6);
+          const band: MessLean =
+            permille >= MESS_HEAVY ? 'messy' : permille >= MESS_SLACK ? 'messier' : permille <= -MESS_SLACK ? 'tidier' : 'usual';
+          expect(lean).toBe(band);
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('把一份整洁挪成灾难，不会变得更整洁（系数整洁不大于普通、普通不大于灾难时）', () => {
+    const order: readonly MessLean[] = ['tidier', 'usual', 'messier', 'messy'];
+    fc.assert(
+      fc.property(clueParamsArb, fc.integer({ min: 1, max: 100 }), (params, part) => {
+        for (const clue of DEPARTURE_CLUES) {
+          const mess = params.departureClues[clue].mess;
+          const moved = Math.min(mess.tidy, part / 100);
+          const messier = { tidy: mess.tidy - moved, normal: mess.normal, disaster: mess.disaster + moved };
+          expect(messPermille(messier, params)).toBeGreaterThanOrEqual(messPermille(mess, params));
+          expect(order.indexOf(messLean(messier, params))).toBeGreaterThanOrEqual(order.indexOf(messLean(mess, params)));
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it('自检：随机参数里四档乱不乱都有，也有都在、都不在和不到一成的', () => {
+    const leans = new Set<MessLean>();
+    let all = 0;
+    let none = 0;
+    let under = 0;
+    fc.assert(
+      fc.property(clueParamsArb, (params) => {
+        const hints = clueHints(params);
+        for (const hint of [...hints.stay, ...hints.departure]) leans.add(hint.mess);
+        for (const hint of hints.stay) {
+          if (hint.inRoom === 100) all++;
+          if (hint.inRoom === 0) none++;
+          if (hint.inRoom > 0 && hint.inRoom < 10) under++;
+        }
+      }),
+      { numRuns: 300, seed: 20261214 },
+    );
+    expect([...leans].sort()).toEqual(['messier', 'messy', 'tidier', 'usual']);
+    expect(all).toBeGreaterThan(0);
+    expect(none).toBeGreaterThan(0);
+    expect(under).toBeGreaterThan(0);
+  });
+});
+
+/** 4 个标准差：每一档几千间房，偶然超出的机会可以不计。 */
+const SIGMAS = 4;
+
+describe.each(TIERS)('clueHints 和 generate 掷出来的世界对得上：%s 档，400 个固定种子', (tier) => {
+  const params = PARAMS[tier];
+  const hints = clueHints(params);
+  // 续住房和请勿打扰房：都带续住的线索，出门时刻的掷法相同。
+  let guestRooms: RoomTruth[] = [];
+
+  beforeAll(() => {
+    guestRooms = Array.from({ length: 400 }, (_, index) => generate(`hints-${tier}-${index}`, params).rooms)
+      .flat()
+      .filter((room) => room.kind !== 'departure');
+  });
+
+  it('每间房的客人要么开工前出门，要么在这种线索说的 [from, to) 里出门；说都在的，一间都没有开工前出门', () => {
+    for (const hint of hints.stay) {
+      const rooms = guestRooms.filter((room) => room.clue === hint.clue);
+      expect(rooms.length, hint.clue).toBeGreaterThan(100);
+      for (const room of rooms) {
+        const left = room.availableFrom === params.shift.beforeStart;
+        const inWindow = room.availableFrom >= hint.leave.from && room.availableFrom < hint.leave.to;
+        expect(left || inWindow, `${hint.clue} ${room.availableFrom}`).toBe(true);
+        if (hint.inRoom === 100) expect(left, `${hint.clue} 说都在`).toBe(false);
+      }
+    }
+  });
+
+  it('开工时在房里的比例接近说的百分数', () => {
+    for (const hint of hints.stay) {
+      const rooms = guestRooms.filter((room) => room.clue === hint.clue);
+      const inRoom = rooms.filter((room) => room.availableFrom >= 0).length;
+      const p = hint.inRoom / 100;
+      const tolerance = SIGMAS * Math.sqrt((p * (1 - p)) / rooms.length);
+      expect(Math.abs(inRoom / rooms.length - p), `${hint.clue}：${inRoom}/${rooms.length}`).toBeLessThanOrEqual(tolerance);
+    }
   });
 });

@@ -1,7 +1,8 @@
 /**
  * 首页（src/ui/HomeScreen.tsx）和"怎么玩"（src/ui/Guide.tsx）画出来的样子：派房单的表头（四格、难度那一格能选和不能选
  * 两种、开工）、三档的说明、开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读
- * （ODD_PARAMS 也跑）；点击这条路；接线。
+ * （ODD_PARAMS 也跑）；点击这条路；接线。三种房间下面的客人类型（format.ts 的 clueLines）：每种房画在哪、三档和 ODD_PARAMS
+ * 钉住中文、"几成"的写法两侧、用测试语言画没有中文。
  */
 
 import type { FormEvent } from 'react';
@@ -9,18 +10,30 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import homeSource from '../src/ui/HomeScreen.tsx?raw';
 import { zhUi } from '../src/content/zh/ui';
-import { PARAMS, toClock, type Params, type Tier } from '../src/engine';
+import { PARAMS, toClock, type Params, type RoomKind, type Tier } from '../src/engine';
 import { ICON_INSET, ICON_SIZE, ID_BASELINE, TAG_BASELINE, TEXT_INSET } from '../src/ui/FloorPlan';
 import { ROOM_HEIGHT, ROOM_WIDTH } from '../src/ui/floorGeometry';
-import { entryText, flagText, guideNotes, guideRoomText, homeFacts, tierNote } from '../src/ui/format';
+import {
+  clueLines,
+  entryText,
+  flagText,
+  guideNotes,
+  guideRoomText,
+  homeFacts,
+  messLeanText,
+  stayClueText,
+  tierNote,
+} from '../src/ui/format';
 import { Guide, sampleRooms } from '../src/ui/Guide';
 import { HomeScreen, TIERS as HOME_TIERS } from '../src/ui/HomeScreen';
 import { StatusIcon } from '../src/ui/icons';
-import { shiftOutline } from '../src/ui/outline';
+import { clueHints, shiftOutline, type MessLean } from '../src/ui/outline';
 import { percentOf } from '../src/ui/timelineModel';
+import { inTestLanguage, TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
 import { TIERS } from './helpers/play';
 import { callInRender, elementsIn, missingWiring, onlyElement, propsOf, withClass } from './helpers/probe';
+import { chineseIn } from './helpers/source';
 
 const ignore = (): void => undefined;
 
@@ -341,6 +354,131 @@ describe('怎么玩（Guide）', () => {
       zhUi.guide.departure(3, '12:00', 30, 60, 3),
     );
     expect(guideRoomText('stayover', ODD_PARAMS, zhUi)).toBe(zhUi.guide.stayover(2, 15, 30, 2));
+  });
+
+  it.each(PARAM_SETS)(
+    '%s：那句话和客人类型包在 guide-room-text 里，接在方块后面；退房、续住下面是一张客人类型的表（照 clueLines），请勿打扰下面写同续住房',
+    (_name, params) => {
+      const html = guideHtml(params);
+      const items = [...html.matchAll(/<li class="guide-room" data-kind="(\w+)">([\s\S]*?)<\/li>/g)];
+      expect(items).toHaveLength(3);
+      for (const match of items) {
+        const kind = match[1] as RoomKind;
+        const sentence = `<p><b>${zhUi.kind[kind]}</b>${guideRoomText(kind, params, zhUi)}</p>`;
+        const lines = clueLines(kind, params, zhUi).map((line) => `<div><dt>${line.term}</dt><dd>${line.text}</dd></div>`);
+        const below = kind === 'dnd' ? `<p class="guide-same">${zhUi.guide.sameClues}</p>` : `<dl class="guide-clues">${lines.join('')}</dl>`;
+        expect((match[2] ?? '').endsWith(`</svg><div class="guide-room-text">${sentence}${below}</div>`), kind).toBe(true);
+      }
+      expect(clueLines('departure', params, zhUi)).toHaveLength(3);
+      expect(clueLines('stayover', params, zhUi)).toHaveLength(4);
+      expect(clueLines('dnd', params, zhUi)).toEqual([]);
+    },
+  );
+
+  it.each(PARAM_SETS)('%s：客人类型的顺序和数照 clueHints，名字是任务单上线索的全称；续住那一句照 stayClueText', (_name, params) => {
+    const hints = clueHints(params);
+    expect(clueLines('stayover', params, zhUi)).toEqual(
+      hints.stay.map((hint) => ({ term: zhUi.clue[hint.clue], text: stayClueText(hint, zhUi) })),
+    );
+    expect(clueLines('departure', params, zhUi)).toEqual(
+      hints.departure.map((hint) => ({ term: zhUi.clue[hint.clue], text: zhUi.guide.departureClue(messLeanText(hint.mess, zhUi)) })),
+    );
+  });
+
+  it('客人类型钉住中文（标准档）：在房里几成、在的话几点出门（从开工就开始的只说几点前）、房里乱不乱；紧档一样', () => {
+    const stay = [
+      { term: '商务', text: '开工时三成在房里，在的话 09:30 前出门；房里偏整洁' },
+      { term: '游客', text: '开工时七成在房里，在的话 08:45 到 11:00 出门；房里偏乱' },
+      { term: '家庭', text: '开工时八成多在房里，在的话 09:15 到 11:30 出门；房里常常很乱' },
+      { term: '长住', text: '开工时九成在房里，在的话 11:00 到 13:00 出门；房里不太乱' },
+    ];
+    const departure = [
+      { term: '住一晚', text: '房里不太乱' },
+      { term: '住三晚以上', text: '房里偏乱' },
+      { term: '聚会或家庭', text: '房里常常很乱' },
+    ];
+    for (const tier of ['standard', 'tight'] as const) {
+      expect(clueLines('stayover', PARAMS[tier], zhUi), tier).toEqual(stay);
+      expect(clueLines('departure', PARAMS[tier], zhUi), tier).toEqual(departure);
+    }
+  });
+
+  it('客人类型钉住中文（周末档）：在房里的多了，家庭和长住都在，出门都晚 30 分钟；乱不乱和退房房不变', () => {
+    expect(clueLines('stayover', PARAMS.weekend, zhUi)).toEqual([
+      { term: '商务', text: '开工时四成多在房里，在的话 09:00 到 10:00 出门；房里偏整洁' },
+      { term: '游客', text: '开工时八成多在房里，在的话 09:15 到 11:30 出门；房里偏乱' },
+      { term: '家庭', text: '开工时都在房里，09:45 到 12:00 出门；房里常常很乱' },
+      { term: '长住', text: '开工时都在房里，11:30 到 13:30 出门；房里不太乱' },
+    ]);
+    expect(clueLines('departure', PARAMS.weekend, zhUi)).toEqual(clueLines('departure', PARAMS.standard, zhUi));
+  });
+
+  it('客人类型钉住中文（ODD_PARAMS）：线索表同标准档，脏乱系数换了，乱不乱的词跟着换', () => {
+    expect(clueLines('stayover', ODD_PARAMS, zhUi).map((line) => line.text)).toEqual([
+      '开工时三成在房里，在的话 09:30 前出门；房里偏整洁',
+      '开工时七成在房里，在的话 08:45 到 11:00 出门；房里偏整洁',
+      '开工时八成多在房里，在的话 09:15 到 11:30 出门；房里偏乱',
+      '开工时九成在房里，在的话 11:00 到 13:00 出门；房里偏整洁',
+    ]);
+    expect(clueLines('departure', ODD_PARAMS, zhUi).map((line) => line.text)).toEqual(['房里偏整洁', '房里不太乱', '房里偏乱']);
+  });
+
+  it('乱不乱四档的词各不相同，从整洁到乱：偏整洁、不太乱、偏乱、常常很乱；请勿打扰下面那一行；须知的打扫指向三种房间', () => {
+    const leans: readonly MessLean[] = ['tidier', 'usual', 'messier', 'messy'];
+    expect(leans.map((lean) => messLeanText(lean, zhUi))).toEqual(['偏整洁', '不太乱', '偏乱', '常常很乱']);
+    expect(leans.map((lean) => messLeanText(lean, TEST_UI))).toEqual(leans.map((lean) => `[guide.messLean.${lean}]`));
+    expect(zhUi.guide.sameClues).toBe('客人类型同续住房');
+    expect(zhUi.guide.cleaning.text()).toBe('多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概，见三种房间。');
+    expect(zhUi.guide.cleaning.text()).toContain(zhUi.guide.roomsTitle);
+  });
+
+  it('续住那一句的"几成"：整成写几成（二说两），不整写几成多，不到一成写不到一成；都在不写"在的话"，都不在不写几点出门', () => {
+    const line = (inRoom: number, from: string | null = '08:45'): string => zhUi.guide.stayClue(inRoom, from, '11:00', '偏乱');
+    const tail = '在房里，在的话 08:45 到 11:00 出门；房里偏乱';
+    const cases: readonly (readonly [number, string])[] = [
+      [1, '不到一成'],
+      [9, '不到一成'],
+      [10, '一成'],
+      [11, '一成多'],
+      [19, '一成多'],
+      [20, '两成'],
+      [45, '四成多'],
+      [85, '八成多'],
+      [90, '九成'],
+      [99, '九成多'],
+    ];
+    for (const [inRoom, share] of cases) expect(line(inRoom), String(inRoom)).toBe(`开工时${share}${tail}`);
+    const digits = [10, 20, 30, 40, 50, 60, 70, 80, 90].map((inRoom) => /^开工时(.)成在房里/.exec(line(inRoom))?.[1]);
+    expect(digits).toEqual(['一', '两', '三', '四', '五', '六', '七', '八', '九']);
+    expect(line(0)).toBe('开工前都已出门；房里偏乱');
+    expect(line(100)).toBe('开工时都在房里，08:45 到 11:00 出门；房里偏乱');
+    expect(line(30, null)).toBe('开工时三成在房里，在的话 11:00 前出门；房里偏乱');
+    expect(line(100, null)).toBe('开工时都在房里，11:00 前出门；房里偏乱');
+  });
+
+  it('stayClueText：出门的时段的头不晚于开工（0 或更早）时只说几点前，晚一分钟就说几点到几点；钟点、百分数和词都传进去', () => {
+    const hint = (from: number) => ({ clue: 'business', inRoom: 30, leave: { from, to: 60 }, mess: 'tidier' }) as const;
+    expect(stayClueText(hint(0), TEST_UI)).toBe('[guide.stayClue 30 null 09:30 [guide.messLean.tidier]]');
+    expect(stayClueText(hint(-10), TEST_UI)).toBe('[guide.stayClue 30 null 09:30 [guide.messLean.tidier]]');
+    expect(stayClueText(hint(1), TEST_UI)).toBe('[guide.stayClue 30 08:31 09:30 [guide.messLean.tidier]]');
+  });
+
+  it('用测试语言画：怎么玩（三档和 ODD_PARAMS）和首页一个中文字符都没有，客人类型的标记都画出来了', () => {
+    for (const [name, params] of PARAM_SETS) {
+      expect(chineseIn(renderToStaticMarkup(inTestLanguage(<Guide params={params} />))), name).toEqual([]);
+    }
+    const html = renderToStaticMarkup(inTestLanguage(<Guide params={PARAMS.standard} />));
+    const markers = [
+      '<dt>[clue.business]</dt><dd>[guide.stayClue 30 null 09:30 [guide.messLean.tidier]]</dd>',
+      '<dt>[clue.tourist]</dt><dd>[guide.stayClue 70 08:45 11:00 [guide.messLean.messier]]</dd>',
+      '<dt>[clue.oneNight]</dt><dd>[guide.departureClue [guide.messLean.usual]]</dd>',
+      '<dt>[clue.partyOrFamily]</dt><dd>[guide.departureClue [guide.messLean.messy]]</dd>',
+      '<p class="guide-same">[guide.sameClues]</p>',
+    ];
+    for (const marker of markers) expect(html, marker).toContain(marker);
+    const home = renderToStaticMarkup(inTestLanguage(<HomeScreen params={PARAMS.weekend} picking onPick={ignore} onStart={ignore} />));
+    expect(chineseIn(home)).toEqual([]);
+    expect(home).toContain('<dt>[clue.family]</dt><dd>[guide.stayClue 100 09:45 12:00 [guide.messLean.messy]]</dd>');
   });
 
   it.each(PARAM_SETS)('%s：须知六行，照 guideNotes 的顺序：打扫、布草、走路、服务间、成绩、操作；是表的最后一行', (_name, params) => {

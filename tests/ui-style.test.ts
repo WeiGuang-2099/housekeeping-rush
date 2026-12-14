@@ -16,6 +16,9 @@
  * 7. "怎么玩"改成一张表以后（2026-12-14）：每行的标题竖着写，别的宽度不改回横排。
  * 8. 首页改成派房单以后（2026-12-14）：游戏名字距拉开以后仍在正中（首行缩进等于字距）；单选按钮画成方框，选中的勾用
  *    强调色，键盘走到时有焦点框；开工按钮是强调色，焦点框画在按钮里面、用白色；格子的标题用 --quiet，底色是 --sheet。
+ * 9. "三种房间"每种下面列出客人类型以后（2026-12-14）：三种并排时一行跟着最高的续住房，矮的两种的方块和字仍从顶上排起
+ *    （.guide-room 的 align-content: start，不然多出来的高度分给方块那一行，字就往下掉）；别的宽度不改。客人类型一种一行：
+ *    名字（dt）和那一句（dd）都是行内的，那一句紧跟在名字后面，dd 不带浏览器默认的左缩进。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -356,5 +359,25 @@ describe('首页是一张派房单', () => {
     expect(labels[0]?.selectors).toEqual(expect.arrayContaining(['.home-label', '.home-tiers legend']));
     expect(labels[0]?.declarations.color).toBe('var(--quiet)');
     expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('"三种房间"从顶上排起', () => {
+  it('.guide-room 的方块和字从顶上排，多出来的高度留在下面；别的宽度不改这两条', () => {
+    expect(topLevel('.guide-room', 'align-content')).toBe('start');
+    expect(topLevel('.guide-room', 'align-items')).toBe('start');
+    for (const rule of rulesFor('.guide-room')) {
+      expect(rule.declarations['align-content'] ?? 'start').toBe('start');
+      expect(rule.declarations['align-items'] ?? 'start').toBe('start');
+    }
+  });
+
+  it('客人类型一种一行：名字和那一句都是行内的，dd 不缩进；别的宽度不改', () => {
+    expect(topLevel('.guide-clues dt', 'display')).toBe('inline');
+    expect(topLevel('.guide-clues dd', 'display')).toBe('inline');
+    expect(topLevel('.guide-clues dd', 'margin')).toBe('0');
+    for (const selector of ['.guide-clues dt', '.guide-clues dd']) {
+      for (const rule of rulesFor(selector)) expect(rule.declarations.display ?? 'inline').toBe('inline');
+    }
   });
 });

@@ -6,6 +6,17 @@
 import type { UiText } from '../types';
 import { zhDescriptions } from './descriptions';
 
+/** "几成"里的数字，一到九（二说成"两"）。 */
+const TENTHS = '一两三四五六七八九';
+
+/** 1 到 99 的整数百分数说成"几成"：正好几成的写几成，不整的写几成多，不到一成的写不到一成。 */
+function tenthsOf(percent: number): string {
+  const tenths = Math.floor(percent / 10);
+  if (tenths === 0) return '不到一成';
+  const digit = TENTHS.charAt(tenths - 1);
+  return percent % 10 === 0 ? `${digit}成` : `${digit}成多`;
+}
+
 export const zhUi: UiText = {
   title: '客房冲刺',
   goal: (vipLate, unfinished) =>
@@ -69,7 +80,7 @@ export const zhUi: UiText = {
     noCallYet: '还没打过电话',
     vip: (clock, overdue) => `贵宾 ${clock}${overdue ? ' 超时' : ''}`,
     rush: (clock, overdue) => `催房 ${clock}${overdue ? ' 超时' : ''}`,
-    lateCheckout: '延迟退房',
+    lateCheckout: (clock) => `延迟退房，${clock} 退`,
     departed: '已退房',
     notDeparted: '还没报已退',
     comeBack: (clock) => `${clock} 后可进`,
@@ -277,8 +288,17 @@ export const zhUi: UiText = {
     stayover: (refusedMinutes, min, max, linen) =>
       `直接去敲门。客人在就会说几点以后再来，被拒算 ${refusedMinutes} 分钟。打扫 ${min} 到 ${max} 分钟，用 ${linen} 份布草。`,
     dnd: '摘了牌才能进，打电话问，或者路过门口看。摘了牌就当续住房做；收工时还挂着牌，不算没做完。',
+    stayClue: (inRoom, from, to, mess) => {
+      const leave = from === null ? `${to} 前出门` : `${from} 到 ${to} 出门`;
+      if (inRoom <= 0) return `开工前都已出门；房里${mess}`;
+      if (inRoom >= 100) return `开工时都在房里，${leave}；房里${mess}`;
+      return `开工时${tenthsOf(inRoom)}在房里，在的话 ${leave}；房里${mess}`;
+    },
+    departureClue: (mess) => `房里${mess}`,
+    messLean: { tidier: '偏整洁', usual: '不太乱', messier: '偏乱', messy: '常常很乱' },
+    sameClues: '客人类型同续住房',
     notesTitle: '须知',
-    cleaning: { term: '打扫', text: () => '多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概。' },
+    cleaning: { term: '打扫', text: () => '多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概，见三种房间。' },
     linen: {
       term: '布草',
       text: (capacity, restockMinutes) => `车上最多 ${capacity} 份，不够了回服务间补，一次 ${restockMinutes} 分钟。`,

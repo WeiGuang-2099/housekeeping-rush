@@ -11,6 +11,10 @@
  *    最前面的三间，只是样子。类名以 guide-sample 开头，也不带 data-room：主界面里查"每间房一个方块"的地方只认平面图的
  *    方块。退房和请勿打扰画成还不能进（虚线加锁），续住画成能去。旁边一句怎么进、打扫几分钟、用几份布草（format.ts 的
  *    guideRoomText），数字从 params 取。方块下面一行图例，样子和字同平面图下面的"还不能进"，免得虚线看着像没加载好。
+ *    退房、续住那句话下面是这种房的客人类型，一种一行（2026-12-14，试玩反馈说线索的指导太模糊）：线索的名字加一句
+ *    （format.ts 的 clueLines，数从 outline.ts 的 clueHints 来）。退房只说房里乱不乱；续住还说开工时客人在房里的机会、在的话
+ *    几点出门。请勿打扰房用的是续住的线索，它那句话下面只写一行同续住房。那句话和客人类型包在一个 div 里：窄的时候它们
+ *    一起在方块右边那一栏，宽的时候在方块下面。
  * 3. 须知：其余的规矩（format.ts 的 guideNotes）。
  */
 
@@ -19,7 +23,7 @@ import { useText } from '../content';
 import { toClock, type Clue, type Minute, type Params, type RoomId, type RoomKind } from '../engine';
 import { ICON_INSET, ICON_SIZE, ID_BASELINE, TAG_BASELINE, TEXT_INSET } from './FloorPlan';
 import { ROOM_HEIGHT, ROOM_WIDTH } from './floorGeometry';
-import { entryText, flagText, guideNotes, guideRoomText } from './format';
+import { clueLines, entryText, flagText, guideNotes, guideRoomText } from './format';
 import { GLYPH_SIZE, StatusGlyph, StatusIcon } from './icons';
 import { shiftOutline } from './outline';
 import type { RoomStatus } from './rooms';
@@ -81,10 +85,24 @@ export function Guide({ params }: { readonly params: Params }) {
             {sampleRooms(params).map((room) => (
               <li key={room.kind} className="guide-room" data-kind={room.kind}>
                 <SampleTile room={room} />
-                <p>
-                  <b>{t.kind[room.kind]}</b>
-                  {guideRoomText(room.kind, params, t)}
-                </p>
+                <div className="guide-room-text">
+                  <p>
+                    <b>{t.kind[room.kind]}</b>
+                    {guideRoomText(room.kind, params, t)}
+                  </p>
+                  {room.kind === 'dnd' ? (
+                    <p className="guide-same">{t.guide.sameClues}</p>
+                  ) : (
+                    <dl className="guide-clues">
+                      {clueLines(room.kind, params, t).map((line) => (
+                        <div key={line.term}>
+                          <dt>{line.term}</dt>
+                          <dd>{line.text}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

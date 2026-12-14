@@ -176,7 +176,8 @@ export interface RuleText<Args extends readonly unknown[]> {
 
 /**
  * "怎么玩"（src/ui/Guide.tsx）：首页的主体，主界面页头下面也能展开看。三块：一班的时间（宽的时候是时间轴，窄的时候是
- * 竖的时间表，src/ui/outline.ts 定画什么），三种房间，其余的规矩。钟点由界面用 clock.ts 换好再传进来。
+ * 竖的时间表，src/ui/outline.ts 定画什么），三种房间（每种房下面是它的客人类型），其余的规矩。钟点由界面用 clock.ts 换好
+ * 再传进来。
  */
 export interface GuideText {
   /** 主界面上展开它的那一行。 */
@@ -211,6 +212,18 @@ export interface GuideText {
   readonly departure: (callMinutes: number, lateCheckout: string, min: number, max: number, linen: number) => string;
   readonly stayover: (refusedMinutes: number, min: number, max: number, linen: number) => string;
   readonly dnd: string;
+  /**
+   * 退房、续住那句话下面，客人类型一种一行（src/ui/outline.ts 的 clueHints；线索的名字由界面从 clue 那一节取）。
+   * 续住房的一种：inRoom 是开工时客人在房里的百分数（0 到 100 的整数，0 是都不在，100 是都在），在房里的客人在 from 到 to
+   * 之间出门（from 为 null 时出门的时段从开工就开始，只说 to 以前），mess 是 messLean 里的一个词。
+   */
+  readonly stayClue: (inRoom: number, from: string | null, to: string, mess: string) => string;
+  /** 退房房的一种：退房房的线索只管脏乱，mess 是 messLean 里的一个词。 */
+  readonly departureClue: (mess: string) => string;
+  /** 房里乱不乱，从整洁到乱四档（outline.ts 的 MessLean）：按打扫时间的期望比普通那一档长短分。 */
+  readonly messLean: { readonly tidier: string; readonly usual: string; readonly messier: string; readonly messy: string };
+  /** 请勿打扰那句话下面的一行：客人类型和续住房一样看。 */
+  readonly sameClues: string;
   /** 其余的规矩那一栏的标题。 */
   readonly notesTitle: string;
   /** 其余的规矩，按这个顺序排。 */
@@ -426,7 +439,8 @@ export interface TaskSheetText {
   /** 已知信息，一条一句（rooms.ts 的 RoomFact，按编号取）。 */
   readonly vip: (clock: string, overdue: boolean) => string;
   readonly rush: (clock: string, overdue: boolean) => string;
-  readonly lateCheckout: string;
+  /** 延迟退房：clock 是客人几点走（params.checkout.lateCheckout.at，公开的规则）。 */
+  readonly lateCheckout: (clock: string) => string;
   readonly departed: string;
   readonly notDeparted: string;
   readonly comeBack: (clock: string) => string;

@@ -9,7 +9,7 @@
 import { isDescriptionId, type UiText } from '../content';
 import { recall, toClock, type Action, type IllegalReason, type Params, type RoomKind, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
-import { cleaningRange, type EntryKind, type FlagKind } from './outline';
+import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
 import type { ActionPlan, DeadlineCheck } from './preview';
 import {
   justCalled,
@@ -35,7 +35,7 @@ export function factText(fact: RoomFact, t: UiText): string {
     case 'rush':
       return text.rush(toClock(fact.deadline), fact.overdue);
     case 'lateCheckout':
-      return text.lateCheckout;
+      return text.lateCheckout(toClock(fact.at));
     case 'departed':
       return text.departed;
     case 'notDeparted':
@@ -448,6 +448,52 @@ export function guideRoomText(kind: RoomKind, params: Params, t: UiText): string
     }
     case 'dnd':
       return t.guide.dnd;
+  }
+}
+
+/** 房里乱不乱四档的词（outline.ts 的 MessLean）。 */
+export function messLeanText(lean: MessLean, t: UiText): string {
+  switch (lean) {
+    case 'tidier':
+      return t.guide.messLean.tidier;
+    case 'usual':
+      return t.guide.messLean.usual;
+    case 'messier':
+      return t.guide.messLean.messier;
+    case 'messy':
+      return t.guide.messLean.messy;
+  }
+}
+
+/**
+ * 续住房一种线索的那一句：开工时在房里的百分数，在房里的客人几点出门（时段的头不晚于开工时只说几点以前，传 null），
+ * 房里乱不乱。
+ */
+export function stayClueText(hint: StayClueHint, t: UiText): string {
+  const from = hint.leave.from <= 0 ? null : toClock(hint.leave.from);
+  return t.guide.stayClue(hint.inRoom, from, toClock(hint.leave.to), messLeanText(hint.mess, t));
+}
+
+/**
+ * "三种房间"里一种房那句话下面的客人类型，一种一行，按 outline.ts 的 clueHints 的顺序：term 是线索的名字（任务单上的写法），
+ * text 是那一句。退房房只说乱不乱；续住房还说开工时在不在、几点出门（stayClueText）；请勿打扰房没有（它写一句同续住房）。
+ */
+export function clueLines(
+  kind: RoomKind,
+  params: Params,
+  t: UiText,
+): readonly { readonly term: string; readonly text: string }[] {
+  const hints = clueHints(params);
+  switch (kind) {
+    case 'departure':
+      return hints.departure.map((hint) => ({
+        term: t.clue[hint.clue],
+        text: t.guide.departureClue(messLeanText(hint.mess, t)),
+      }));
+    case 'stayover':
+      return hints.stay.map((hint) => ({ term: t.clue[hint.clue], text: stayClueText(hint, t) }));
+    case 'dnd':
+      return [];
   }
 }
 

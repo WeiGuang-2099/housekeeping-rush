@@ -153,9 +153,31 @@ describe('已知信息', () => {
     expect(vip(exact, done)).toEqual({ code: 'vip', deadline: 33, overdue: false });
   });
 
-  it('延迟退房写在时限之后、进度之前', () => {
+  it('延迟退房写在时限之后、进度之前，带着客人几点走（标准档 12:00，即 210）', () => {
     const world = controlledWorld({ 1204: departure({ lateCheckout: true, availableFrom: 210, vipDeadline: null }) });
-    expect(factsAt(world, initial(world), 1204)).toEqual([{ code: 'lateCheckout' }, { code: 'notDeparted' }]);
+    expect(factsAt(world, initial(world), 1204)).toEqual([{ code: 'lateCheckout', at: 210 }, { code: 'notDeparted' }]);
+    expect(world.params.checkout.lateCheckout.at).toBe(210);
+  });
+
+  it('延迟退房几点走从参数读：改成 12:30（240）就写 240；报了已退、做完以后照样写在最前面；不是延迟退房的不写', () => {
+    const base = PARAMS.standard;
+    const params: Params = { ...base, checkout: { ...base.checkout, lateCheckout: { ...base.checkout.lateCheckout, at: 240 } } };
+    const world = controlledWorld(
+      { 1204: departure({ lateCheckout: true, availableFrom: 240 }), 1201: departure({ availableFrom: 240 }) },
+      { params },
+    );
+    const start = initial(world);
+    expect(factsAt(world, start, 1204)).toEqual([{ code: 'lateCheckout', at: 240 }, { code: 'notDeparted' }]);
+    expect(factsAt(world, start, 1201)).toEqual([{ code: 'notDeparted' }]);
+    // 240 打电话，242 挂断报了已退；走到 1204（门位 2）2 分钟，普通的退房房 30 分钟，274 做完。
+    const called = play(world, waitUntil(world, start, 240), act.call());
+    expect(factsAt(world, called, 1204)).toEqual([{ code: 'lateCheckout', at: 240 }, { code: 'departed' }]);
+    const done = play(world, called, act.service(1204));
+    expect(factsAt(world, done, 1204)).toEqual([
+      { code: 'lateCheckout', at: 240 },
+      { code: 'done', at: 274 },
+      { code: 'mess', level: 'normal', minutes: 30 },
+    ]);
   });
 
   it('续住房：没敲过门；敲门被拒写回来时间；做完写完成时刻和脏乱', () => {

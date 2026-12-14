@@ -28,6 +28,7 @@ import { Cart } from '../src/ui/Cart';
 import { FloorPlan } from '../src/ui/FloorPlan';
 import { Guide } from '../src/ui/Guide';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
+import { clueLines, guideRoomText } from '../src/ui/format';
 import { roomInfos, taskGroup, taskSheetOrder } from '../src/ui/rooms';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { TaskSheet } from '../src/ui/TaskSheet';
@@ -225,6 +226,29 @@ describe('任务单', () => {
     const called = play(odd, initial(odd), act.call());
     expect(called.minute).toBe(ODD_PARAMS.callMinutes);
     expect(render(TaskSheet, odd, called)).toContain(zhUi.taskSheet.lastCall(toClock(ODD_PARAMS.callMinutes)));
+  });
+
+  it('延迟退房的那一行写客人几点走，平面图上鼠标停在方块上的说明也写；钟点从 params.checkout.lateCheckout.at 读', () => {
+    const late = controlledWorld({ 1204: departure({ lateCheckout: true, availableFrom: 210 }) });
+    const start = initial(late);
+    expect(factsCellOf(render(TaskSheet, late, start), 1204)).toBe(
+      `<span class="ts-fact is-lateCheckout">${zhUi.taskSheet.lateCheckout('12:00')}</span>` +
+        `<span class="ts-fact is-notDeparted">${zhUi.taskSheet.notDeparted}</span>`,
+    );
+    const facts = [zhUi.taskSheet.lateCheckout('12:00'), zhUi.taskSheet.notDeparted];
+    const title = titleOf(render(FloorPlan, late, start), 1204);
+    expect(title).toBe(zhUi.taskSheet.summary(1204, zhUi.kind.departure, zhUi.clue.oneNight, facts, null));
+    expect(title).toBe('1204 退房 住一晚：延迟退房，12:00 退，还没报已退');
+    // 改成 12:30（240）：任务单和提示文字都写 12:30，不再写 12:00。
+    const base = PARAMS.standard;
+    const params: Params = { ...base, checkout: { ...base.checkout, lateCheckout: { ...base.checkout.lateCheckout, at: 240 } } };
+    const custom = controlledWorld({ 1204: departure({ lateCheckout: true, availableFrom: 240 }) }, { params });
+    const customRow = rowOf(render(TaskSheet, custom, initial(custom)), 1204);
+    const customTitle = titleOf(render(FloorPlan, custom, initial(custom)), 1204);
+    for (const text of [customRow, customTitle]) {
+      expect(text).toContain(zhUi.taskSheet.lateCheckout('12:30'));
+      expect(text).not.toContain('12:00');
+    }
   });
 });
 
@@ -485,6 +509,50 @@ describe('页头下面的目标和计分', () => {
       renderScreen(world, play(world, late, act.finish())),
     ];
     for (const html of screens) expect(html).toContain(`</header>${goalOf(world.params)}`);
+  });
+});
+
+/** 主界面页头下面那一块"怎么玩"（details 里面的部分）。 */
+function shiftGuideOf(html: string): string {
+  const match = /<details class="shift-guide">([\s\S]*?)<\/details>/.exec(html);
+  if (match?.[1] === undefined) throw new Error('主界面没有"怎么玩"');
+  return match[1];
+}
+
+/** 照 clueLines 写出来的一张客人类型的表。 */
+function cluesHtml(kind: 'departure' | 'stayover', params: Params): string {
+  const lines = clueLines(kind, params, zhUi).map((line) => `<div><dt>${line.term}</dt><dd>${line.text}</dd></div>`);
+  return `<dl class="guide-clues">${lines.join('')}</dl>`;
+}
+
+describe('主界面"怎么玩"里的客人类型', () => {
+  it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
+    '%s：退房、续住那句话下面各一张客人类型的表（字照 clueLines，按这一班的 params），请勿打扰那句话下面写同续住房',
+    (_name, params) => {
+      const world = controlledWorld({}, { params });
+      const guide = shiftGuideOf(renderScreen(world, initial(world)));
+      for (const kind of ['departure', 'stayover'] as const) {
+        expect(guide, kind).toContain(`${guideRoomText(kind, params, zhUi)}</p>${cluesHtml(kind, params)}</div></li>`);
+      }
+      expect(guide).toContain(`${zhUi.guide.dnd}</p><p class="guide-same">${zhUi.guide.sameClues}</p></div></li>`);
+      expect(guide.split('<dl class="guide-clues">').length - 1).toBe(2);
+    },
+  );
+
+  it('钉住中文：标准档商务那一行，周末档家庭那一行（都在房里）；打过电话、班次结束以后还是同一块', () => {
+    const standard = controlledWorld({ 1201: departure() });
+    const start = initial(standard);
+    const guide = shiftGuideOf(renderScreen(standard, start));
+    expect(guide).toContain('<div><dt>商务</dt><dd>开工时三成在房里，在的话 09:30 前出门；房里偏整洁</dd></div>');
+    const weekend = controlledWorld({}, { tier: 'weekend' });
+    expect(shiftGuideOf(renderScreen(weekend, initial(weekend)))).toContain(
+      '<div><dt>家庭</dt><dd>开工时都在房里，09:45 到 12:00 出门；房里常常很乱</dd></div>',
+    );
+    const { breakEarliest, hardStop } = standard.params.shift;
+    const called = play(standard, start, act.call());
+    const rested = play(standard, waitUntil(standard, called, breakEarliest), act.break());
+    const ended = play(standard, waitUntil(standard, rested, hardStop), act.finish());
+    for (const state of [called, ended]) expect(shiftGuideOf(renderScreen(standard, state))).toBe(guide);
   });
 });
 

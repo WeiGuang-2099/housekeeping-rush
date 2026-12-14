@@ -1758,11 +1758,16 @@ body {
   list-style: none;
 }
 
+/*
+ * 三种房间并排时，一行的高度跟着最高的那一种（续住房的客人类型最多）。align-content: start 让多出来的高度留在下面，
+ * 不分给方块和字那两行，三种的方块、字都从顶上排起。
+ */
 .guide-room {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
+  align-content: start;
 }
 
 .guide-tile {
@@ -1781,6 +1786,41 @@ body {
 .guide-room b {
   display: block;
   font-size: 15px;
+}
+
+/* 那句话和下面的客人类型包在一起：窄的时候是方块右边那一栏，宽的时候在方块下面（Guide.tsx 开头第 2 条）。 */
+.guide-room-text {
+  min-width: 0;
+}
+
+/* 客人类型一种一行：名字加粗，后面接着写那一句，折行时从这一栏的左边接着写。 */
+.guide-clues {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.guide-clues > div + div {
+  margin-top: 4px;
+}
+
+.guide-clues dt {
+  display: inline;
+  margin-right: 0.5em;
+  font-weight: 600;
+}
+
+.guide-clues dd {
+  display: inline;
+  margin: 0;
+}
+
+/* 请勿打扰那句话下面的同续住房：字和客人类型那几行一样大。 */
+.guide-room .guide-same {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
 /* 方块下面的图例：样子同平面图下面的"还不能进"（.fp-swatch 的虚线框加锁），字用墨色。 */
