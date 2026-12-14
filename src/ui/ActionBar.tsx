@@ -5,6 +5,8 @@
  * 点了先预览：标题和几句代价（format.ts 的 planLines），等待还能选 1 到上限之间的分钟数（硬约束 11）。
  * 合法才能确认；确认后不能撤销，确认之前可以取消或者换一个（docs/DESIGN.md 的"撤销"）。不合法的写出原因（cannotText，
  * 一般就是 illegalText）。
+ * 键盘上 Enter 确认、Esc 取消（shortcuts.ts，App 在 document 上听），确认、取消按钮的提示文字（title）写着这个。
+ * 等几分钟的按钮带 data-wait，五个动作按钮带 data-action，快捷键认得焦点停在哪一个上。
  * 只剩一种动作能做时（17:00 以后、14:30 起还没休息、班次结束），别的按钮不能点（preview.ts 的 canPick），
  * 没选动作时把这条原因写在预览的位置上。文字一律从语言包取。
  *
@@ -68,10 +70,16 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
             <div className="ab-head">
               <h2 className="ab-title">{actionTitle(preview.action, t)}</h2>
               <div className="ab-decide">
-                <button type="button" className="ab-cancel" onClick={onCancel}>
+                <button type="button" className="ab-cancel" title={t.shortcuts.cancel} onClick={onCancel}>
                   {t.preview.cancel}
                 </button>
-                <button type="button" className="ab-confirm" disabled={!preview.ok} onClick={onConfirm}>
+                <button
+                  type="button"
+                  className="ab-confirm"
+                  title={t.shortcuts.confirm}
+                  disabled={!preview.ok}
+                  onClick={onConfirm}
+                >
                   {t.preview.confirm}
                 </button>
               </div>
@@ -96,6 +104,7 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
                     key={minutes}
                     type="button"
                     className="ab-wait-option mono"
+                    data-wait={minutes}
                     aria-pressed={preview.action.type === 'wait' && preview.action.minutes === minutes}
                     onClick={() => onSelect({ type: 'wait', minutes })}
                   >

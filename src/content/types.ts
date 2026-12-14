@@ -58,6 +58,7 @@ export interface UiText {
   readonly preview: PreviewText;
   readonly illegal: IllegalText;
   readonly link: LinkText;
+  readonly shortcuts: ShortcutsText;
   readonly settlement: SettlementText;
   readonly home: HomeText;
   readonly guide: GuideText;
@@ -72,6 +73,12 @@ export interface LinkText {
   /** 按钮旁边那一行：复制成功、复制失败。平常是空的，不用文字。 */
   readonly copied: string;
   readonly copyFailed: string;
+}
+
+/** 键盘的快捷键（src/ui/shortcuts.ts）：正在预览时 Enter 确认、Esc 取消。写在动作栏确认、取消按钮的提示文字（title）里。 */
+export interface ShortcutsText {
+  readonly confirm: string;
+  readonly cancel: string;
 }
 
 /**

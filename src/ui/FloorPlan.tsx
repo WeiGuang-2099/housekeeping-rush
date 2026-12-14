@@ -7,6 +7,9 @@
  * 点房间就预览去那间房打扫（核心循环的第 2 步）。能不能点按 preview.ts 的 canPick：只剩一种动作能做时、做完的房间不能点；
  * 别的房间不合法也能点，预览里写原因。预览中的目标描成强调色（线框图的"预览中的目标"）；预览合法、要走路时，
  * 从你的圆点沿走廊画一条虚线到目标（walkPath 经过的门位，跨层时经过电梯）。
+ * 每个方块都带 data-room（做完的、还不能进的也带）。能点的方块是 role 为 button、tabIndex 为 0 的 g，只有它们取得到
+ * 焦点；键盘上的空格和 Enter 由它自己处理，算点一下；正在预览的那一间，Enter 留给键盘的快捷键去确认（shortcuts.ts 的
+ * roomKeyPicks，见那个文件开头第 6 条），方块不再点一次。
  * 底图（楼层名、走廊、电梯、服务间）是 FloorBase.tsx，结算页的轨迹图也用它。
  */
 
@@ -20,6 +23,7 @@ import { GLYPH_SIZE, StatusGlyph, StatusIcon } from './icons';
 import { canPick, planTarget, type Preview } from './preview';
 import { roomInfos, roomTag, type RoomInfo, type RoomStatus } from './rooms';
 import type { ScreenProps } from './shift';
+import { roomKeyPicks } from './shortcuts';
 
 /** 房间方块里的排版（SVG 用户单位）：字离方块左边的距离，房号和第二行的基线，状态图标的大小和离右上角的距离。 */
 export const TEXT_INSET = 12;
@@ -131,7 +135,7 @@ function RoomBlock({ box, info, t, selected, onPick }: RoomBlockProps) {
           'aria-pressed': selected,
           onClick: onPick,
           onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
-            if (event.key === 'Enter' || event.key === ' ') {
+            if (roomKeyPicks(event.key, selected)) {
               event.preventDefault();
               onPick();
             }

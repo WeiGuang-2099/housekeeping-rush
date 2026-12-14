@@ -4,6 +4,7 @@
  * 这两样都来自 recall（只读 View 和 params），顺序和已知信息来自 rooms.ts，文字一律从语言包取。
  *
  * 房号也是按钮：点了预览去这间房打扫，和点平面图上的房间一样（能不能点按 preview.ts 的 canPick）。预览中的那一行描成强调色。
+ * 按钮带 data-room，键盘的快捷键认得焦点停在哪间房上（shortcuts.ts）：焦点在正在预览的那间房上按 Enter 就是确认。
  * 开过门的房间在已知信息那一格最后另起一行写房间描述（View 里开门前是 null），做完的房间也写，颜色淡一档。
  * 还不知道摘牌的请勿打扰房（rooms.ts 的 hung 那一组）下面紧跟一行，横跨整张表：摘牌只在几点到几点之间
  * （params.dnd 的 liftFrom、liftTo）。这一组是空的就不写。
@@ -65,6 +66,7 @@ export function TaskSheet({ view, params, preview = null, onSelect }: TaskSheetP
                       <button
                         type="button"
                         className="ts-pick"
+                        data-room={room.id}
                         aria-label={t.taskSheet.pick(room.id)}
                         aria-pressed={room.id === target}
                         onClick={select}

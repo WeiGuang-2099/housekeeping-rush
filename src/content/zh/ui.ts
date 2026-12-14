@@ -203,6 +203,11 @@ export const zhUi: UiText = {
     copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址',
   },
 
+  shortcuts: {
+    confirm: '也可以按 Enter',
+    cancel: '也可以按 Esc',
+  },
+
   settlement: {
     title: '结算',
     open: '看结算',
@@ -310,7 +315,10 @@ export const zhUi: UiText = {
       text: (vipLate, unfinished) =>
         `还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
     },
-    controls: { term: '操作', text: () => '先看预览，按“确认”才算数；确认了不能撤销，刷新页面就从头再来。' },
+    controls: {
+      term: '操作',
+      text: () => '先看预览，按“确认”才算数，键盘上 Enter 确认、Esc 取消；确认了不能撤销，刷新页面就从头再来。',
+    },
   },
 
   descriptions: zhDescriptions,

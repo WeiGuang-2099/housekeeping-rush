@@ -30,6 +30,8 @@
  *    那个函数的说明里。例外名单 BROWSER_GLUE 按文件列出各自能用的名字，正好是它用到的那几个，不多不少：address.ts（网址、
  *    剪贴板、前进后退和随机种子，BrowserHost 的属性名也算）、storage.ts（本机存储）、LanguageProvider.tsx（<html lang>）。
  *    后两个是"语言包结构"那一项的，逻辑已经在纯函数里，只剩这一两处，所以列进例外，只许用它们现在用的名字，不整个文件放开。
+ *    键盘的快捷键那一项加了 keyboard.ts（在 document 上听 keydown，KeyHost 的方法名也算；规则在纯函数 shortcuts.ts 里）：
+ *    挂监听器的只有 address.ts 和它。
  *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
@@ -263,6 +265,8 @@ const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
   'LanguageProvider.tsx': ['document'],
   // 结算页那一项加的：切屏和开新的一班以后回到页面顶上（scroll.ts 的 scrollToTop，默认是 window）。
   'scroll.ts': ['window'],
+  // 键盘的快捷键那一项加的：在 document 上听 keydown，读焦点所在的元素（keyboard.ts 的 watchKeys，默认是 document）。
+  'keyboard.ts': ['document', 'addEventListener', 'removeEventListener'],
 };
 
 /** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
@@ -381,6 +385,8 @@ describe('读到了源码', () => {
         'RouteMap.tsx',
         'SettlementScreen.tsx',
         'scroll.ts',
+        'shortcuts.ts',
+        'keyboard.ts',
       ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
@@ -528,11 +534,12 @@ describe('浏览器的全局对象和系统时间只在胶水文件里', () => {
     expect(BROWSER_GLUE['address.ts']).toEqual(expect.arrayContaining(['window', 'crypto']));
   });
 
-  it('只有 address.ts 用 crypto、挂监听器；谁都不用 Math.random，也不读系统时间', () => {
+  it('只有 address.ts 用 crypto；挂监听器的只有 address.ts 和 keyboard.ts；谁都不用 Math.random，也不读系统时间', () => {
     const users = (name: string): string[] =>
       checked.filter(([, source]) => browserGlobalsIn(source).includes(name)).map(([path]) => fileName(path));
     expect(users('crypto')).toEqual(['address.ts']);
-    expect(users('addEventListener')).toEqual(['address.ts']);
+    expect(users('addEventListener')).toEqual(['address.ts', 'keyboard.ts']);
+    expect(users('removeEventListener')).toEqual(['address.ts', 'keyboard.ts']);
     for (const name of ['Math.random', 'Date', 'performance', 'self', 'onpopstate', 'onhashchange']) expect(users(name), name).toEqual([]);
   });
 });

@@ -34,12 +34,19 @@
  *    - 已知的毛病：在能选难度的首页上刷新，网址已经带了种子，刷新以后的首页就不能选难度了。
  * 7. 渲染时只调用纯函数，所以 App 能在 Node 里用 react-dom/server 画出来（tests/ui-app.test.tsx）。
  *    每日班次（阶段 3）按日期定种子和难度档。
+ * 8. 键盘的快捷键（2026-12-14，规则在 src/ui/shortcuts.ts）：主界面上、班次进行中、正在预览时，Enter 确认、Esc 取消，
+ *    派发的就是确认、取消按钮派发的 confirm、cancel。AppView 在 effect 里订阅（keyboard.ts 的 watchKeys，在 document
+ *    上听 keydown）：只在主界面上交进去 screenProps 的三样，首页和结算页上交 null，不听。model 一变就重新订阅，
+ *    监听器手里的预览总是这一刻的。离上一次按 Enter 不到 ENTER_SETTLE（400）毫秒的 Enter 不确认（防连按，shortcuts.ts
+ *    开头第 3 条）：上一次 Enter 的时刻记在 keyMemory 里，AppView 用 useRef 持有，每次订阅原样交进去。打开预览的那一下
+ *    Enter 正是让 model 变了、要重新订阅的那一下，记在 effect 里面就丢了，连按的第二下照样会确认。
  */
 
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import type { Action, Tier } from './engine';
 import { copyLink, newSeed, pushLink, replaceLink, watchAddress, type Landing } from './ui/address';
 import { HomeScreen } from './ui/HomeScreen';
+import { watchKeys, type KeyMemory } from './ui/keyboard';
 import type { ShiftLink } from './ui/link';
 import { scrollToTop } from './ui/scroll';
 import { SettlementScreen } from './ui/SettlementScreen';
@@ -109,6 +116,14 @@ export function AppView({ model, dispatch }: AppViewProps) {
   // 切屏和开新的一班以后回到页面顶上。首页上换难度也会换一班（同一个种子按新的档重新生成），那时不滚：选难度在页面最下面。
   const shown = model.page === 'home' ? null : model.world;
   useEffect(() => scrollToTop(), [model.page, shown]);
+  // 键盘的快捷键（文件开头第 8 条）：只在主界面上听；model 一变就重新订阅。上一次按 Enter 的时刻记在 ref 里，
+  // 重新订阅也不丢。
+  const keyMemory = useRef<KeyMemory>({ lastEnter: null });
+  const keyScreen = model.page === 'shift' ? data : null;
+  useEffect(
+    () => watchKeys(keyScreen, (intent) => dispatch({ type: intent }), keyMemory.current),
+    [keyScreen, dispatch],
+  );
 
   if (model.page === 'home') {
     const home = homeProps(model);

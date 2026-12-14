@@ -22,9 +22,11 @@
  * 7. scrollToTop：调用 window.scrollTo(0, 0)（window 换成假的）。
  * 8. 类型：ShiftScreenProps 和 SettlementScreenProps 的键正好是这几个，多一个 seed 之类的键就过不了类型检查。
  * 9. 接线：App 订阅 popstate 并派发 open；复制链接、再玩这一局、换一局的回调跟着这一班换；结算数据只在 world、state 变了才重算；
- *    切屏和开新的一班以后滚到顶；换一局先写网址再开班；main.tsx 在渲染之前读一次网址；CopyLink 的状态从平常开始、提示由
- *    effect 定时清空、点击交给 copyWithStatus。effect、useCallback 和 useMemo 的依赖在 react-dom/server 里看不到，照源码查
- *    （去掉注释、空白和末尾的逗号再比）；自检把几种写错的样子写进源码试过，都会被抓到。
+ *    切屏和开新的一班以后滚到顶；换一局先写网址再开班；键盘的快捷键只在主界面上听、model 一变就重新订阅、派发按键的意思，
+ *    上一次按 Enter 的时刻记在 ref 里，每次订阅交进去的是同一份（watchKeys 本身和照这个接线连上 reducer 的测试在
+ *    tests/ui-keyboard.test.tsx）；main.tsx 在渲染之前读一次网址；
+ *    CopyLink 的状态从平常开始、提示由 effect 定时清空、点击交给 copyWithStatus。effect、useCallback 和 useMemo 的依赖在
+ *    react-dom/server 里看不到，照源码查（去掉注释、空白和末尾的逗号再比）；自检把几种写错的样子写进源码试过，都会被抓到。
  * 测不到的留给 npm run dev 的手动检查：样式（提示绝对定位、不占布局：提示出现时按钮不挪、页头高度不变；vitest 把 .css 的
  * 导入换成空串，连样式表的写法也读不到）、真的点按钮、真的前进后退、真的过了 3 秒和 8 秒以后清空、真的滚到顶。
  */
@@ -721,6 +723,12 @@ const APP_WIRING: readonly (readonly [string, string])[] = [
   ],
   ['首页上换难度不算换屏：shown 在首页上不跟着 world 变', "const shown = model.page === 'home' ? null : model.world;"],
   ['切屏和开新的一班以后回到页面顶上', 'useEffect(() => scrollToTop(), [model.page, shown]);'],
+  ['键盘只在主界面上听：首页和结算页上交 null', "const keyScreen = model.page === 'shift' ? data : null;"],
+  ['上一次按 Enter 的时刻记在 ref 里：重新订阅也不丢', 'const keyMemory = useRef<KeyMemory>({ lastEnter: null });'],
+  [
+    '键盘的快捷键：effect 里订阅，派发按键的意思（confirm、cancel），交进去的是 ref 里那一份记性，model 一变就重新订阅',
+    'useEffect(() => watchKeys(keyScreen, (intent) => dispatch({ type: intent }), keyMemory.current), [keyScreen, dispatch]);',
+  ],
 ];
 
 /**
@@ -758,7 +766,7 @@ const COPY_LINK_WIRING: readonly (readonly [string, string])[] = [
 ];
 
 describe('接线（照源码查）', () => {
-  it('App：打开页面先到首页；订阅 popstate 派发 open；复制链接、再玩这一局、换一局、回首页、选难度的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶（首页上换难度不滚）；渲染时不读网址', () => {
+  it('App：打开页面先到首页；订阅 popstate 派发 open；复制链接、再玩这一局、换一局、回首页、选难度的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶（首页上换难度不滚）；键盘只在主界面上听、跟着 model 重新订阅、按 Enter 的时刻记在 ref 里；渲染时不读网址', () => {
     expect(appWiringProblems(appSource)).toEqual([]);
   });
 
@@ -874,6 +882,30 @@ describe('接线（照源码查）', () => {
         "tier: 'standard' };\n    pushLink(next);\n    dispatch({ type: 'home'",
       ],
       ['不滚到顶', appSource, appWiringProblems, 'useEffect(() => scrollToTop(), [model.page, shown]);', ''],
+      [
+        '不听键盘',
+        appSource,
+        appWiringProblems,
+        '() => watchKeys(keyScreen, (intent) => dispatch({ type: intent }), keyMemory.current),',
+        '() => undefined,',
+      ],
+      ['键盘的依赖漏了 keyScreen：拿着上一步的预览去确认', appSource, appWiringProblems, '[keyScreen, dispatch]', '[dispatch]'],
+      [
+        '每次订阅都换一份新的记性：打开预览的那一下 Enter 一重新订阅就忘了，连按的第二下照样确认',
+        appSource,
+        appWiringProblems,
+        'keyMemory.current),',
+        '{ lastEnter: null }),',
+      ],
+      [
+        '记性不放进 ref：每次渲染都是新的一份',
+        appSource,
+        appWiringProblems,
+        'const keyMemory = useRef<KeyMemory>({ lastEnter: null });',
+        'const keyMemory = { current: { lastEnter: null } };',
+      ],
+      ['首页和结算页上也听键盘', appSource, appWiringProblems, "model.page === 'shift' ? data : null", 'data'],
+      ['Esc 也派发确认', appSource, appWiringProblems, 'dispatch({ type: intent })', "dispatch({ type: 'confirm' })"],
       ['滚到顶的依赖漏了 page：切屏不滚', appSource, appWiringProblems, '[model.page, shown]', '[shown]'],
       [
         'App 在 useReducer 的初始化函数里读网址',

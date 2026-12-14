@@ -616,7 +616,7 @@ describe('动作预览', () => {
     ]) {
       expect(text).toContain(line);
     }
-    expect(html).toMatch(/<button type="button" class="ab-confirm">/);
+    expect(html).toMatch(/<button type="button" class="ab-confirm" title="[^"]*">/);
     expect(html).toContain('class="tl-ghost"');
     expect(html).toContain(zhUi.timeline.previewTo('08:56'));
     expect(html).toMatch(/class="fp-room is-open is-selected is-pickable" data-room="1204"/);
@@ -690,7 +690,7 @@ describe('动作预览', () => {
   it('预览不合法的动作：写做不了和原因，确认不能按；没有虚影和路线，目标照样描出来', () => {
     const html = renderScreen(world, initial(world), act.service(1201));
     expect(previewTextOf(html)).toContain(zhUi.preview.cannot + zhUi.illegal.notFlagged(1201));
-    expect(html).toMatch(/<button type="button" class="ab-confirm" disabled="">/);
+    expect(html).toMatch(/<button type="button" class="ab-confirm" title="[^"]*" disabled="">/);
     expect(html).not.toContain('class="tl-ghost"');
     expect(html).not.toContain('class="fp-path"');
     expect(html).toMatch(/data-room="1201"[^>]*aria-pressed="true"/);
@@ -706,7 +706,7 @@ describe('动作预览', () => {
   it('等待：选分钟数的一排按钮从 1 到上限，选中的那个按下；虚影到等完的时刻', () => {
     const html = renderScreen(world, initial(world), act.wait(3));
     expect(previewTextOf(html)).toContain(zhUi.preview.waitPlan(3, '08:33'));
-    const options = [...html.matchAll(/<button type="button" class="ab-wait-option mono" aria-pressed="(\w+)">(\d+)</g)];
+    const options = [...html.matchAll(/<button type="button" class="ab-wait-option mono" data-wait="\d+" aria-pressed="(\w+)">(\d+)</g)];
     expect(options.map((match) => Number(match[2]))).toEqual([1, 2, 3, 4, 5]);
     expect(options.filter((match) => match[1] === 'true').map((match) => Number(match[2]))).toEqual([3]);
     expect(html).toContain(zhUi.timeline.previewTo('08:33'));
