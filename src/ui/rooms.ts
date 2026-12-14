@@ -33,7 +33,10 @@
  *    是主管这次新报的已退房间和已摘牌的请勿打扰房（电话只报新的变化）；刚补完货（justRestocked），是补完的时刻（那条日志的
  *    end）和车里现在的份数（view.cart）；刚休息完（justRested），是休息完的时刻（end）。另有在门口看到的摘牌（justNoticed）：
  *    这一步路过或停留在门位时新看到摘了牌的请勿打扰房（日志的 noticedLifted，电话报的不在里面），哪种动作都可能有，
- *    常常是空的。动作栏没选动作时写上一个动作的结果用它们。
+ *    常常是空的。刚打扫完一间贵宾房、做完的时刻不晚于贵宾时限（justVipInTime），是房号、时限和早了几分钟（score 的口径：
+ *    doneAt 不晚于时限就不罚）；刚打扫完最后一间能做的房间（justDoneAll）：剩下没做完的都是还不知道摘牌的请勿打扰房
+ *    （或者一间都不剩），是房间总数和剩下的那几间，按 splitHung 分成说不准的和今天不会摘牌了的（第 8 条），和收工预览
+ *    一个分法。动作栏没选动作时写上一个动作的结果用它们。
  * 8. 今天不会摘牌了（hungForGood）：摘牌只在 params.dnd 的 [liftFrom, liftTo) 里的某一分钟发生（generate.ts），
  *    这是任务单上写明的公开规则；确认仍挂牌的时刻 c 说明摘牌时刻晚于 c（rules.ts 按"摘牌时刻不晚于这一刻"揭晓）。
  *    c 不早于 liftTo - 1 时，时段里已经没有还能摘牌的分钟，这间房今天不会摘牌了：不算没做完，打电话、路过也问不出新消息。
@@ -279,6 +282,50 @@ export function justRested(view: View): Minute | null {
  */
 export function justNoticed(view: View): readonly RoomId[] {
   return view.log[view.log.length - 1]?.noticedLifted ?? [];
+}
+
+/** 刚做完一间贵宾房、赶上了时限（见文件开头第 7 条）。 */
+export interface VipInTime {
+  readonly room: RoomId;
+  readonly deadline: Minute;
+  /** 比时限早几分钟做完；正好在时限做完是 0。 */
+  readonly early: Minute;
+}
+
+/** 最后一条日志是打扫做完一间贵宾房、做完的时刻不晚于贵宾时限时给出；没做完、晚了、不是贵宾房、别的动作都是 null。 */
+export function justVipInTime(view: View): VipInTime | null {
+  const room = justCleaned(view);
+  if (room === null || room.vipDeadline === null || room.doneAt === null) return null;
+  if (room.doneAt > room.vipDeadline) return null;
+  return { room: room.id, deadline: room.vipDeadline, early: room.vipDeadline - room.doneAt };
+}
+
+/**
+ * 刚做完最后一间能做的房间（见文件开头第 7 条）：房间总数，和剩下没做的还不知道摘牌的请勿打扰房（recall 的 stillHung）
+ * 按 splitHung 分成的两份，说不准是不是已经摘了的（unsure）和今天不会摘牌了的（forGood），都按 view.rooms 的顺序。
+ * 两份都空就是一间不剩。
+ */
+export interface DoneAll extends HungSplit {
+  /** 房间总数（view.rooms 的长度）。 */
+  readonly total: number;
+}
+
+/**
+ * 最后一条日志是打扫做完一间房，而且做完以后没做完的房间都是还不知道摘牌的请勿打扰房（或者一间都不剩）时给出；
+ * 别的都是 null。已经摘了牌、还没做的请勿打扰房算能做的，有它就不给。memory 是同一个 View 的 recall 结果：
+ * 还不知道摘牌的请勿打扰房不会做完（摘了牌才能做），所以它的 stillHung 正好是剩下的那几间。
+ */
+export function justDoneAll(view: View, params: Params, memory: Recall): DoneAll | null {
+  if (justCleaned(view) === null) return null;
+  if (view.rooms.some((room) => room.doneAt === null && (room.kind !== 'dnd' || room.dndLifted))) return null;
+  return { total: view.rooms.length, ...splitHung(memory, params) };
+}
+
+/** 最后一条日志是打扫做完（不是做到 17:00 停下）时，那一间房；别的都是 null。 */
+function justCleaned(view: View): RoomView | null {
+  const outcome = view.log[view.log.length - 1]?.outcome;
+  if (outcome?.type !== 'cleaned') return null;
+  return view.rooms.find((room) => room.id === outcome.room) ?? null;
 }
 
 /** 平面图房间方块第二行的说明，见文件开头第 5 条。 */

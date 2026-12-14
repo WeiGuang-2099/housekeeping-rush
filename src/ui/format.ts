@@ -10,14 +10,16 @@ import { isDescriptionId, type UiText } from '../content';
 import { recall, toClock, type Action, type IllegalReason, type Minute, type Params, type RoomKind, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
 import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
-import type { ActionPlan, DeadlineCheck } from './preview';
+import { previewAction, type ActionPlan, type DeadlineCheck } from './preview';
 import {
   justCalled,
+  justDoneAll,
   justNoticed,
   justOpened,
   justRefused,
   justRestocked,
   justRested,
+  justVipInTime,
   splitHung,
   type RoomFact,
   type RoomInfo,
@@ -110,16 +112,46 @@ export function openedText(view: View, t: UiText): string | null {
  * 1. 动作本身的结果，最多一句：开门打扫了一间有描述的房间写开门看到（openedText）；敲门被拒写客人说几点以后再来；
  *    打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点补完、车里几份；休息写几点休息完。
  *    等待、收工还车、开门的房间没有描述时没有这一句。
- * 2. 这一步在门口看到摘了牌的请勿打扰房（justNoticed），有就写一句，跟在第 1 句后面；哪种动作都可能有。
+ * 2. 刚做完一间贵宾房、赶上了时限（justVipInTime），写比时限早几分钟。
+ * 3. 刚做完最后一间能做的房间（justDoneAll），写都做完了；剩下的请勿打扰房分两样列出来，还不知道摘牌的和今天不会摘牌了的
+ *    （和收工预览一样按 splitHung 分），后面接收工的样子（backText）。
+ * 4. 这一步在门口看到摘了牌的请勿打扰房（justNoticed），有就写一句；哪种动作都可能有。看到的房间摘了牌、还没做，
+ *    就还有能做的房间，所以第 3、4 句不会一起出现，最多三句。
  * 开工时（没有日志）是空的。班次结束以后动作栏只写几点还完车（ActionBar.tsx），不用这里的结果。
  */
-export function resultLines(view: View, t: UiText): string[] {
+export function resultLines(view: View, params: Params, t: UiText): string[] {
   const lines: string[] = [];
   const outcome = outcomeText(view, t);
   if (outcome !== null) lines.push(outcome);
+  const vip = justVipInTime(view);
+  if (vip !== null) lines.push(t.preview.vipInTime(vip.room, toClock(vip.deadline), vip.early));
+  const all = justDoneAll(view, params, recall(view, params));
+  if (all !== null) {
+    const back = backText(view, params, t, all.unsure.length > 0);
+    lines.push(t.preview.doneAll(all.total, all.unsure, all.forGood, back));
+  }
   const noticed = justNoticed(view);
   if (noticed.length > 0) lines.push(t.preview.noticed(noticed));
   return lines;
+}
+
+/**
+ * resultLines 第 3 句的后半句，按收工还车的预览（preview.ts，和点收工按钮看到的是同一个判定）写：
+ * - 17:00 以后只能收工：走回服务间几分钟、几点还完车（backForced），不说"的话"。
+ * - 收得了工：剩下的请勿打扰房里有说不准是不是已经摘了牌的（unsure）时不写，写了像在叫人收工，那几间收工时已经摘了牌
+ *   却没做的每间要罚（收工预览写了罚多少）；没有就写现在收工的话走回服务间几分钟、几点还完车（backNow）。
+ * - 还没休息（breakNotTaken，14:30 起是 mustBreak）：休息过才能收工。别的原因收不了工时（阶段 1 走不到）是 null。
+ */
+function backText(view: View, params: Params, t: UiText, unsure: boolean): string | null {
+  const finish = previewAction(view, params, { type: 'finish' });
+  if (!finish.ok) {
+    const { code } = finish.reason;
+    return code === 'breakNotTaken' || code === 'mustBreak' ? t.preview.breakFirst : null;
+  }
+  if (finish.plan.type !== 'finish') throw new Error('format: 收工还车的预览不是收工的计划');
+  const { walk, end, forced } = finish.plan;
+  if (forced) return t.preview.backForced(walk, toClock(end));
+  return unsure ? null : t.preview.backNow(walk, toClock(end));
 }
 
 /** resultLines 的第 1 句：动作本身的结果；没有为 null。 */

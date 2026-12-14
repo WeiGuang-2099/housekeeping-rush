@@ -15,7 +15,9 @@
  * 也一样，房间的状态变了，页面上却没有一句话，所以写客人说几点以后再来、主管这次报了哪些房间。补完货、休息完也写一句
  * （几点补完、车里几份；几点休息完）：不写的话确认以后就退回提示，玩家拿不准动作做了没有（试玩反馈）。
  * 路过或停留在门口看到请勿打扰房摘了牌，任务单那一行只是悄悄改成已摘牌，所以另写一句在门口看到哪几间摘了牌；
- * 哪种动作都可能顺带看到，这一句跟在动作本身的结果后面，所以结果最多两句。只看最后一条日志：
+ * 哪种动作都可能顺带看到，这一句跟在动作本身的结果后面。做完一间贵宾房赶上了时限、做完了最后一间能做的房间，也各写一句
+ * （比时限早几分钟；都做完了，现在收工的话几点还完车）：做完以后一句回应都没有，玩家不知道这一下做得好不好、接下来
+ * 该收工了（2026-12-14 GPT 试玩反馈）。结果最多三句（format.ts 的 resultLines）。只看最后一条日志：
  * 选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
  * 开门看到不写进预览：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
  *
@@ -140,7 +142,10 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
 
 /** 没选动作时预览位置上的字，先写 results 再写 note，为 null 的不写。 */
 interface IdleNotes {
-  /** 上一个动作的结果，最多两句：动作本身的结果，在门口看到的摘牌（见文件开头）。没有就是空的。 */
+  /**
+   * 上一个动作的结果，最多三句：动作本身的结果，做完赶上时限的贵宾房，做完最后一间，在门口看到的摘牌（后两句不会一起出现，
+   * 见 format.ts 的 resultLines）。没有就是空的。
+   */
   readonly results: readonly string[];
   /** 一句说明：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示，有上一个动作的结果时不写提示。 */
   readonly note: string | null;
@@ -152,7 +157,7 @@ interface IdleNotes {
  */
 function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
   if (view.ended !== null) return { results: [], note: t.preview.ended(toClock(view.minute)) };
-  const results = resultLines(view, t);
+  const results = resultLines(view, params, t);
   const reason = globalReason(view, params);
   if (reason !== null) return { results, note: illegalText(reason, t) };
   return { results, note: results.length === 0 ? t.preview.hint : null };

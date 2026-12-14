@@ -1033,6 +1033,20 @@ describe('在门口看到摘牌', () => {
     expect(liftedRow(next, 1205)).toBe(true);
   });
 
+  it('贵宾房正好是最后一间能做的：开门看到、贵宾那一句、都做完了，三句按这个顺序', () => {
+    const text1201 = zhUi.descriptions['departure.oneNight.normal.1'].text;
+    // 只写一间 1201，别的都是整班不摘牌的请勿打扰房；开工打电话，09:03 做完，还没休息。
+    const world = controlledWorld({ 1201: departure({ vipDeadline: 270, descriptionId: 'departure.oneNight.normal.1' }) });
+    const hung = world.rooms.map((room) => room.id).filter((id) => id !== 1201);
+    const html = renderScreen(world, play(world, initial(world), act.call(), act.service(1201)));
+    const lines = [
+      zhUi.preview.opened(1201, text1201),
+      zhUi.preview.vipInTime(1201, '13:00', 237),
+      zhUi.preview.doneAll(15, hung, [], zhUi.preview.breakFirst),
+    ];
+    expect(idleOf(html)).toBe(lines.map((line) => `<p class="ab-result">${line}</p>`).join(''));
+  });
+
   it('补货的路上看到两间：先写几点补完，再写在门口看到，房号按 view.rooms 的顺序', () => {
     // 同 rules.service.test.ts：1201（门位 1）和 1205（门位 3）都在 170 摘牌。150 去 1208，169 做完，等 1 分钟到 170；
     // 回服务间补货：171 经过门位 3 看到 1205，173 经过门位 1 看到 1201，174 到服务间，179（11:29）补完。

@@ -18,15 +18,21 @@
  *    任务单的摘牌时段那一行：还有不知道摘牌、没做完的请勿打扰房时正好一行，紧跟在最后一个挂牌的行后面，钟点从
  *    params.dnd 读；没有这样的房间就不写。挂牌的房间照 View 直接数，不经 rooms.ts。
  *    描述逐间核对，期望值按目录直接取，不经界面的函数：View 里有描述的房间（也就是开过门的），任务单那一行的描述和
- *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。每个状态另画一次不预览时（没选动作，
- *    或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts 和 format.ts）：开门的打扫是那一间的
- *    房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，补货是补完的钟点和车里的份数，休息是
- *    休息完的钟点，别的动作没有这一句；这条日志的 noticedLifted 不空时，后面再跟一句在门口看到，正好列出这几间，
- *    每一间在 View 里都是已摘牌、没做完的请勿打扰房，任务单那一行写已摘牌。班次结束以后一句都没有。
+ *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。
+ *    每个状态另画一次不预览时（没选动作，或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts
+ *    和 format.ts）：开门的打扫是那一间的房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，
+ *    补货是补完的钟点和车里的份数，休息是休息完的钟点，别的动作没有这一句。做完一间房时再照 View 直接推两句：做完的是
+ *    赶上时限的贵宾房，写早了几分钟；没做完的都是不知道摘牌的请勿打扰房（或者一间不剩），写都做完了，剩下的按 recall
+ *    的确认时刻和 params.dnd 分成说不准的和今天不会摘牌了的，后面接收工的样子（17:00 以后是走回服务间几分钟、几点
+ *    还完车；还没休息是休息过才能收工；休息过了、没有说不准的才写现在收工的话走回服务间几分钟、几点还完车，照 layout
+ *    的步行分钟和 params 推）。这条日志的
+ *    noticedLifted 不空时，最后再跟一句在门口看到，正好列出这几间，每一间在 View 里都是已摘牌、没做完的请勿打扰房，
+ *    任务单那一行写已摘牌。班次结束以后一句都没有。
  *    自检确认动作本身的五种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述。
  *    在门口看到摘牌大约三班里才有一班，随机的二十班里可能一次都没有（四套参数合起来，跑几百次会碰上一次），所以它的
  *    自检另用固定种子的样本（fc.sample）：样本的轨迹里有在门口看到的步，不预览时的动作栏画出了那一句，跟在动作本身的
- *    结果后面。
+ *    结果后面。做完最后一间在随机的二十班里也不一定有（ODD_PARAMS 的楼层大，随机走做不完），它和贵宾房那一句的
+ *    自检同样用固定种子的样本，样本多取一倍，只在三档上要求；ODD_PARAMS 下房间总数的读法由 tests/ui-rooms.test.ts 查。
  * 3. 测试语言：用测试语言包（tests/helpers/language.tsx 的 inTestLanguage）画随机合法序列的每个状态，一个中文字符都没有：
  *    组件的字都取自 context 里的当前语言。
  *
@@ -44,7 +50,9 @@ import {
   generate,
   observe,
   PARAMS,
+  recall,
   toClock,
+  walkMinutes,
   type Action,
   type LogEntry,
   type Params,
@@ -66,8 +74,10 @@ const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
 const TEST_LANGUAGE_RUNS = Math.max(1, Math.floor(UI_RUNS / 2));
 const prefixArb = fc.nat({ max: 60 });
 const noiseArb = fc.array(fc.nat(), { minLength: 1, maxLength: 64 });
-/** 在门口看到摘牌的自检用的固定种子（fc.sample 的 seed）。 */
+/** 在门口看到摘牌、做完贵宾房和做完最后一间的自检用的固定种子（fc.sample 的 seed）。 */
 const SAMPLE_SEED = 20261214;
+/** 做完贵宾房和做完最后一间的自检的样本数：做完最后一间在随机的一班里不常有，样本多取一倍。 */
+const DONE_SAMPLE_RUNS = UI_RUNS * 2;
 
 const PARAM_SETS: readonly (readonly [string, Params])[] = [
   ...TIERS.map((tier) => [tier, PARAMS[tier]] as const),
@@ -163,7 +173,7 @@ function descriptionOf(room: RoomView): string | null {
 
 /** 动作本身的结果是哪一种，自检用；在门口看到的那一句是 noticed。 */
 type OutcomeKind = 'opened' | 'refused' | 'called' | 'restocked' | 'rested';
-type ResultKind = OutcomeKind | 'noticed';
+type ResultKind = OutcomeKind | 'vip' | 'doneAll' | 'noticed';
 
 const OUTCOME_KINDS: readonly OutcomeKind[] = ['opened', 'refused', 'called', 'restocked', 'rested'];
 
@@ -176,18 +186,66 @@ interface ExpectedResult {
 
 /**
  * 不预览时动作栏该写的上一个动作的结果，照最后一条日志直接推，不用 rooms.ts 和 format.ts：先是动作本身的那一句
- * （outcomeResult），再是这条日志的 noticedLifted 不空时的在门口看到。开工时和班次结束以后都没有。
+ * （outcomeResult），做完一间房时再是赶上时限的贵宾房（vipResult）、做完了最后一间能做的房间（doneAllResult），
+ * 最后是这条日志的 noticedLifted 不空时的在门口看到。开工时和班次结束以后都没有。
  * 整句由语言包的模板造，模板丢了房号或正文时期望值也会跟着丢，所以另外直接查 parts。
  */
-function expectedResults(view: View): ExpectedResult[] {
+function expectedResults(view: View, params: Params): ExpectedResult[] {
   const entry = view.log[view.log.length - 1];
   if (entry === undefined || view.ended !== null) return [];
   const results: ExpectedResult[] = [];
   const own = outcomeResult(view, entry);
   if (own !== null) results.push(own);
+  if (entry.outcome.type === 'cleaned') {
+    const vip = vipResult(view, entry.outcome.room);
+    if (vip !== null) results.push(vip);
+    const all = doneAllResult(view, params);
+    if (all !== null) results.push(all);
+  }
   const noticed = entry.noticedLifted;
   if (noticed.length > 0) results.push({ kind: 'noticed', text: zhUi.preview.noticed(noticed), parts: noticed.map(String) });
   return results;
+}
+
+/** 刚做完的房间是贵宾房、做完的时刻不晚于时限（和 score 一样：晚于时限才罚）时，写早了几分钟；别的没有。 */
+function vipResult(view: View, id: RoomView['id']): ExpectedResult | null {
+  const room = view.rooms.find((candidate) => candidate.id === id);
+  if (room === undefined) throw new Error(`View 里没有刚做完的 ${id}`);
+  if (room.vipDeadline === null || room.doneAt === null || room.doneAt > room.vipDeadline) return null;
+  const clock = toClock(room.vipDeadline);
+  const early = room.vipDeadline - room.doneAt;
+  return { kind: 'vip', text: zhUi.preview.vipInTime(id, clock, early), parts: [String(id), clock, String(early)] };
+}
+
+/**
+ * 做完一间房以后，没做完的房间都是不知道摘牌的请勿打扰房（或者一间不剩）时，写都做完了。剩下的按 recall 的确认时刻分成
+ * 两份：确认仍挂牌的时刻不早于 params.dnd.liftTo - 1 的今天不会摘牌了，别的说不准。后面照规则直接推收工的样子：17:00
+ * 以后只能收工，走回服务间（layout 的步行分钟）再还车；还没休息是休息过才能收工；休息过了，没有说不准的才写现在收工的话
+ * 几点还完车，有就不接。别的没有。
+ */
+function doneAllResult(view: View, params: Params): ExpectedResult | null {
+  const left = view.rooms.filter((room) => room.doneAt === null);
+  if (left.some((room) => room.kind !== 'dnd' || room.dndLifted)) return null;
+  const hung = recall(view, params).stillHung;
+  // 自检：剩下的正好是 recall 说还不知道摘牌的那几间，按 view.rooms 的顺序。
+  expect(hung.map((dnd) => dnd.room)).toEqual(left.map((room) => room.id));
+  const settled = (confirmedAt: number | null): boolean => confirmedAt !== null && confirmedAt >= params.dnd.liftTo - 1;
+  const unsure = hung.filter((dnd) => !settled(dnd.confirmedAt)).map((dnd) => dnd.room);
+  const forGood = hung.filter((dnd) => settled(dnd.confirmedAt)).map((dnd) => dnd.room);
+  const total = view.rooms.length;
+  // 一间不剩时写房间总数，还有剩下的就列出这几间。
+  const head = left.length === 0 ? [String(total)] : [...unsure, ...forGood].map(String);
+  const walk = walkMinutes(view.place, params.layout.servicePoint, params);
+  const end = toClock(view.minute + walk + params.shift.returnCartMinutes);
+  const result = (back: string | null, parts: readonly string[]): ExpectedResult => ({
+    kind: 'doneAll',
+    text: zhUi.preview.doneAll(total, unsure, forGood, back),
+    parts,
+  });
+  if (view.minute >= params.shift.hardStop) return result(zhUi.preview.backForced(walk, end), [...head, String(walk), end]);
+  if (!view.breakTaken) return result(zhUi.preview.breakFirst, head);
+  if (unsure.length > 0) return result(null, head);
+  return result(zhUi.preview.backNow(walk, end), [...head, String(walk), end]);
 }
 
 /**
@@ -286,7 +344,16 @@ describe('主界面：画得出来', () => {
     '%s：随机合法序列的每个状态都画得出来（预览接下来的动作），每间房一个方块、一行，布草车的实心格数等于 cart，描述逐间是这间房自己的，不预览时上一个动作的结果照最后一条日志写',
     (_name, params) => {
       // 自检：动作本身的五种结果确实都画出来过，也有两间以上的房间同时显示着描述，逐间的核对没有空过。
-      const results: Record<ResultKind, number> = { opened: 0, refused: 0, called: 0, restocked: 0, rested: 0, noticed: 0 };
+      const results: Record<ResultKind, number> = {
+        opened: 0,
+        refused: 0,
+        called: 0,
+        restocked: 0,
+        rested: 0,
+        vip: 0,
+        doneAll: 0,
+        noticed: 0,
+      };
       let crowded = 0;
       let liftNotes = 0;
       fc.assert(
@@ -349,7 +416,7 @@ describe('主界面：画得出来', () => {
 
             // 不预览时（没选动作，或者取消了预览）动作栏里上一个动作的结果，照最后一条日志直接推。
             const idle = texts(idleBarOf(world, state), RESULT);
-            const expected = expectedResults(view);
+            const expected = expectedResults(view, params);
             expect(idle, at).toEqual(expected.map((result) => result.text));
             for (const [line, result] of expected.entries()) {
               for (const part of result.parts) expect(idle[line], at).toContain(part);
@@ -385,7 +452,7 @@ describe('主界面：在门口看到摘牌的自检', () => {
       for (const [seed, picks] of samples) {
         const world = generate(seed, params, GENERAL_POOL);
         for (const state of playShift(world, picks).states) {
-          const expected = expectedResults(observe(world, state));
+          const expected = expectedResults(observe(world, state), params);
           if (expected.length < 2 || expected.at(-1)?.kind !== 'noticed') continue;
           expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
             expected.map((result) => result.text),
@@ -394,6 +461,34 @@ describe('主界面：在门口看到摘牌的自检', () => {
         }
       }
       expect(drawn).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+});
+
+describe('主界面：做完贵宾房和做完最后一间的自检', () => {
+  it.each(TIERS)(
+    '%s：固定种子的样本里有做完赶上时限的贵宾房、做完最后一间能做的房间的步，不预览时的动作栏画出了这两句',
+    (tier) => {
+      const params = PARAMS[tier];
+      const drawn = { vip: 0, doneAll: 0 };
+      const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: DONE_SAMPLE_RUNS, seed: SAMPLE_SEED });
+      for (const [seed, picks] of samples) {
+        const world = generate(seed, params, GENERAL_POOL);
+        for (const state of playShift(world, picks).states) {
+          const expected = expectedResults(observe(world, state), params);
+          const vip = expected.some((result) => result.kind === 'vip');
+          const doneAll = expected.some((result) => result.kind === 'doneAll');
+          if (!vip && !doneAll) continue;
+          expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
+            expected.map((result) => result.text),
+          );
+          if (vip) drawn.vip++;
+          if (doneAll) drawn.doneAll++;
+        }
+      }
+      expect(drawn.vip).toBeGreaterThan(0);
+      expect(drawn.doneAll).toBeGreaterThan(0);
     },
     TIMEOUT,
   );

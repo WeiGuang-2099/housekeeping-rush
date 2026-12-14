@@ -133,6 +133,18 @@ export const zhUi: UiText = {
     restocked: (clock, cart) => `${clock} 补完货，车里 ${cart} 份`,
     rested: (clock) => `${clock} 休息完`,
     noticed: (rooms) => `在门口看到 ${rooms.join('、')} 摘牌了`,
+    vipInTime: (room, deadline, early) =>
+      early > 0 ? `贵宾房 ${room} 做完了，比 ${deadline} 的时限早 ${early} 分钟` : `贵宾房 ${room} 做完了，正好赶上 ${deadline} 的时限`,
+    doneAll: (total, unsure, forGood, back) => {
+      const parts = [unsure.length === 0 && forGood.length === 0 ? `${total} 间都做完了` : '能做的都做完了'];
+      if (unsure.length > 0) parts.push(`${unsure.join('、')} 还不知道摘牌`);
+      if (forGood.length > 0) parts.push(`${forGood.join('、')} 今天不会摘牌了`);
+      const head = parts.join('，');
+      return back === null ? head : `${head}；${back}`;
+    },
+    backNow: (walk, end) => `现在收工的话，走回服务间 ${walk} 分钟，${end} 还完车`,
+    backForced: (walk, end) => `走回服务间 ${walk} 分钟，${end} 还完车`,
+    breakFirst: '还没休息，休息过才能收工',
     ended: (clock) => `${clock} 还完车，班次结束`,
     service: (room) => `去 ${room} 打扫`,
     restock: '回服务间补货',

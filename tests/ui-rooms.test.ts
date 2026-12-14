@@ -1,6 +1,7 @@
 /**
  * 界面推出的房间状态、已知信息、任务单顺序和平面图说明（src/ui/rooms.ts）的单元测试，以及动作栏里上一个动作的结果
- * 用的几个函数：刚开过门、刚敲门被拒、刚打完电话、刚补完货、刚休息完、这一步在门口看到的摘牌。
+ * 用的几个函数：刚开过门、刚敲门被拒、刚打完电话、刚补完货、刚休息完、刚做完赶上时限的贵宾房、刚做完最后一间能做的房间、
+ * 这一步在门口看到的摘牌。
  *
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。起始状态一律由 initial 加一串合法动作
  * 推出来，再 observe 成 View，界面只拿 View 和 params。标准档的几何：12 楼 1201 到 1208 在门位 1 到 4
@@ -24,11 +25,13 @@ import {
 import {
   hungForGood,
   justCalled,
+  justDoneAll,
   justNoticed,
   justOpened,
   justRefused,
   justRestocked,
   justRested,
+  justVipInTime,
   roomFacts,
   roomInfos,
   roomStatus,
@@ -581,6 +584,123 @@ describe('justRested：刚休息完', () => {
     expect(justRested(viewAt(world, play(world, start, act.wait(1))))).toBeNull();
     const rested = play(world, waitUntil(world, start, breakEarliest), act.break());
     expect(justRested(viewAt(world, play(world, rested, act.wait(1))))).toBeNull();
+  });
+});
+
+describe('justVipInTime：刚做完一间赶上时限的贵宾房', () => {
+  // 1201 是贵宾退房房，开工前已退：开工先打电话（2 分钟），走到门位 1（3），打扫 30 分钟，33（09:03）做完。1203 是普通的续住房。
+  const vipAt = (deadline: number): World => controlledWorld({ 1201: departure({ vipDeadline: deadline }), 1203: stayover() });
+  const cleanVip = (world: World): State => play(world, initial(world), act.call(), act.service(1201));
+
+  it('比时限早做完：房号、时限和早了几分钟', () => {
+    const world = vipAt(270);
+    const state = cleanVip(world);
+    expect(last(state)).toMatchObject({ end: 33, outcome: { type: 'cleaned', room: 1201 } });
+    expect(justVipInTime(viewAt(world, state))).toEqual({ room: 1201, deadline: 270, early: 237 });
+  });
+
+  it('正好在时限做完也算赶上（score 的口径：不晚于时限就不罚），早 0 分钟；晚 1 分钟是 null', () => {
+    const onTime = vipAt(33);
+    expect(justVipInTime(viewAt(onTime, cleanVip(onTime)))).toEqual({ room: 1201, deadline: 33, early: 0 });
+    const late = vipAt(32);
+    expect(justVipInTime(viewAt(late, cleanVip(late)))).toBeNull();
+  });
+
+  it('开工时、做完的不是贵宾房、做完贵宾房以后又做了别的动作：null', () => {
+    const world = vipAt(270);
+    const start = initial(world);
+    expect(justVipInTime(viewAt(world, start))).toBeNull();
+    expect(justVipInTime(viewAt(world, play(world, start, act.service(1203))))).toBeNull();
+    expect(justVipInTime(viewAt(world, play(world, cleanVip(world), act.wait(1))))).toBeNull();
+    // 贵宾房先做完，接着做的是普通房：说的是最后做完的那一间。
+    expect(justVipInTime(viewAt(world, play(world, cleanVip(world), act.service(1203))))).toBeNull();
+  });
+});
+
+describe('justDoneAll：刚做完最后一间能做的房间', () => {
+  // 受控世界里没写到的房间都是整班不摘牌的请勿打扰房：只写一间续住房 1207，做完它就只剩还挂着牌的。
+  const idsBut = (world: World, ...done: RoomId[]): RoomId[] =>
+    world.rooms.map((room) => room.id).filter((id) => !done.includes(id));
+  /** 按 resultLines 的用法：同一个 View 的 recall 结果。 */
+  const doneAllAt = (world: World, state: State) => {
+    const view = viewAt(world, state);
+    return justDoneAll(view, world.params, recall(view, world.params));
+  };
+
+  it('做完最后一间：房间总数，剩下还不知道摘牌的请勿打扰房按 view.rooms 的顺序；早上看到的都说不准', () => {
+    const world = controlledWorld({ 1207: stayover() });
+    const state = play(world, initial(world), act.service(1207));
+    expect(doneAllAt(world, state)).toEqual({ total: 15, unsure: idsBut(world, 1207), forGood: [] });
+    const view = viewAt(world, state);
+    expect(doneAllAt(world, state)?.unsure).toEqual(view.rooms.filter((room) => room.id !== 1207).map((room) => room.id));
+  });
+
+  it('按确认仍挂牌的时刻分两份：13:59 以后看到的今天不会摘牌了，没看过的说不准（和收工预览一个分法）', () => {
+    const world = controlledWorld({ 1207: stayover() });
+    const { breakEarliest } = world.params.shift;
+    const { liftTo } = world.params.dnd;
+    // 休息过，14:00 才去做 1207：路上和门口看到 12 楼那几间时已过 13:59；13 楼的没打电话、没去过。
+    const rested = play(world, waitUntil(world, initial(world), breakEarliest), act.break());
+    const state = play(world, waitUntil(world, rested, liftTo), act.service(1207));
+    const left = idsBut(world, 1207);
+    expect(doneAllAt(world, state)).toEqual({
+      total: 15,
+      unsure: left.filter((id) => id > 1300),
+      forGood: left.filter((id) => id < 1300),
+    });
+    // 电话正好 13:59 挂断：13 楼的也确认了，全都今天不会摘牌了。
+    const called = play(world, waitUntil(world, rested, liftTo - 1 - world.params.callMinutes), act.call(), act.service(1207));
+    expect(doneAllAt(world, called)).toEqual({ total: 15, unsure: [], forGood: left });
+    // 早一分钟挂断（13:58）：13 楼的还说不准。
+    const early = play(world, waitUntil(world, rested, liftTo - 2 - world.params.callMinutes), act.call(), act.service(1207));
+    expect(doneAllAt(world, early)?.unsure).toEqual(left.filter((id) => id > 1300));
+  });
+
+  it('还有能做的房间是 null：没做的续住房、没报已退的退房房、已经知道摘了牌的请勿打扰房都算能做的', () => {
+    const two = controlledWorld({ 1203: stayover(), 1207: stayover() });
+    const first = play(two, initial(two), act.service(1207));
+    expect(doneAllAt(two, first)).toBeNull();
+    expect(doneAllAt(two, play(two, first, act.service(1203)))).toEqual({
+      total: 15,
+      unsure: idsBut(two, 1203, 1207),
+      forGood: [],
+    });
+    // 1201 开工前就退了房，但没打电话，玩家不知道：照样是能做的（先打电话）。
+    const unflagged = controlledWorld({ 1201: departure(), 1207: stayover() });
+    expect(doneAllAt(unflagged, play(unflagged, initial(unflagged), act.service(1207)))).toBeNull();
+    // 1301 在 1 摘牌，等到 1 再打电话就知道了：摘了牌、还没做，是能做的。
+    const lifted = controlledWorld({ 1301: dnd({ dndLiftsAt: 1 }), 1207: stayover() });
+    const known = play(lifted, waitUntil(lifted, initial(lifted), 1), act.call(), act.service(1207));
+    expect(viewAt(lifted, known).rooms.find((room) => room.id === 1301)?.dndLifted).toBe(true);
+    expect(doneAllAt(lifted, known)).toBeNull();
+  });
+
+  it('已经摘了牌、玩家还不知道的请勿打扰房，照 View 算还不知道摘牌，列在说不准的里面', () => {
+    // 1301 在 1 摘牌；不打电话，只在 12 楼做 1207，不经过 13 楼。
+    const world = controlledWorld({ 1301: dnd({ dndLiftsAt: 1 }), 1207: stayover() });
+    const state = play(world, waitUntil(world, initial(world), 1), act.service(1207));
+    expect(doneAllAt(world, state)).toEqual({ total: 15, unsure: idsBut(world, 1207), forGood: [] });
+    expect(doneAllAt(world, state)?.unsure).toContain(1301);
+  });
+
+  it('开工时、做完以后又做了别的动作、做到 17:00 停下：null', () => {
+    const world = controlledWorld({ 1207: stayover() });
+    const { breakEarliest, hardStop } = world.params.shift;
+    const start = initial(world);
+    expect(doneAllAt(world, start)).toBeNull();
+    expect(doneAllAt(world, play(world, start, act.service(1207), act.wait(1)))).toBeNull();
+    // 休息过，17:00 前 5 分钟才去做 1207：4 分钟到门口，做 1 分钟到 17:00 停下，没做完。
+    const rested = play(world, waitUntil(world, start, breakEarliest), act.break());
+    const cut = play(world, waitUntil(world, rested, hardStop - 5), act.service(1207));
+    expect(last(cut).outcome).toMatchObject({ type: 'interrupted', room: 1207 });
+    expect(doneAllAt(world, cut)).toBeNull();
+  });
+
+  it('房间总数从 View 读：ODD_PARAMS 的楼层不是 15 间', () => {
+    const world = controlledWorld({ 301: departure() }, { params: ODD_PARAMS });
+    const state = play(world, initial(world), act.call(), act.service(301));
+    expect(world.rooms.length).not.toBe(15);
+    expect(doneAllAt(world, state)).toEqual({ total: world.rooms.length, unsure: idsBut(world, 301), forGood: [] });
   });
 });
 

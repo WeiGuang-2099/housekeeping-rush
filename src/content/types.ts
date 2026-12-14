@@ -365,6 +365,23 @@ export interface PreviewText {
    * 写在动作本身的那一句后面。打电话报的摘牌写在 called 里，不在这里。
    */
   readonly noticed: (rooms: readonly RoomId[]) => string;
+  /**
+   * 同上，上一个动作打扫做完一间贵宾房、赶上了时限：deadline 是时限的钟点，early 是比时限早几分钟（正好在时限做完是 0）。
+   * 写在开门看到那一句后面。
+   */
+  readonly vipInTime: (room: RoomId, deadline: string, early: number) => string;
+  /**
+   * 同上，上一个动作打扫做完了最后一间能做的房间：total 是房间总数；剩下没做的都是还不知道摘牌的请勿打扰房，unsure 是
+   * 说不准是不是已经摘了的，forGood 是今天不会摘牌了的（都按 view.rooms 的顺序，两份都空就是全做完了）；back 是接在
+   * 后面的半句（backNow、backForced 或 breakFirst），没有为 null。
+   */
+  readonly doneAll: (total: number, unsure: readonly RoomId[], forGood: readonly RoomId[], back: string | null) => string;
+  /** doneAll 的后半句：现在收工的话，走回服务间 walk 分钟，end 还完车（收工还车预览的计划）。 */
+  readonly backNow: (walk: number, end: string) => string;
+  /** doneAll 的后半句，17:00 以后只能收工时：走回服务间 walk 分钟，end 还完车。 */
+  readonly backForced: (walk: number, end: string) => string;
+  /** doneAll 的后半句：还没休息，收不了工。 */
+  readonly breakFirst: string;
   /** 班次已经结束（还完车）。clock 是还完车的时刻。 */
   readonly ended: (clock: string) => string;
   /** 各个动作的标题。 */
