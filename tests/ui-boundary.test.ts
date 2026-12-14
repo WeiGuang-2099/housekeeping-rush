@@ -31,7 +31,8 @@
  *    剪贴板、前进后退和随机种子，BrowserHost 的属性名也算）、storage.ts（本机存储）、LanguageProvider.tsx（<html lang>）。
  *    后两个是"语言包结构"那一项的，逻辑已经在纯函数里，只剩这一两处，所以列进例外，只许用它们现在用的名字，不整个文件放开。
  *    键盘的快捷键那一项加了 keyboard.ts（在 document 上听 keydown，KeyHost 的方法名也算；规则在纯函数 shortcuts.ts 里）：
- *    挂监听器的只有 address.ts 和它。
+ *    挂监听器的只有 address.ts 和它。结算加全知和事后看那一项（关口以后的第 2 批）加了 later.ts（afterPaint 等这一帧画完
+ *    再跑事后看，默认的 host 是 window；requestAnimationFrame、setTimeout 这些方法名不在 BROWSER_GLOBALS 里，只查到 window）。
  *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
@@ -271,6 +272,8 @@ const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
   'scroll.ts': ['window'],
   // 键盘的快捷键那一项加的：在 document 上听 keydown，读焦点所在的元素（keyboard.ts 的 watchKeys，默认是 document）。
   'keyboard.ts': ['document', 'addEventListener', 'removeEventListener'],
+  // 结算加全知和事后看那一项加的：等这一帧画完再算事后看（later.ts 的 afterPaint，默认是 window）。
+  'later.ts': ['window'],
 };
 
 /** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
@@ -391,6 +394,8 @@ describe('读到了源码', () => {
         'scroll.ts',
         'shortcuts.ts',
         'keyboard.ts',
+        'later.ts',
+        'HindsightBlock.tsx',
       ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
@@ -439,7 +444,7 @@ describe('引擎一律从对外入口导入', () => {
 describe('班次进行中界面只读 View', () => {
   const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(path));
 
-  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、轨迹图和它们的模型；结算的数据不在里面', () => {
+  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型；结算的数据不在里面', () => {
     const names = viewOnly.map(([path]) => fileName(path));
     expect(names).toEqual(
       expect.arrayContaining([
@@ -451,6 +456,7 @@ describe('班次进行中界面只读 View', () => {
         'ActionBar.tsx',
         'preview.ts',
         'SettlementScreen.tsx',
+        'HindsightBlock.tsx',
         'RouteMap.tsx',
         'route.ts',
         'FloorBase.tsx',

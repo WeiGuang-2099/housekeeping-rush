@@ -11,8 +11,9 @@
  * 5. 没套 Provider：中文，不能切换。
  * 6. Provider 开局的语言：存储里记着认识的语言就用它，否则用默认；渲染不写存储。
  * 7. 用测试语言画主界面的几种情形（页头带复制链接，班次结束时动作栏带"看结算"，没选动作时上一个动作的各种结果），
- *    以及复制链接的三种状态、App、结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过）、
- *    只看一边的轨迹图和结算页那一屏的 AppView，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
+ *    以及复制链接的三种状态、App、结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过；事后看正在算
+ *    和算好了各画一遍，另有一份写好的事后看，每种动作、两种打算、敲门被拒、比全知还早、房里整洁都有）、两种对手只看一边的
+ *    轨迹图和结算页那一屏的 AppView，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
  * 8. 测试语言包的自检。
  * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性和读网址的接线在
  *    tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
@@ -47,7 +48,7 @@ import { CopyLinkView, type CopyStatus } from '../src/ui/CopyLink';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
 import { RouteMap } from '../src/ui/RouteMap';
-import { settle } from '../src/ui/settlement';
+import { hindsight, settle, type Hindsight, type KeyMoment, type Settlement } from '../src/ui/settlement';
 import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { shiftReducer, startShift } from '../src/ui/shift';
@@ -515,13 +516,14 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     ['一类都没罚过', cleanGame()],
   ];
 
-  /** 用测试语言画一个局面的结算页。 */
-  function settlementPage(game: Game): string {
+  /** 用测试语言画结算页：结算数据和事后看（null 是还没算好）。 */
+  function screenIn(settlement: Settlement, game: Game, found: Hindsight | 'failed' | null): string {
     return renderToStaticMarkup(
       inTestLanguage(
         <SettlementScreen
-          settlement={settle(game.world, game.state)}
+          settlement={settlement}
           params={game.world.params}
+          hindsight={found}
           onBack={ignore}
           onReplay={ignore}
           onNewShift={ignore}
@@ -532,21 +534,104 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     );
   }
 
-  it.each(games)('%s', (_label, game) => {
-    expect(chineseIn(settlementPage(game))).toEqual([]);
+  /** 用测试语言画一个局面的结算页：事后看还没算好、算好了各一份。 */
+  function settlementPages(game: Game): readonly [string, string] {
+    const settlement = settle(game.world, game.state);
+    return [screenIn(settlement, game, null), screenIn(settlement, game, hindsight(game.world, game.state))];
+  }
+
+  /** 写好的事后看：每种动作（打扫的三种结果、补货、电话、休息、等待、收工、回应事件）、两种打算，加上敲门被拒。 */
+  function everyStep(): Hindsight {
+    const step = (at: number, action: KeyMoment['action'], outcome: KeyMoment['outcome'], adviceAt: number): KeyMoment => ({
+      at,
+      until: at + 5,
+      action,
+      outcome,
+      loss: 3,
+      advice: { action: { type: 'service', room: 1305 }, at: adviceAt, next: 1305 },
+    });
+    return {
+      moments: [
+        step(10, { type: 'service', room: 1201 }, 'cleaned', 10),
+        step(20, { type: 'service', room: 1201 }, 'interrupted', 25),
+        step(30, { type: 'service', room: 1201 }, 'knockRefused', 30),
+        step(40, { type: 'restock' }, 'restocked', 40),
+        step(50, { type: 'call' }, 'called', 40),
+        step(60, { type: 'break' }, 'breakTaken', 60),
+        step(70, { type: 'wait', minutes: 5 }, 'waited', 70),
+        step(80, { type: 'finish' }, 'finished', 80),
+        step(90, { type: 'respond', option: 'a' }, 'responded', 90),
+        { ...step(100, { type: 'call' }, 'called', 100), advice: { action: { type: 'restock' }, at: 100, next: 1301 } },
+        { ...step(110, { type: 'call' }, 'called', 110), advice: { action: { type: 'call' }, at: 110, next: null } },
+        { ...step(120, { type: 'call' }, 'called', 120), advice: { action: { type: 'break' }, at: 120, next: 1203 } },
+        { ...step(130, { type: 'call' }, 'called', 130), advice: { action: { type: 'finish' }, at: 130, next: null } },
+        { ...step(140, { type: 'call' }, 'called', 140), advice: { action: { type: 'respond', option: 'a' }, at: 140, next: null } },
+      ],
+      refusals: [
+        { at: 5, room: 1203, loss: 2 },
+        { at: 15, room: 1207, loss: 0 },
+      ],
+    };
+  }
+
+  it.each(games)('%s：事后看正在算、算好了都没有中文', (_label, game) => {
+    for (const html of settlementPages(game)) expect(chineseIn(html)).toEqual([]);
   });
 
-  it('只看你、只看新手的轨迹图', () => {
+  it('写好的事后看（每种动作、两种打算、敲门被拒）、比全知还早、房里比估的整洁：没有中文，每种的标记都在', () => {
+    const game = leadGame();
+    const settlement = settle(game.world, game.state);
+    const html = screenIn({ ...settlement, regret: -3, mess: { rooms: 2, actual: 40, expected: 49.6 } }, game, everyStep());
+    expect(chineseIn(html)).toEqual([]);
+    const markers = [
+      '[settlement.regretAhead 3]',
+      '[settlement.hindsightIntro]',
+      '[settlement.did.cleaned 1201]',
+      '[settlement.did.interrupted 1201 17:00]',
+      '[settlement.did.knocked 1201]',
+      '[settlement.did.restock]',
+      '[settlement.did.call]',
+      '[settlement.did.break]',
+      '[settlement.did.wait 09:45]',
+      '[settlement.did.finish]',
+      '[settlement.did.respond]',
+      '[settlement.adviceNow [settlement.would.service 1305] null]',
+      '[settlement.adviceLater 08:55 [settlement.would.service 1305] null]',
+      '[settlement.adviceNow [settlement.would.restock] 1301]',
+      '[settlement.adviceNow [settlement.would.call] null]',
+      '[settlement.adviceNow [settlement.would.break] 1203]',
+      '[settlement.adviceNow [settlement.would.finish] null]',
+      '[settlement.adviceNow [settlement.would.respond] null]',
+      '[settlement.moment 08:40 [settlement.did.cleaned 1201] 3]',
+      '[settlement.refusals [settlement.refusal 08:35 1203 2],[settlement.refusal 08:45 1207 0]]',
+      '[settlement.tidier 10]',
+    ];
+    for (const marker of markers) expect(html, marker).toContain(marker);
+  });
+
+  it('事后看算的时候抛了错：没有中文，写没算出来的标记，不再写正在算', () => {
+    const game = leadGame();
+    const html = screenIn(settle(game.world, game.state), game, 'failed');
+    expect(chineseIn(html)).toEqual([]);
+    expect(html).toContain('[settlement.hindsightFailed]');
+    expect(html).not.toContain('[settlement.pending]');
+  });
+
+  it('两种对手只看你、只看对手的轨迹图', () => {
     const game = refusedGame();
     const settlement = settle(game.world, game.state);
-    for (const shown of ['you', 'novice'] as const) {
-      const html = renderToStaticMarkup(
-        inTestLanguage(
-          <RouteMap logs={{ you: settlement.you.log, novice: settlement.novice.log }} params={game.world.params} shown={shown} />,
-        ),
-      );
-      expect(chineseIn(html), shown).toEqual([]);
-      expect(html, shown).toContain(`[settlement.line [settlement.${shown}]]`);
+    const logs = { you: settlement.you.log, novice: settlement.novice.log, oracle: settlement.oracle.log };
+    for (const rival of ['novice', 'oracle'] as const) {
+      for (const [shown, side] of [
+        ['you', 'you'],
+        ['rival', rival],
+      ] as const) {
+        const html = renderToStaticMarkup(inTestLanguage(<RouteMap logs={logs} params={game.world.params} shown={shown} rival={rival} />));
+        const label = `${rival} ${shown}`;
+        expect(chineseIn(html), label).toEqual([]);
+        expect(html, label).toContain(`[settlement.line [settlement.${side}]]`);
+        expect(html, label).toContain(shown === 'you' ? '[settlement.routeLabel.you]' : `[settlement.routeLabel.rival [settlement.${rival}]]`);
+      }
     }
   });
 
@@ -559,8 +644,8 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     expect(html).toContain('[settlement.title]');
   });
 
-  it('测试语言的标记确实画出来了：页头、结论三种、结论下面三句、成绩表、罚时的格子、强制下班、表下的说明、按钮、切换、图例和记号的提示文字', () => {
-    const html = games.map(([, game]) => settlementPage(game)).join(' ');
+  it('测试语言的标记确实画出来了：页头、结论三种、结论下面几句、成绩表、罚时的格子、强制下班、表下的说明、事后看、按钮、两排切换、图例和记号的提示文字', () => {
+    const html = games.flatMap(([, game]) => settlementPages(game)).join(' ');
     const markers = [
       '[title]',
       '[settlement.title]',
@@ -569,16 +654,34 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.even]',
       '[settlement.behind 5]',
       '[settlement.headline ',
+      '[settlement.regretEven]',
+      '[settlement.regretBehind ',
       '[settlement.formula]',
       '[settlement.noviceAbout]',
+      '[settlement.oracleAbout]',
       '[settlement.tableLabel]',
       '[settlement.you]',
       '[settlement.novice]',
+      '[settlement.oracle]',
+      '[settlement.hindsightTitle]',
+      '[settlement.pending]',
+      '[settlement.hindsightIntro]',
+      '[settlement.moment ',
+      '[settlement.did.wait ',
+      '[settlement.did.interrupted ',
+      '[settlement.adviceNow [settlement.would.',
+      '[settlement.adviceLater ',
+      '[settlement.refusals [settlement.refusal ',
+      '[settlement.nothingToBlame]',
+      '[settlement.messier ',
+      '[settlement.messAsUsual]',
+      '[settlement.rivalLabel]',
       '[settlement.returned]',
       '[settlement.forced 16:30]',
       '[settlement.penaltyKind.vipLate]',
       '[settlement.penaltyKind.unfinished]',
-      '[settlement.penalty 301,302 100]',
+      '[settlement.penalty 100]',
+      '[settlement.penaltyRooms 301,302]',
       '[settlement.noPenalty]',
       '[settlement.penalties]',
       '[settlement.unfinishedNote]',
@@ -590,11 +693,11 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.newShift]',
       '[link.copy]',
       '[settlement.routeTitle]',
-      '[settlement.routeLabel]',
+      '[settlement.routeLabel.both [settlement.novice]]',
       '[settlement.shownLabel]',
       '[settlement.shownBoth]',
       '[settlement.shownYou]',
-      '[settlement.shownNovice]',
+      '[settlement.shownRival [settlement.novice]]',
       '[settlement.line [settlement.you]]',
       '[settlement.knot]',
       '[settlement.cut 17:00]',

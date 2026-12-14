@@ -3,7 +3,9 @@
  * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、已经在服务间时休息不写步行、
  * 收工时还不知道摘牌的请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么、补完货、休息完，
  * 以及跟在后面的在门口看到的摘牌）、复制链接的结果，
- * 以及结算页的两边、结论、显示切换、罚时的格子、强制下班的说明和三种记号的提示文字都查。
+ * 以及结算页的三边、结论、遗憾值、显示切换（只看对手的那个跟着对手换）、罚时的格子、强制下班的说明、三种记号的提示文字、
+ * 事后看（每一步的两行：你做了什么按动作和结果，全知那时会做什么、要先等到几点；敲门被拒那一句）和房里多乱那一句
+ * （MESS_LUCK_SLACK 两侧和四舍五入的边界）都查。
  * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处钉住中文的样子）。
  * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
@@ -27,19 +29,27 @@ import {
 } from '../src/engine';
 import {
   actionTitle,
+  adviceText,
   cannotText,
   copyNoteText,
   crossTitle,
   descriptionText,
+  didText,
   factText,
   forcedNote,
   illegalText,
   knotTitle,
+  MESS_LUCK_SLACK,
+  messLuckText,
+  momentText,
   openedText,
   penaltyCell,
   planLines,
+  refusalsText,
+  regretText,
   resultLines,
   roomSummary,
+  routeLabelText,
   shownText,
   sideName,
   tagText,
@@ -48,7 +58,7 @@ import {
 } from '../src/ui/format';
 import type { ActionPlan } from '../src/ui/preview';
 import { roomInfos, type RoomFact, type RoomInfo, type RoomTag } from '../src/ui/rooms';
-import type { ScoreCard } from '../src/ui/settlement';
+import type { MessLuck, ScoreCard, Segment } from '../src/ui/settlement';
 import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
@@ -665,10 +675,43 @@ function cardWith(
   };
 }
 
+/** 事后看的一段：默认 10:05（95）开始打给主管、97 挂断，亏 5 分钟，全知那时会去做 1305（next 也是 1305）。 */
+function segment(overrides: Partial<Segment> = {}): Segment {
+  return {
+    at: 95,
+    until: 97,
+    action: { type: 'call' },
+    outcome: 'called',
+    loss: 5,
+    advice: { action: { type: 'service', room: 1305 }, at: 95, next: 1305 },
+    ...overrides,
+  };
+}
+
+/** 房里多乱：实际比估的多 diff 分钟（估的 300）。 */
+function messBy(diff: number): MessLuck {
+  return { rooms: 12, actual: 300 + diff, expected: 300 };
+}
+
 describe('结算页', () => {
-  it('sideName：你、新手', () => {
+  it('sideName：你、新手、全知，三个两两不同', () => {
     expect(sideName('you', t)).toBe(t.settlement.you);
     expect(sideName('novice', t)).toBe(t.settlement.novice);
+    expect(sideName('oracle', t)).toBe(t.settlement.oracle);
+    expect(t.settlement.oracle).toBe('全知');
+    expect(new Set([t.settlement.you, t.settlement.novice, t.settlement.oracle]).size).toBe(3);
+  });
+
+  it('regretText：大于 0 是离全知还差几分钟，0 是一样，小于 0 是比全知还早（分钟数写正的）；边界 1、0、-1', () => {
+    expect(regretText(9, t)).toBe(t.settlement.regretBehind(9));
+    expect(regretText(1, t)).toBe(t.settlement.regretBehind(1));
+    expect(regretText(0, t)).toBe(t.settlement.regretEven);
+    expect(regretText(-1, t)).toBe(t.settlement.regretAhead(1));
+    expect(regretText(-3, t)).toBe(t.settlement.regretAhead(3));
+    // 三种写法是方案里定下的，钉住中文的样子。
+    expect(regretText(9, t)).toBe('离全知还差 9 分钟');
+    expect(regretText(0, t)).toBe('和全知一样');
+    expect(regretText(-3, t)).toBe('比全知还早 3 分钟');
   });
 
   it('verdictText：早、晚各写分钟数，一样是一句；早和晚的句子不同', () => {
@@ -680,19 +723,150 @@ describe('结算页', () => {
     expect(t.settlement.ahead(23)).not.toBe(t.settlement.behind(23));
   });
 
-  it('shownText：三个切换按钮的字', () => {
-    expect(shownText('both', t)).toBe(t.settlement.shownBoth);
-    expect(shownText('you', t)).toBe(t.settlement.shownYou);
-    expect(shownText('novice', t)).toBe(t.settlement.shownNovice);
+  it('shownText：三个切换按钮的字；两条都看、只看你不随对手变，只看对手的那个写对手的名字', () => {
+    for (const rival of ['novice', 'oracle'] as const) {
+      expect(shownText('both', rival, t)).toBe(t.settlement.shownBoth);
+      expect(shownText('you', rival, t)).toBe(t.settlement.shownYou);
+    }
+    expect(shownText('rival', 'novice', t)).toBe(t.settlement.shownRival(t.settlement.novice));
+    expect(shownText('rival', 'oracle', t)).toBe(t.settlement.shownRival(t.settlement.oracle));
+    expect(shownText('rival', 'novice', t)).toBe('只看新手');
+    expect(shownText('rival', 'oracle', t)).toBe('只看全知');
   });
 
-  it('penaltyCell：没罚过写没有；罚过写间数、房号和这一类的分钟数（取自 score.penalties）', () => {
+  it('routeLabelText：轨迹图的无障碍名称跟着显示哪几条线和对手：两条都看写你和对手，只看你写你，只看对手写对手', () => {
+    for (const rival of ['novice', 'oracle'] as const) {
+      expect(routeLabelText('both', rival, t)).toBe(t.settlement.routeLabel.both(sideName(rival, t)));
+      expect(routeLabelText('you', rival, t)).toBe(t.settlement.routeLabel.you);
+      expect(routeLabelText('rival', rival, t)).toBe(t.settlement.routeLabel.rival(sideName(rival, t)));
+    }
+    expect(routeLabelText('both', 'novice', t)).toBe('轨迹图：你和新手这一班的路线');
+    expect(routeLabelText('both', 'oracle', t)).toBe('轨迹图：你和全知这一班的路线');
+    expect(routeLabelText('you', 'oracle', t)).toBe('轨迹图：你这一班的路线');
+    expect(routeLabelText('rival', 'novice', t)).toBe('轨迹图：新手这一班的路线');
+    expect(routeLabelText('rival', 'oracle', t)).toBe('轨迹图：全知这一班的路线');
+  });
+
+  it('didText：打扫按结果写（做完、17:00 停下、敲门被拒），补货、电话、休息、收工、回应事件各一句，等待写到几点（until）', () => {
+    const service = { type: 'service', room: 1305 } as const;
+    const cases: readonly (readonly [Segment, string])[] = [
+      [segment({ action: service, outcome: 'cleaned' }), t.settlement.did.cleaned(1305)],
+      [segment({ action: service, outcome: 'interrupted', until: 510 }), t.settlement.did.interrupted(1305, '17:00')],
+      [segment({ action: service, outcome: 'knockRefused' }), t.settlement.did.knocked(1305)],
+      [segment({ action: { type: 'restock' }, outcome: 'restocked' }), t.settlement.did.restock],
+      [segment(), t.settlement.did.call],
+      [segment({ action: { type: 'break' }, outcome: 'breakTaken' }), t.settlement.did.break],
+      [segment({ action: { type: 'wait', minutes: 5 }, outcome: 'waited', until: 130 }), t.settlement.did.wait('10:40')],
+      [segment({ action: { type: 'finish' }, outcome: 'finished' }), t.settlement.did.finish],
+      [segment({ action: { type: 'respond', option: 'a' }, outcome: 'responded' }), t.settlement.did.respond],
+    ];
+    for (const [given, expected] of cases) expect(didText(given, PARAMS.standard, t), expected).toBe(expected);
+    expect(new Set(cases.map(([, expected]) => expected)).size).toBe(cases.length);
+    // 等待的钟点取 until，不取 at；17:00 停下的钟点从参数读（ODD_PARAMS 是 16:30）。
+    expect(didText(segment({ action: { type: 'wait', minutes: 5 }, outcome: 'waited', until: 131 }), PARAMS.standard, t)).toBe('等到 10:41');
+    expect(didText(segment({ action: service, outcome: 'interrupted' }), ODD_PARAMS, t)).toBe(
+      t.settlement.did.interrupted(1305, '16:30'),
+    );
+  });
+
+  it('momentText：几点开始、你做了什么、亏几分钟；钉住"10:05 等到 10:40，亏 12 分钟"', () => {
+    const wait = segment({ action: { type: 'wait', minutes: 5 }, outcome: 'waited', until: 130, loss: 12 });
+    expect(momentText(wait, PARAMS.standard, t)).toBe(t.settlement.moment('10:05', t.settlement.did.wait('10:40'), 12));
+    expect(momentText(wait, PARAMS.standard, t)).toBe('10:05 等到 10:40，亏 12 分钟');
+    const cut = segment({ at: 491, until: 510, action: { type: 'service', room: 1201 }, outcome: 'interrupted', loss: 9 });
+    expect(momentText(cut, PARAMS.standard, t)).toBe('16:41 去做 1201，到 17:00 没做完，亏 9 分钟');
+  });
+
+  it('adviceText：advice.at 就是这一步开始的时刻写"那时会"，晚于它写"等到几点再"；全知的打算按动作各一句', () => {
+    expect(adviceText(segment(), t)).toBe(t.settlement.adviceNow(t.settlement.would.service(1305), null));
+    expect(adviceText(segment(), t)).toBe('全知那时会去做 1305');
+    const later = segment({ advice: { action: { type: 'service', room: 1305 }, at: 110, next: 1305 } });
+    expect(adviceText(later, t)).toBe(t.settlement.adviceLater('10:20', t.settlement.would.service(1305), null));
+    expect(adviceText(later, t)).toBe('全知会等到 10:20 再去做 1305');
+    // 晚 1 分钟也算等。
+    expect(adviceText(segment({ advice: { action: { type: 'call' }, at: 96, next: null } }), t)).toBe(
+      t.settlement.adviceLater('10:06', t.settlement.would.call, null),
+    );
+    const plans: readonly (readonly [Segment['advice']['action'], string])[] = [
+      [{ type: 'service', room: 1207 }, t.settlement.would.service(1207)],
+      [{ type: 'restock' }, t.settlement.would.restock],
+      [{ type: 'call' }, t.settlement.would.call],
+      [{ type: 'break' }, t.settlement.would.break],
+      [{ type: 'finish' }, t.settlement.would.finish],
+      [{ type: 'respond', option: 'a' }, t.settlement.would.respond],
+    ];
+    for (const [action, plan] of plans) {
+      expect(adviceText(segment({ advice: { action, at: 95, next: null } }), t), plan).toBe(t.settlement.adviceNow(plan, null));
+    }
+    expect(new Set(plans.map(([, plan]) => plan)).size).toBe(plans.length);
+  });
+
+  it('adviceText：打算不是打扫时再写接着去做的那一间（advice.next）；打算本身是打扫时不重复房号，next 是别的房也不写', () => {
+    const restock = segment({ advice: { action: { type: 'restock' }, at: 95, next: 1301 } });
+    expect(adviceText(restock, t)).toBe(t.settlement.adviceNow(t.settlement.would.restock, 1301));
+    expect(adviceText(restock, t)).toBe('全知那时会补货，再去做 1301');
+    const call = segment({ advice: { action: { type: 'call' }, at: 110, next: 1207 } });
+    expect(adviceText(call, t)).toBe(t.settlement.adviceLater('10:20', t.settlement.would.call, 1207));
+    expect(adviceText(call, t)).toBe('全知会等到 10:20 再打给主管，然后去做 1207');
+    expect(adviceText(segment({ advice: { action: { type: 'break' }, at: 95, next: 1203 } }), t)).toBe('全知那时会去休息，再去做 1203');
+    // 打算本身是打扫：只写这一间。next 和它不同（不该出现）也不写，免得一句里两个房号。
+    expect(adviceText(segment({ advice: { action: { type: 'service', room: 1305 }, at: 95, next: 1305 } }), t)).toBe('全知那时会去做 1305');
+    expect(adviceText(segment({ advice: { action: { type: 'service', room: 1305 }, at: 95, next: 1301 } }), t)).toBe('全知那时会去做 1305');
+    // 计划里没有打扫了（只剩收工还车）：next 是 null，只写打算。
+    expect(adviceText(segment({ advice: { action: { type: 'finish' }, at: 95, next: null } }), t)).toBe('全知那时会收工还车');
+    expect(adviceText(segment({ advice: { action: { type: 'call' }, at: 95, next: null } }), t)).toBe('全知那时会打给主管');
+  });
+
+  it('adviceText：全知的打算是等待就抛错（settlement.ts 的打算跳过了等待，走到这里是算错了）', () => {
+    expect(errorOf(() => adviceText(segment({ advice: { action: { type: 'wait', minutes: 3 }, at: 95, next: null } }), t))).toBe(
+      '事后看：全知的打算不会是等待',
+    );
+  });
+
+  it('refusalsText：没被拒过为 null；每一次写几点出发去敲哪间、亏几分钟（0 写没亏），照传进来的顺序连成一句', () => {
+    expect(refusalsText([], t)).toBeNull();
+    const refusals = [
+      { at: 10, room: 1203, loss: 4 },
+      { at: 100, room: 1207, loss: 0 },
+    ];
+    expect(refusalsText(refusals, t)).toBe(
+      t.settlement.refusals([t.settlement.refusal('08:40', 1203, 4), t.settlement.refusal('10:10', 1207, 0)]),
+    );
+    // 钟点是出发的时刻（和列出的几步一样），所以写"去敲"；轨迹图上叉的提示文字写的是到门口的时刻。
+    expect(refusalsText(refusals, t)).toBe('敲门被拒是碰运气（全知事先知道客人在不在）：08:40 去敲 1203（亏 4 分钟）、10:10 去敲 1207（没亏）。');
+    expect(refusalsText([{ at: 0, room: 1305, loss: 1 }], t)).toBe('敲门被拒是碰运气（全知事先知道客人在不在）：08:30 去敲 1305（亏 1 分钟）。');
+  });
+
+  it('messLuckText：实际减估的四舍五入；多于 MESS_LUCK_SLACK（2）才说乱，少于 -2 才说整洁，2、-2 和中间都说差不多', () => {
+    expect(MESS_LUCK_SLACK).toBe(2);
+    expect(messLuckText(messBy(3), t)).toBe(t.settlement.messier(3));
+    expect(messLuckText(messBy(2), t)).toBe(t.settlement.messAsUsual);
+    expect(messLuckText(messBy(0), t)).toBe(t.settlement.messAsUsual);
+    expect(messLuckText(messBy(-2), t)).toBe(t.settlement.messAsUsual);
+    expect(messLuckText(messBy(-3), t)).toBe(t.settlement.tidier(3));
+    expect(messLuckText(messBy(31), t)).toBe(t.settlement.messier(31));
+    expect(messLuckText(messBy(-17), t)).toBe(t.settlement.tidier(17));
+    // 四舍五入（Math.round）：2.4 是 2，2.5 是 3；-2.5 是 -2，-2.6 是 -3。期望不取整。
+    expect(messLuckText(messBy(2.4), t)).toBe(t.settlement.messAsUsual);
+    expect(messLuckText(messBy(2.5), t)).toBe(t.settlement.messier(3));
+    expect(messLuckText(messBy(-2.5), t)).toBe(t.settlement.messAsUsual);
+    expect(messLuckText(messBy(-2.6), t)).toBe(t.settlement.tidier(3));
+    expect(messLuckText({ rooms: 3, actual: 45, expected: 49.6 }, t)).toBe(t.settlement.tidier(5));
+    // 三种写法钉住中文的样子。
+    expect(messLuckText(messBy(3), t)).toBe('这一班房里比按客人类型估的乱，一共多打扫 3 分钟，谁来做都一样。');
+    expect(messLuckText(messBy(-3), t)).toBe('这一班房里比按客人类型估的整洁，一共少打扫 3 分钟，谁来做都一样。');
+    expect(messLuckText(messBy(0), t)).toBe('这一班房里乱不乱，和按客人类型估的差不多。');
+  });
+
+  it('penaltyCell：没罚过为 null；罚过给两行，这一类的分钟数（取自 score.penalties）和房号（按 penaltyRooms 的顺序）', () => {
     const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 });
-    expect(penaltyCell(card, 'vipLate', t)).toBe(t.settlement.noPenalty);
-    expect(penaltyCell(card, 'unfinished', t)).toBe(t.settlement.penalty([1201, 1305], 90));
-    // 罚时明细的写法是方案里定下的（每类写间数、房号和分钟数），这里钉住中文的样子。
-    expect(penaltyCell(card, 'unfinished', t)).toBe('2 间（1201、1305），罚 90 分钟');
-    expect(penaltyCell(cardWith({ rushLate: [1207] }, { rushLate: 25 }), 'rushLate', t)).toBe(t.settlement.penalty([1207], 25));
+    expect(penaltyCell(card, 'vipLate', t)).toBeNull();
+    expect(penaltyCell(card, 'unfinished', t)).toEqual({ total: t.settlement.penalty(90), rooms: t.settlement.penaltyRooms([1201, 1305]) });
+    // 两行的写法钉住中文的样子：三列的表一列很窄，写成一句会在括号和逗号中间硬拆。
+    expect(penaltyCell(card, 'unfinished', t)).toEqual({ total: '罚 90 分钟', rooms: '1201、1305' });
+    expect(penaltyCell(cardWith({ rushLate: [1207] }, { rushLate: 25 }), 'rushLate', t)).toEqual({ total: '罚 25 分钟', rooms: '1207' });
+    // 分钟数取 score.penalties，不按房间数乘：两者故意不一致时照 score 写。
+    expect(penaltyCell(cardWith({ vipLate: [1302] }, { vipLate: 47 }), 'vipLate', t)?.total).toBe('罚 47 分钟');
   });
 
   it('forcedNote：强制下班写 17:00（钟点从参数读，ODD_PARAMS 是 16:30）起强制下班；不是强制下班为 null', () => {
@@ -877,15 +1051,26 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     const cannot = cannotText({ code: 'dndNotLifted', room: 1205 }, settled, params, TEST_UI);
     expect(cannot).toBe('[preview.cannotForGood 1205]');
     texts.push(...finishLines, cannot);
-    // 结算页：两边、三种结论、三种切换、罚时的格子、强制下班、三种记号的提示文字。
+    // 结算页：三边、三种结论、三种遗憾值、两种对手的三种切换、罚时的格子、强制下班、三种记号的提示文字、事后看的几句、
+    // 房里多乱的三种。
     const center = { x: 0, y: 0 };
     const card = cardWith({ unfinished: [1201, 1305] }, { unfinished: 90 }, true);
+    const steps: readonly Segment[] = [
+      segment(),
+      segment({ action: { type: 'service', room: 1201 }, outcome: 'interrupted', advice: { action: { type: 'finish' }, at: 100, next: null } }),
+      segment({ action: { type: 'wait', minutes: 5 }, outcome: 'waited', until: 130, advice: { action: { type: 'break' }, at: 95, next: 1203 } }),
+    ];
     texts.push(
-      ...(['you', 'novice'] as const).map((side) => sideName(side, TEST_UI)),
+      ...(['you', 'novice', 'oracle'] as const).map((side) => sideName(side, TEST_UI)),
       ...(['ahead', 'behind', 'even'] as const).map((code) => verdictText({ code, minutes: 3 }, TEST_UI)),
-      ...(['both', 'you', 'novice'] as const).map((shown) => shownText(shown, TEST_UI)),
-      penaltyCell(card, 'unfinished', TEST_UI),
-      penaltyCell(card, 'vipLate', TEST_UI),
+      ...[4, 0, -4].map((regret) => regretText(regret, TEST_UI)),
+      ...(['novice', 'oracle'] as const).flatMap((rival) =>
+        (['both', 'you', 'rival'] as const).flatMap((shown) => [shownText(shown, rival, TEST_UI), routeLabelText(shown, rival, TEST_UI)]),
+      ),
+      ...steps.flatMap((step) => [momentText(step, params, TEST_UI), adviceText(step, TEST_UI)]),
+      refusalsText([{ at: 10, room: 1203, loss: 4 }], TEST_UI) ?? '',
+      ...[5, 0, -5].map((diff) => messLuckText(messBy(diff), TEST_UI)),
+      ...Object.values(penaltyCell(card, 'unfinished', TEST_UI) ?? {}),
       forcedNote(card, params, TEST_UI) ?? '',
       knotTitle({ room: 1307, order: 1, center, cut: false, start: 10, end: 40 }, 'you', TEST_UI),
       knotTitle({ room: 1201, order: 2, center, cut: true, start: 491, end: 510 }, 'novice', TEST_UI),
@@ -893,7 +1078,16 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       waitTitle({ center, radius: 5, minutes: 55 }, 'you', TEST_UI),
     );
     expect(texts.filter((text) => chineseIn(text).length > 0)).toEqual([]);
-    expect(penaltyCell(card, 'unfinished', TEST_UI)).toBe('[settlement.penalty 1201,1305 90]');
+    expect(penaltyCell(card, 'unfinished', TEST_UI)).toEqual({
+      total: '[settlement.penalty 90]',
+      rooms: '[settlement.penaltyRooms 1201,1305]',
+    });
+    expect(shownText('rival', 'oracle', TEST_UI)).toBe('[settlement.shownRival [settlement.oracle]]');
+    expect(momentText(steps[2] ?? segment(), params, TEST_UI)).toBe('[settlement.moment 10:05 [settlement.did.wait 10:40] 5]');
+    expect(adviceText(steps[1] ?? segment(), TEST_UI)).toBe('[settlement.adviceLater 10:10 [settlement.would.finish] null]');
+    expect(adviceText(steps[2] ?? segment(), TEST_UI)).toBe('[settlement.adviceNow [settlement.would.break] 1203]');
+    expect(refusalsText([{ at: 10, room: 1203, loss: 4 }], TEST_UI)).toBe('[settlement.refusals [settlement.refusal 08:40 1203 4]]');
+    expect(messLuckText(messBy(-5), TEST_UI)).toBe('[settlement.tidier 5]');
     expect(knotTitle({ room: 1307, order: 1, center, cut: false, start: 10, end: 40 }, 'you', TEST_UI)).toBe(
       '[settlement.knotTitle [settlement.you] 1307 08:40 09:10]',
     );

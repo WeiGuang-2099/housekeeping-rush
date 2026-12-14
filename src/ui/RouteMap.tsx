@@ -1,27 +1,29 @@
 /**
- * 轨迹图（docs/DESIGN.md 的"轨迹图"）：把你和新手这一班的路线画在同一张平面图上。结算页（SettlementScreen.tsx）用它。
- * 路线和坐标由 route.ts 的纯函数从日志推出（routeOf、routeDrawing），这里只管画；文字一律从语言包取，房号和结里的
- * 数字不是语言文字。
+ * 轨迹图（docs/DESIGN.md 的"轨迹图"）：把你和对手这一班的路线画在同一张平面图上，对手是新手或全知（全知的路线是结算里
+ * 那一份从开工搜的计划，settlement.ts 开头第 3 条）。结算页（SettlementScreen.tsx）用它。路线和坐标由 route.ts 的纯函数
+ * 从日志推出（routeOf、routeDrawing），这里只管画；文字一律从语言包取，房号和结里的数字不是语言文字。
  *
  * 1. 底图是 FloorBase.tsx（楼层名、走廊、电梯、服务间），和主界面的平面图同一份坐标（floorGeometry.ts）。房间只画方块和
  *    房号（方块左边、竖直居中），不画状态图标和说明：这是一班结束以后的图，状态没有意义。
- * 2. 只画 shown 选的那几边（route.ts 的 shownSides）。画的先后：线、等待的圆点、叉、结，记号压在线上面。
- *    - 线：你是墨色实线，新手是强调色虚线（index.css），颜色之外再用线型区分。一边从没离开过服务间（折线不到两个点）
- *      就不画它的线。
+ * 2. 只画 shown 和 rival 选的那几边（route.ts 的 shownSides）：两条对手的线不同时画。画的先后：线、等待的圆点、叉、结，
+ *    记号压在线上面。
+ *    - 线：你是墨色实线，对手（新手、全知一样）是强调色虚线（index.css），颜色之外再用线型区分。一边从没离开过服务间
+ *      （折线不到两个点）就不画它的线。
  *    - 等待：两边的圆点合在一起，按半径从大到小画，半径相同时按 SIDES 的顺序；两边同心、半透明，小的总在上面。
  *    - 叉和结：形状两边相同，颜色按边；结里写这一边的第几个结，做到 17:00 停下的是虚线圈（is-cut）。
  *    每个记号带提示文字（<title>，format.ts 的 knotTitle、crossTitle、waitTitle）。
- * 3. 图例只列图上真画了的：画出折线的那几边各一条线；有没截断的结列"打扫"，有截断的列"17:00 停下，没做完"（钟点从
- *    params 读）；有叉列"敲门被拒"，有圆点列"等待"。图例里的小样例用 rm-key 开头的类名，和图上的记号分开，渲染测试按
- *    rm-line、rm-knot 这些类名数图上的记号。
- * 4. 不带状态：显示哪几边由属性 shown 决定，切换的状态在结算页，渲染测试才测得到三种。
+ * 3. 图例只列图上真画了的：画出折线的那几边各一条线（对手那条的名字跟着对手换）；有没截断的结列"打扫"，有截断的列
+ *    "17:00 停下，没做完"（钟点从 params 读）；有叉列"敲门被拒"，有圆点列"等待"。图例里的小样例用 rm-key 开头的类名，
+ *    和图上的记号分开，渲染测试按 rm-line、rm-knot 这些类名数图上的记号。
+ * 4. 图的无障碍名称写的是画出来的是谁的路线（format.ts 的 routeLabelText）：跟着对手换，也跟着显示哪几条线换。
+ * 5. 不带状态：对手和显示哪几边由属性 rival、shown 决定，切换的状态在结算页，渲染测试才测得到各种组合。
  */
 
 import { useText, type UiText } from '../content';
 import { toClock, type LogEntry, type Params } from '../engine';
 import { FloorBase } from './FloorBase';
 import { floorGeometry, type Point } from './floorGeometry';
-import { crossTitle, knotTitle, sideName, waitTitle } from './format';
+import { crossTitle, knotTitle, routeLabelText, sideName, waitTitle } from './format';
 import {
   CROSS_ARM,
   KNOT_RADIUS,
@@ -29,6 +31,7 @@ import {
   routeOf,
   shownSides,
   SIDES,
+  type Rival,
   type RouteDrawing,
   type RouteShown,
   type Side,
@@ -40,11 +43,13 @@ const ROOM_ID_INSET = 10;
 const ROOM_ID_DROP = 5;
 
 export interface RouteMapProps {
-  /** 你和新手这一班的日志。 */
+  /** 你、新手和全知这一班的日志。 */
   readonly logs: Readonly<Record<Side, readonly LogEntry[]>>;
   readonly params: Params;
-  /** 显示哪几条线。 */
+  /** 显示哪几条线：两条都看、只看你、只看对手。 */
   readonly shown: RouteShown;
+  /** 对手：新手或全知。 */
+  readonly rival: Rival;
 }
 
 /** 一边画出来的样子。 */
@@ -53,10 +58,10 @@ interface SideDrawing {
   readonly drawing: RouteDrawing;
 }
 
-export function RouteMap({ logs, params, shown }: RouteMapProps) {
+export function RouteMap({ logs, params, shown, rival }: RouteMapProps) {
   const t = useText();
   const geometry = floorGeometry(params);
-  const drawn: readonly SideDrawing[] = shownSides(shown).map((side) => ({
+  const drawn: readonly SideDrawing[] = shownSides(shown, rival).map((side) => ({
     side,
     drawing: routeDrawing(routeOf(logs[side], params), geometry, side),
   }));
@@ -68,7 +73,12 @@ export function RouteMap({ logs, params, shown }: RouteMapProps) {
   return (
     <figure className="route-map">
       <div className="fp-scroll">
-        <svg className="fp-svg rm-svg" viewBox={`0 0 ${geometry.width} ${geometry.height}`} role="img" aria-label={t.settlement.routeLabel}>
+        <svg
+          className="fp-svg rm-svg"
+          viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+          role="img"
+          aria-label={routeLabelText(shown, rival, t)}
+        >
           <FloorBase geometry={geometry} />
 
           {geometry.rooms.map((box) => (
@@ -153,11 +163,14 @@ function crossPath(center: Point): string {
 }
 
 /** 图例的一项：哪种记号，旁边的字。 */
-type LegendMark = 'line-you' | 'line-novice' | 'knot' | 'cut' | 'cross' | 'wait';
+type LegendMark = 'line-you' | 'line-novice' | 'line-oracle' | 'knot' | 'cut' | 'cross' | 'wait';
 interface LegendItem {
   readonly mark: LegendMark;
   readonly text: string;
 }
+
+/** 每一边的线在图例里的记号。 */
+const LINE_MARKS: Readonly<Record<Side, LegendMark>> = { you: 'line-you', novice: 'line-novice', oracle: 'line-oracle' };
 
 /** 图例：只列图上真画了的记号（文件开头第 3 条）。 */
 function legendOf(
@@ -169,7 +182,7 @@ function legendOf(
 ): LegendItem[] {
   const knots = drawn.flatMap(({ drawing }) => drawing.knots);
   const items: LegendItem[] = lines.map(({ side }) => ({
-    mark: side === 'you' ? 'line-you' : 'line-novice',
+    mark: LINE_MARKS[side],
     text: t.settlement.line(sideName(side, t)),
   }));
   if (knots.some((knot) => !knot.cut)) items.push({ mark: 'knot', text: t.settlement.knot });
@@ -186,6 +199,8 @@ function KeySample({ mark }: { readonly mark: LegendMark }) {
       return <line className="rm-key-line is-you" x1={2} y1={8} x2={26} y2={8} />;
     case 'line-novice':
       return <line className="rm-key-line is-novice" x1={2} y1={8} x2={26} y2={8} />;
+    case 'line-oracle':
+      return <line className="rm-key-line is-oracle" x1={2} y1={8} x2={26} y2={8} />;
     case 'knot':
     case 'cut':
       return (

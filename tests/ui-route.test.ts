@@ -8,7 +8,8 @@
  *    相隔超过两个结的半径（两个结碰不到），加上结的半径都不出这个门位的房间方块。标准档和 ODD_PARAMS 的每个门位都查。
  * 3. routeDrawing：折线的点按 steps 的顺序；结在房间方块里、竖直居中；叉在门外 CROSS_GAP 处（上排、下排各一例）；
  *    结从 1 数；等待的圆点在门位的点上，半径是 waitRadius。标准档和 ODD_PARAMS 各一份。
- * 4. waitRadius 和 shownSides。
+ *    全知和新手两条对手的线不同时画，偏移相同：每个门位上 lanePoint 一样，同一条路线画出来一样。
+ * 4. waitRadius；SIDES、RIVALS、ROUTE_SHOWN 的名单；shownSides（三种显示乘两种对手）。
  *
  * 标准档的数值：门位间步行 1 分钟，电梯 4 分钟，续住房 15 分钟。坐标从 placePoint、lanePoint 和房间方块算，不写死数。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房。
@@ -21,6 +22,8 @@ import {
   CROSS_GAP,
   KNOT_RADIUS,
   lanePoint,
+  RIVALS,
+  ROUTE_SHOWN,
   routeDrawing,
   routeOf,
   shownSides,
@@ -28,6 +31,7 @@ import {
   waitRadius,
   type Route,
   type RouteStep,
+  type Side,
 } from '../src/ui/route';
 import { act, errorOf, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
@@ -239,6 +243,15 @@ describe('lanePoint：两条线怎么错开', () => {
     }
   });
 
+  it.each(sets)('%s：全知的偏移和新手的一样（两条对手的线不同时画）：每个门位上 lanePoint 相同，和你的不同', (_name, params) => {
+    const geometry = floorGeometry(params);
+    for (const place of placesOf(geometry)) {
+      const oracle = lanePoint(geometry, place, 'oracle');
+      expect(oracle, JSON.stringify(place)).toStrictEqual(lanePoint(geometry, place, 'novice'));
+      expect(oracle, JSON.stringify(place)).not.toStrictEqual(lanePoint(geometry, place, 'you'));
+    }
+  });
+
   it('同一条路线两边画出来：结心不重合（新手的在右边，隔开两个半径以上），走廊上的横段不共线（新手的在下面），竖段横坐标不同', () => {
     const world = controlledWorld({ 1201: stayover(), 1305: stayover({ availableFrom: 100 }) });
     const state = play(world, initial(world), act.service(1201), act.service(1305), act.restock());
@@ -276,7 +289,7 @@ describe('lanePoint：两条线怎么错开', () => {
 });
 
 /** route 照规则画出来的折线：lanePoint(start)、每个走动的 lanePoint(to)，结和叉是 center 再回 lanePoint。 */
-function expectedPoints(route: Route, geometry: FloorGeometry, side: 'you' | 'novice', centers: readonly { x: number; y: number }[]): { x: number; y: number }[] {
+function expectedPoints(route: Route, geometry: FloorGeometry, side: Side, centers: readonly { x: number; y: number }[]): { x: number; y: number }[] {
   const points = [lanePoint(geometry, route.start, side)];
   let mark = 0;
   for (const step of route.steps) {
@@ -363,9 +376,21 @@ describe('routeDrawing', () => {
     const state = play(world, initial(world), act.wait(5), act.wait(5));
     const route = routeOf(state.log, world.params);
     const geometry = floorGeometry(world.params);
-    const [you, novice] = SIDES.map((side) => routeDrawing(route, geometry, side).waits);
+    const [you, novice, oracle] = SIDES.map((side) => routeDrawing(route, geometry, side).waits);
     expect(you).toStrictEqual(novice);
+    expect(oracle).toStrictEqual(novice);
     expect(you).toStrictEqual([{ center: placePoint(geometry, SERVICE), radius: waitRadius(10), minutes: 10 }]);
+  });
+
+  it('同一条路线（乘电梯、敲门被拒、打扫）全知画出来和新手的完全一样，和你的点不同', () => {
+    const world = controlledWorld({ 1201: stayover(), 1305: stayover({ availableFrom: 100 }) });
+    const state = play(world, initial(world), act.service(1201), act.service(1305), act.restock());
+    const geometry = floorGeometry(world.params);
+    const route = routeOf(state.log, world.params);
+    const oracle = routeDrawing(route, geometry, 'oracle');
+    expect(oracle.knots.length + oracle.crosses.length).toBeGreaterThan(1);
+    expect(oracle).toStrictEqual(routeDrawing(route, geometry, 'novice'));
+    expect(oracle.points).not.toStrictEqual(routeDrawing(route, geometry, 'you').points);
   });
 });
 
@@ -410,11 +435,30 @@ describe('waitRadius', () => {
   });
 });
 
-describe('shownSides', () => {
-  it('两条都看是两边（按 SIDES 的顺序），其余就是那一边', () => {
-    expect(shownSides('both')).toEqual(['you', 'novice']);
-    expect(shownSides('you')).toEqual(['you']);
-    expect(shownSides('novice')).toEqual(['novice']);
-    expect(shownSides('both')).not.toBe(shownSides('both'));
+describe('三边、对手和显示哪几条', () => {
+  it('SIDES 是你、新手、全知（成绩表的列也是这个顺序）；对手是新手、全知；显示切换是两条都看、只看你、只看对手', () => {
+    expect(SIDES).toEqual(['you', 'novice', 'oracle']);
+    expect(RIVALS).toEqual(['novice', 'oracle']);
+    expect(ROUTE_SHOWN).toEqual(['both', 'you', 'rival']);
+  });
+
+  it('shownSides：两条都看是你和对手（你在前），只看你是你，只看对手是对手；两条对手的线从不同时出现', () => {
+    expect(shownSides('both', 'novice')).toEqual(['you', 'novice']);
+    expect(shownSides('both', 'oracle')).toEqual(['you', 'oracle']);
+    expect(shownSides('you', 'novice')).toEqual(['you']);
+    expect(shownSides('you', 'oracle')).toEqual(['you']);
+    expect(shownSides('rival', 'novice')).toEqual(['novice']);
+    expect(shownSides('rival', 'oracle')).toEqual(['oracle']);
+    for (const shown of ROUTE_SHOWN) {
+      for (const rival of RIVALS) {
+        const sides = shownSides(shown, rival);
+        expect(sides.filter((side) => side !== 'you'), `${shown} ${rival}`).toEqual(shown === 'you' ? [] : [rival]);
+      }
+    }
+  });
+
+  it('shownSides 每次返回新的数组', () => {
+    expect(shownSides('both', 'novice')).not.toBe(shownSides('both', 'novice'));
+    expect(shownSides('rival', 'oracle')).not.toBe(shownSides('rival', 'oracle'));
   });
 });

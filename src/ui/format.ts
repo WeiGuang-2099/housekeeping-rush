@@ -1,13 +1,13 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论和成绩单、route.ts 的两边、
- * 显示切换和三种记号），按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。不是组件，不调用 useText，
- * 文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都列全编号，漏写一个就过不了
- * 类型检查。
+ * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看和房里多乱，
+ * route.ts 的三边、对手、显示切换和三种记号），按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。
+ * 不是组件，不调用 useText，文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都
+ * 列全编号，漏写一个就过不了类型检查。
  */
 
 import { isDescriptionId, type UiText } from '../content';
-import { recall, toClock, type Action, type IllegalReason, type Params, type RoomKind, type View } from '../engine';
+import { recall, toClock, type Action, type IllegalReason, type Minute, type Params, type RoomKind, type View } from '../engine';
 import type { CopyStatus } from './CopyLink';
 import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
 import type { ActionPlan, DeadlineCheck } from './preview';
@@ -23,8 +23,8 @@ import {
   type RoomInfo,
   type RoomTag,
 } from './rooms';
-import type { CrossMark, KnotMark, RouteShown, Side, WaitMark } from './route';
-import type { PenaltyKind, ScoreCard, Verdict } from './settlement';
+import type { CrossMark, KnotMark, Rival, RouteShown, Side, WaitMark } from './route';
+import type { MessLuck, PenaltyKind, Refusal, ScoreCard, Segment, Verdict } from './settlement';
 
 /** 一条已知信息的文字，任务单和平面图的提示文字共用。 */
 export function factText(fact: RoomFact, t: UiText): string {
@@ -297,14 +297,23 @@ export function copyNoteText(status: CopyStatus, t: UiText): string {
   }
 }
 
-/** 结算页里两边的名字：你、新手。成绩表的列名，图例和提示文字里的"谁"。 */
+/** 结算页里三边的名字：你、新手、全知。成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。 */
 export function sideName(side: Side, t: UiText): string {
   switch (side) {
     case 'you':
       return t.settlement.you;
     case 'novice':
       return t.settlement.novice;
+    case 'oracle':
+      return t.settlement.oracle;
   }
+}
+
+/** 遗憾值（settlement.ts 的 regret，你的等效下班时间减全知的）写成一句：大于 0 是离全知还差几分钟，0 是一样，小于 0 是比全知还早。 */
+export function regretText(regret: Minute, t: UiText): string {
+  if (regret > 0) return t.settlement.regretBehind(regret);
+  if (regret < 0) return t.settlement.regretAhead(-regret);
+  return t.settlement.regretEven;
 }
 
 /** 和新手比的结论写成一句：早几分钟、晚几分钟、一样。 */
@@ -319,22 +328,136 @@ export function verdictText(verdict: Verdict, t: UiText): string {
   }
 }
 
-/** 轨迹图显示切换的三个按钮的字。 */
-export function shownText(shown: RouteShown, t: UiText): string {
+/** 轨迹图显示切换的三个按钮的字：只看对手的那个写对手（新手或全知）的名字。 */
+export function shownText(shown: RouteShown, rival: Rival, t: UiText): string {
   switch (shown) {
     case 'both':
       return t.settlement.shownBoth;
     case 'you':
       return t.settlement.shownYou;
-    case 'novice':
-      return t.settlement.shownNovice;
+    case 'rival':
+      return t.settlement.shownRival(sideName(rival, t));
   }
 }
 
-/** 成绩表里一类罚时的一格：罚过就写间数、房号和 score.penalties 的这一类；没罚过写 noPenalty。 */
-export function penaltyCell(card: ScoreCard, kind: PenaltyKind, t: UiText): string {
+/** 轨迹图的无障碍名称，跟着显示哪几条线：两条都看写你和对手，只看你写你，只看对手写对手（新手或全知）的名字。 */
+export function routeLabelText(shown: RouteShown, rival: Rival, t: UiText): string {
+  const label = t.settlement.routeLabel;
+  switch (shown) {
+    case 'both':
+      return label.both(sideName(rival, t));
+    case 'you':
+      return label.you;
+    case 'rival':
+      return label.rival(sideName(rival, t));
+  }
+}
+
+/** 事后看列出的一步的第一行（settlement.ts 的 KeyMoment）：几点开始、你做了什么（didText）、亏几分钟。 */
+export function momentText(moment: Segment, params: Params, t: UiText): string {
+  return t.settlement.moment(toClock(moment.at), didText(moment, params, t), moment.loss);
+}
+
+/**
+ * 你这一步做了什么，按段里第一个动作写（语言包的 did 那一组）：打扫按结果分做完、做到 17:00 停下（钟点是
+ * params.shift.hardStop）、敲门被拒；连着几次等待合成的一段写等到几点（until）。
+ */
+export function didText(segment: Segment, params: Params, t: UiText): string {
+  const did = t.settlement.did;
+  const { action } = segment;
+  switch (action.type) {
+    case 'service':
+      if (segment.outcome === 'interrupted') return did.interrupted(action.room, toClock(params.shift.hardStop));
+      if (segment.outcome === 'knockRefused') return did.knocked(action.room);
+      return did.cleaned(action.room);
+    case 'restock':
+      return did.restock;
+    case 'call':
+      return did.call;
+    case 'break':
+      return did.break;
+    case 'wait':
+      return did.wait(toClock(segment.until));
+    case 'finish':
+      return did.finish;
+    case 'respond':
+      return did.respond;
+  }
+}
+
+/**
+ * 事后看列出的一步的第二行：全知在这一步开头那时的打算（settlement.ts 的 Advice）。advice.at 就是这一步开始的时刻时
+ * 写"那时会"，晚于它（计划开头先等几次）时写"等到几点再"。打算不是打扫（补货、打电话、休息）时，再写它接着去做的
+ * 那一间（advice.next）；打算本身是打扫就不重复房号。
+ */
+export function adviceText(moment: Segment, t: UiText): string {
+  const { action, at, next } = moment.advice;
+  const plan = wouldText(action, t);
+  const then = action.type === 'service' ? null : next;
+  return at > moment.at ? t.settlement.adviceLater(toClock(at), plan, then) : t.settlement.adviceNow(plan, then);
+}
+
+/** 全知打算做的事（语言包的 would 那一组）。全知的打算是它计划里第一个不是等待的动作（settlement.ts），是等待就抛错。 */
+function wouldText(action: Action, t: UiText): string {
+  const would = t.settlement.would;
+  switch (action.type) {
+    case 'service':
+      return would.service(action.room);
+    case 'restock':
+      return would.restock;
+    case 'call':
+      return would.call;
+    case 'break':
+      return would.break;
+    case 'finish':
+      return would.finish;
+    case 'respond':
+      return would.respond;
+    case 'wait':
+      throw new Error('事后看：全知的打算不会是等待');
+  }
+}
+
+/**
+ * 敲门被拒单列的那一句：每一次写几点、敲的哪间、亏几分钟（亏 0 分钟怎么说由语言包定），按传进来的顺序（settlement.ts
+ * 已按时刻排好）连成一句。一次都没被拒时为 null。
+ */
+export function refusalsText(refusals: readonly Refusal[], t: UiText): string | null {
+  if (refusals.length === 0) return null;
+  return t.settlement.refusals(refusals.map((refusal) => t.settlement.refusal(toClock(refusal.at), refusal.room, refusal.loss)));
+}
+
+/**
+ * 房里多乱那一句的界线（分钟）：实际要打扫的分钟数减按线索估的，四舍五入以后比它多才说乱，比它的相反数少才说整洁，
+ * 不然说差不多。只管界面上怎么说，不是玩法数值，不放 params。
+ */
+export const MESS_LUCK_SLACK = 2;
+
+/**
+ * 事后看那一块最后一句，这一班房里多乱（settlement.ts 的 MessLuck）：d 是 actual 减 expected 四舍五入（Math.round）；
+ * d 大于 MESS_LUCK_SLACK 写多打扫 d 分钟，小于 -MESS_LUCK_SLACK 写少打扫 -d 分钟，否则写差不多。
+ */
+export function messLuckText(mess: MessLuck, t: UiText): string {
+  const d = Math.round(mess.actual - mess.expected);
+  if (d > MESS_LUCK_SLACK) return t.settlement.messier(d);
+  if (d < -MESS_LUCK_SLACK) return t.settlement.tidier(-d);
+  return t.settlement.messAsUsual;
+}
+
+/** 成绩表里一类罚时的一格的两行：一共罚多少分钟、罚在哪几间。 */
+export interface PenaltyCell {
+  readonly total: string;
+  readonly rooms: string;
+}
+
+/**
+ * 成绩表里一类罚时的一格：罚过就给两行，第一行是 score.penalties 的这一类，第二行是房号（score 逐间探测出的
+ * penaltyRooms）；没罚过为 null，格子写 noPenalty。
+ */
+export function penaltyCell(card: ScoreCard, kind: PenaltyKind, t: UiText): PenaltyCell | null {
   const rooms = card.penaltyRooms[kind];
-  return rooms.length === 0 ? t.settlement.noPenalty : t.settlement.penalty(rooms, card.score.penalties[kind]);
+  if (rooms.length === 0) return null;
+  return { total: t.settlement.penalty(card.score.penalties[kind]), rooms: t.settlement.penaltyRooms(rooms) };
 }
 
 /** 强制下班时还完车那一格后面的说明（钟点是 params.shift.hardStop）；不是强制下班为 null。 */

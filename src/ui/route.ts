@@ -1,6 +1,8 @@
 /**
  * 轨迹图的模型和画法（docs/DESIGN.md 的"轨迹图"）：把一班的日志推成一条路线，再按平面图的坐标画出来。结算页的轨迹图
- * （RouteMap.tsx）用它画你和新手两条线。纯函数，只读日志、params 和 floorGeometry.ts 的坐标，不产出文字，文字由组件取。
+ * （RouteMap.tsx）用它画你和对手两条线，对手是新手或全知（关口以后的第 2 批，2026-12-14）。结算页的三边（你、新手、全知）
+ * 也在这里（SIDES），成绩表的三列和轨迹图共用这一份名单。纯函数，只读日志、params 和 floorGeometry.ts 的坐标，不产出文字，
+ * 文字由组件取。
  *
  * 1. 还原路线：日志条目的 from、to、start、walk、outcome 配上 walkPath，就能还原逐个门位的走动，和 recall.ts 还原
  *    门位观察是同一个办法。每条日志从 entry.from 出发，entry.start 起沿 walkPath 走到 entry.to，到每个门位的时刻是
@@ -21,9 +23,10 @@
  * 4. 日志要首尾相接：每一条的 from 是上一条的 to（第一条的 from 就是开工的位置），步行分钟等于 walkPath 终点的 offset。
  *    对不上就抛错，不画一条悄悄出错的线。阶段 0、1 的规则里两者总是对得上；阶段 2 的事件在动作中途弹出时这里会抛错，
  *    提醒重新核对（同 recall.ts 开头第 6 条）。
- * 5. 画法（routeDrawing）：两条线（你和新手）画在同一张平面图上，重叠的地方错开：走廊上一上一下（LANE_DY，相隔 8），
+ * 5. 画法（routeDrawing）：两条线（你和对手）画在同一张平面图上，重叠的地方错开：走廊上一上一下（LANE_DY，相隔 8），
  *    电梯旁乘电梯的竖线一左一右（LIFT_DX，相隔 10），进房间的竖线、结和叉一左一右（SPUR_DX，相隔 24；结的半径是 8，
- *    两个结碰不到）。等待的圆点画在门位的点上，两边同心，半径随分钟数的平方根增长，有上限。画出来的折线相邻两点不是同一条
+ *    两个结碰不到）。新手和全知两条对手的线不同时画（shownSides），所以全知的车道、电梯旁、进房间的偏移和新手的一样。
+ *    等待的圆点画在门位的点上，两边同心，半径随分钟数的平方根增长，有上限。画出来的折线相邻两点不是同一条
  *    水平线就是同一条竖线，所有点都在平面图里，结在房间方块里，叉在走廊里、位于门和这一边的车道之间
  *    （tests/ui-route.property.test.ts 查）。
  * 6. 下面的长度是 SVG 的用户单位，只管画面布局，不是玩法数值，不放 params（同 floorGeometry.ts 开头第 5 条）。它们按
@@ -138,16 +141,26 @@ export function routeOf(log: readonly LogEntry[], params: Params): Route {
   return { start, end: copyPlace(here), steps, waits: waits.map((wait) => ({ ...wait })) };
 }
 
-/** 你和新手：结算页的两条线。 */
-export type Side = 'you' | 'novice';
-export const SIDES = ['you', 'novice'] as const satisfies readonly Side[];
-/** 轨迹图显示哪几条线：两条都看，或者只看一边。 */
-export type RouteShown = 'both' | Side;
-export const ROUTE_SHOWN = ['both', 'you', 'novice'] as const satisfies readonly RouteShown[];
+/** 结算页的三边：你、新手和全知。成绩表的三列、轨迹图的线都按这个顺序。 */
+export type Side = 'you' | 'novice' | 'oracle';
+export const SIDES = ['you', 'novice', 'oracle'] as const satisfies readonly Side[];
+/** 轨迹图上和你对照的那一边：新手或全知（默认新手）。两条对手的线不同时画。 */
+export type Rival = 'novice' | 'oracle';
+export const RIVALS = ['novice', 'oracle'] as const satisfies readonly Rival[];
+/** 轨迹图显示哪几条线：两条都看（你和对手），只看你，只看对手。 */
+export type RouteShown = 'both' | 'you' | 'rival';
+export const ROUTE_SHOWN = ['both', 'you', 'rival'] as const satisfies readonly RouteShown[];
 
-/** 显示的是哪几边：'both' 是两边（按 SIDES 的顺序），其余就是那一边。 */
-export function shownSides(shown: RouteShown): Side[] {
-  return shown === 'both' ? [...SIDES] : [shown];
+/** 显示的是哪几边：'both' 是你和对手（你在前），'you' 只有你，'rival' 只有对手。每次返回新的数组。 */
+export function shownSides(shown: RouteShown, rival: Rival): Side[] {
+  switch (shown) {
+    case 'both':
+      return ['you', rival];
+    case 'you':
+      return ['you'];
+    case 'rival':
+      return [rival];
+  }
 }
 
 /** 打扫的结：这一边第几个结（从 1 数）、圆心、是不是做到 17:00 停下的，以及到门口和这条日志结束的时刻。 */
@@ -183,15 +196,15 @@ export interface RouteDrawing {
   readonly waits: readonly WaitMark[];
 }
 
-/** 走廊上两条线上下错开：你在上，新手在下。 */
-const LANE_DY: Readonly<Record<Side, number>> = { you: -4, novice: 4 };
+/** 走廊上两条线上下错开：你在上，对手（新手或全知，不同时画）在下。 */
+const LANE_DY: Readonly<Record<Side, number>> = { you: -4, novice: 4, oracle: 4 };
 /** 门位 0（电梯厅）：乘电梯那一段竖线左右错开，都在电梯和门位 1 的房间之间的空隙里。 */
-const LIFT_DX: Readonly<Record<Side, number>> = { you: -5, novice: 5 };
+const LIFT_DX: Readonly<Record<Side, number>> = { you: -5, novice: 5, oracle: 5 };
 /**
- * 门位 1 起：进房间的竖线、结和叉的横坐标，从门位的点往右。房号写在方块左边，结放在右半边，你在左、新手在右；
+ * 门位 1 起：进房间的竖线、结和叉的横坐标，从门位的点往右。房号写在方块左边，结放在右半边，你在左、对手在右；
  * 加上结的半径也不出方块（方块半宽 60）。
  */
-const SPUR_DX: Readonly<Record<Side, number>> = { you: 12, novice: 36 };
+const SPUR_DX: Readonly<Record<Side, number>> = { you: 12, novice: 36, oracle: 36 };
 /** 叉在门外走廊上，离门这么远（走廊宽 40，车道离走廊中线 4）。 */
 export const CROSS_GAP = 6;
 /** 结的半径。 */

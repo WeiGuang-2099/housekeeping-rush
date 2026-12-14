@@ -16,19 +16,23 @@
  *    说明渲染时不碰 window、document、location、history（Node 没有这几个）。navigator 和 crypto 在 Node 里是全局对象，
  *    渲染测试抓不到，靠 tests/ui-boundary.test.ts 的第 7 条。
  * 6. AppView（App 的画面，拿 reducer 的 model 和 dispatch）：班次进行中和结束以后回到主界面时画主界面，"看结算"派发 show；
- *    结算页的 model 画结算页，结算数据就是 settle 的结果；回到班次派发 show，再玩这一局派发同一班的 start，换一局先 pushState
- *    新的一班再派发 start（pushState 抛错时不派发），复制链接写的是这一班；结算页的 model 班次却没结束时抛错。
+ *    结算页的 model 画结算页，结算数据就是 settle 的结果，事后看是 null（服务端渲染不跑 effect，画出来是"正在算"）；回到班次
+ *    派发 show，再玩这一局派发同一班的 start，换一局先 pushState 新的一班再派发 start（pushState 抛错时不派发），复制链接写的
+ *    是这一班；结算页的 model 班次却没结束时抛错。
  *    dispatch 换成记下消息的函数，所以派发了什么看得见（服务端渲染里 reducer 的 dispatch 什么也不做）。
  * 7. scrollToTop：调用 window.scrollTo(0, 0)（window 换成假的）。
  * 8. 类型：ShiftScreenProps 和 SettlementScreenProps 的键正好是这几个，多一个 seed 之类的键就过不了类型检查。
  * 9. 接线：App 订阅 popstate 并派发 open；复制链接、再玩这一局、换一局的回调跟着这一班换；结算数据只在 world、state 变了才重算；
  *    切屏和开新的一班以后滚到顶；换一局先写网址再开班；键盘的快捷键只在主界面上听、model 一变就重新订阅、派发按键的意思，
  *    上一次按 Enter 的时刻记在 ref 里，每次订阅交进去的是同一份（watchKeys 本身和照这个接线连上 reducer 的测试在
- *    tests/ui-keyboard.test.tsx）；main.tsx 在渲染之前读一次网址；
+ *    tests/ui-keyboard.test.tsx）；事后看从 later.ts 导入 afterPaint、从 shift.ts 导入 hindsightProps，结算数据变了才在
+ *    effect 里等画完再算（依赖只有结算数据，清理时取消），连同算它时的结算数据存下，渲染时只认当前这一份的，交给结算页
+ *    （afterPaint 本身的测试在 tests/ui-later.test.ts）；main.tsx 在渲染之前读一次网址；
  *    CopyLink 的状态从平常开始、提示由 effect 定时清空、点击交给 copyWithStatus。effect、useCallback 和 useMemo 的依赖在
  *    react-dom/server 里看不到，照源码查（去掉注释、空白和末尾的逗号再比）；自检把几种写错的样子写进源码试过，都会被抓到。
  * 测不到的留给 npm run dev 的手动检查：样式（提示绝对定位、不占布局：提示出现时按钮不挪、页头高度不变；vitest 把 .css 的
- * 导入换成空串，连样式表的写法也读不到）、真的点按钮、真的前进后退、真的过了 3 秒和 8 秒以后清空、真的滚到顶。
+ * 导入换成空串，连样式表的写法也读不到）、真的点按钮、真的前进后退、真的过了 3 秒和 8 秒以后清空、真的滚到顶、事后看真的
+ * 在结算页画完以后出现，回到班次再看结算不重算。
  */
 
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -547,6 +551,10 @@ describe('AppView：按 page 画哪一屏，回调派发什么', () => {
     const props = onlyElement(tree, SettlementScreen).props as SettlementScreenProps;
     expect(props.settlement).toStrictEqual(settle(model.world, model.state));
     expect(props.params).toBe(model.world.params);
+    // 事后看等画完以后在 effect 里算，服务端渲染不跑 effect：交给结算页的是 null，画出来是"正在算"。
+    expect(props.hindsight).toBeNull();
+    const html = renderToStaticMarkup(<AppView model={model} dispatch={messageRecorder().dispatch} />);
+    expect(html).toContain(`<div class="st-hs-body" aria-busy="true"><p class="st-hs-pending">${zhUi.settlement.pending}</p></div>`);
   });
 
   it('结算页的回到班次派发 show shift；再玩这一局派发同一班（种子和档）的 start', () => {
@@ -686,7 +694,10 @@ export type ShiftScreenPropsAreExactlyThese = MustBeTrue<
   >
 >;
 export type SettlementScreenPropsAreExactlyThese = MustBeTrue<
-  Exactly<keyof SettlementScreenProps, 'settlement' | 'params' | 'onBack' | 'onReplay' | 'onNewShift' | 'onHome' | 'onCopyLink'>
+  Exactly<
+    keyof SettlementScreenProps,
+    'settlement' | 'params' | 'hindsight' | 'onBack' | 'onReplay' | 'onNewShift' | 'onHome' | 'onCopyLink'
+  >
 >;
 export type HomeScreenPropsAreExactlyThese = MustBeTrue<Exactly<keyof HomeScreenProps, 'params' | 'picking' | 'onPick' | 'onStart'>>;
 
@@ -729,16 +740,28 @@ const APP_WIRING: readonly (readonly [string, string])[] = [
     '键盘的快捷键：effect 里订阅，派发按键的意思（confirm、cancel），交进去的是 ref 里那一份记性，model 一变就重新订阅',
     'useEffect(() => watchKeys(keyScreen, (intent) => dispatch({ type: intent }), keyMemory.current), [keyScreen, dispatch]);',
   ],
+  ['事后看等画完再算：从 later.ts 导入 afterPaint', "import { afterPaint } from './ui/later';"],
+  ['算好的事后看连同算它时的结算数据存下，开始没有', 'const [found, setFound] = useState<HindsightFor | null>(null);'],
+  [
+    '结算数据变了才算事后看（依赖只有 result，切屏不重算）：班次没结束不算，等这一帧画完再调 hindsightProps，清理时取消；抛错时记下没算出来，错照样抛出去',
+    "useEffect(() => { if (result === null) return undefined; return afterPaint(() => { try { setFound({ result, hindsight: hindsightProps(model) }); } catch (error) { setFound({ result, hindsight: 'failed' }); throw error; } }); }, [result]);",
+  ],
+  ['渲染时只认当前这一份结算数据的事后看', 'const hindsight = found !== null && found.result === result ? found.hindsight : null;'],
+  ['事后看交给结算页', 'hindsight={hindsight}'],
 ];
 
 /**
  * App.tsx 的接线问题。另外查渲染时不读网址：App.tsx 里不出现 openAddress、openLanding（它们只在 main.tsx 和 watchAddress
- * 里调用）。
+ * 里调用）；hindsightProps 是从 shift.ts 导入的（那一句导入有好几个名字，按名字查）。
  */
 function appWiringProblems(source: string): string[] {
   const problems = missingWiring(source, APP_WIRING);
   if (/\bopen(Address|Landing)\b/.test(stripComments(source))) {
     problems.push('App.tsx 里出现了 openAddress 或 openLanding：渲染时不读网址');
+  }
+  const shiftImport = /import\{([^}]*)\}from'\.\/ui\/shift';/.exec(compact(source));
+  if (!(shiftImport?.[1] ?? '').split(',').includes('hindsightProps')) {
+    problems.push('缺少：从 shift.ts 导入 hindsightProps');
   }
   return problems;
 }
@@ -766,7 +789,7 @@ const COPY_LINK_WIRING: readonly (readonly [string, string])[] = [
 ];
 
 describe('接线（照源码查）', () => {
-  it('App：打开页面先到首页；订阅 popstate 派发 open；复制链接、再玩这一局、换一局、回首页、选难度的回调跟着这一班换；结算只在 world、state 变了才重算；切屏以后滚到顶（首页上换难度不滚）；键盘只在主界面上听、跟着 model 重新订阅、按 Enter 的时刻记在 ref 里；渲染时不读网址', () => {
+  it('App：打开页面先到首页；订阅 popstate 派发 open；复制链接、再玩这一局、换一局、回首页、选难度的回调跟着这一班换；结算只在 world、state 变了才重算；事后看在结算数据变了以后等画完再算、只认当前这一份；切屏以后滚到顶（首页上换难度不滚）；键盘只在主界面上听、跟着 model 重新订阅、按 Enter 的时刻记在 ref 里；渲染时不读网址', () => {
     expect(appWiringProblems(appSource)).toEqual([]);
   });
 
@@ -922,6 +945,23 @@ describe('接线（照源码查）', () => {
         'startShift(first.link.seed, first.link.tier)',
       ],
       ['打开页面总能选难度', appSource, appWiringProblems, 'first.link.tier, first.picking)', 'first.link.tier, true)'],
+      ['事后看不从 later.ts 导入 afterPaint', appSource, appWiringProblems, "import { afterPaint } from './ui/later';", ''],
+      ['事后看不从 shift.ts 导入 hindsightProps', appSource, appWiringProblems, '  hindsightProps,\n', ''],
+      ['事后看的依赖写成 [model]：回到班次、再看结算也重算', appSource, appWiringProblems, '}, [result]);', '}, [model]);'],
+      ['事后看的依赖写成空数组：只算第一班', appSource, appWiringProblems, '}, [result]);', '}, []);'],
+      ['事后看在班次结束以前也算（hindsight 会抛错）', appSource, appWiringProblems, 'if (result === null) return undefined;', ''],
+      ['事后看的清理不取消：换了一班还会算上一班的', appSource, appWiringProblems, 'return afterPaint(', 'afterPaint('],
+      ['事后看同步算：结算页要等它算完才画出来', appSource, appWiringProblems, 'return afterPaint(() => {', 'return (() => {'],
+      ['事后看抛错时不记没算出来：那一块一直写正在算', appSource, appWiringProblems, "setFound({ result, hindsight: 'failed' });", ''],
+      ['事后看抛错时把错吞掉：控制台里看不到', appSource, appWiringProblems, 'throw error;', ''],
+      [
+        '渲染时不比对结算数据：换了一班还显示上一班的事后看',
+        appSource,
+        appWiringProblems,
+        'found !== null && found.result === result ?',
+        'found !== null ?',
+      ],
+      ['结算页总是正在算', appSource, appWiringProblems, 'hindsight={hindsight}', 'hindsight={null}'],
       [
         'main.tsx 写死链接',
         mainSource,

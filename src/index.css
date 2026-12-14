@@ -924,8 +924,9 @@ body {
 }
 
 /*
- * 结算页：页头、结论、成绩表和按钮、轨迹图。宽屏上轨迹图在左、成绩表在右；820 像素以下一列，照 DOM 的顺序（结论、
- * 成绩表和按钮、轨迹图）排。强调色在这一页只给新手的线，按钮和切换不用强调色；数字用等宽字体。不加动效。
+ * 结算页：页头、结论、成绩表、事后看和按钮、轨迹图。宽屏上轨迹图在左、成绩表那一栏在右；820 像素以下一列，照 DOM 的顺序
+ * （结论、成绩表、事后看和按钮、轨迹图）排。强调色在这一页只给对手的线（新手或全知，样式一样），按钮和切换不用强调色；
+ * 数字用等宽字体。不加动效。
  */
 
 .settlement {
@@ -996,6 +997,13 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* 遗憾值那一句紧跟在三边的等效下班时间下面，字一样大。 */
+.st-regret {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
 .st-formula,
 .st-about {
   margin: 4px 0 0;
@@ -1044,8 +1052,9 @@ body {
 }
 
 /*
- * 成绩表的列宽由 colgroup 定（SettlementScreen.tsx）：行头一列固定 7em，你、新手两列平分剩下的宽度。不用表格默认的
- * auto 布局：那样罚得多的一边会把另一边挤窄（320 宽时新手那列只剩 42 像素，罚时的格子一两个字一行）。
+ * 成绩表的列宽由 colgroup 定（SettlementScreen.tsx）：行头一列固定 7em，你、新手、全知三列平分剩下的宽度（.st-col-side
+ * 不设宽度）。不用表格默认的 auto 布局：那样罚得多的一边会把别的挤窄（两列时 320 宽的新手那列只剩 42 像素，罚时的格子
+ * 一两个字一行）。
  */
 .st-table {
   width: 100%;
@@ -1083,9 +1092,17 @@ body {
   white-space: nowrap;
 }
 
-/* 罚时的格子写间数和房号，在自己那一列里换行；钟点和步行的分钟数不拆行。 */
+/*
+ * 罚时的格子分两行：先写罚多少分钟，房号另起一行（淡色），房号多了在"、"后面换行；钟点和步行的分钟数不拆行。
+ * break-word 只防极窄时撑破格子。
+ */
 .st-table td {
   overflow-wrap: break-word;
+}
+
+.st-pen-rooms {
+  display: block;
+  color: var(--quiet);
 }
 
 .st-table .mono,
@@ -1100,16 +1117,81 @@ body {
   font-weight: 700;
 }
 
+/*
+ * 手机上（600 像素宽以内）表的字小一号，行头那一列的 7em 跟着缩，三列仍然等宽。320 像素宽时每列约 54 像素：钟点、
+ * "18 分钟"和"等效下班时间"这几个字不拆行也放得下，罚时的格子在自己那一列里换行。
+ */
+@media (max-width: 600px) {
+  .st-table {
+    font-size: 13px;
+  }
+}
+
+/*
+ * 强制下班那一句（"17:00 起强制下班"）只在空格处换行：三列时一格只有五六十像素宽，按字拆会拆成"17:00 起强 / 制下班"。
+ * keep-all 只管中日韩文字之间不拆，放不下时 td 的 overflow-wrap 照样拆，不会撑破格子。
+ */
 .st-forced {
   display: block;
   color: var(--quiet);
   font-size: 13px;
+  word-break: keep-all;
 }
 
 .st-note {
   margin: 0;
   color: var(--quiet);
   font-size: 13px;
+}
+
+/*
+ * 事后看（HindsightBlock.tsx）：在表下说明的后面、四个按钮的前面，上面一条细线和成绩表分开。标题和成绩表的标题一样大。
+ * 列出的几步不显示序号：排的是时刻，不是亏得多少，带序号容易读成"第一亏"；每一步两行，你做了什么用墨色，全知那时的
+ * 打算用 --quiet（对 --sheet 不低于 4.5:1）。
+ */
+.st-hindsight {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.st-hindsight h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.st-hindsight p {
+  margin: 0;
+}
+
+.st-hs-body {
+  display: grid;
+  gap: 6px;
+}
+
+.st-hs-pending {
+  color: var(--quiet);
+}
+
+.st-moments {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-moment-did,
+.st-moment-advice {
+  display: block;
+}
+
+.st-moment-advice {
+  color: var(--quiet);
 }
 
 .st-actions {
@@ -1122,7 +1204,7 @@ body {
 /*
  * 复制链接在主界面的页头里靠右（margin-left: auto），在这里跟着两个按钮排。它的提示在主界面以按钮右边为准向左展开；
  * 这里窄屏上复制链接会换到第二行最左边，向左展开就跑出屏幕，所以把提示锚到这一整行按钮下面，左右和这一行对齐。
- * 焦点框用墨色：这一页的强调色只给新手的线。
+ * 焦点框用墨色：这一页的强调色只给对手的线。
  */
 .st-actions {
   position: relative;
@@ -1145,11 +1227,19 @@ body {
   outline-color: var(--ink);
 }
 
+/* 轨迹图上面两排切换：和谁比（前面写组名），看哪几条线。 */
+.st-rival,
 .st-shown {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.st-switch-label {
+  color: var(--quiet);
+  font-size: 14px;
 }
 
 /*
@@ -1168,8 +1258,9 @@ body {
 }
 
 /*
- * 轨迹图：底图和平面图相同（fp- 开头的类名），房间只画方块和房号。你是墨色实线，新手是强调色虚线；结、叉、圆点的形状
- * 两边相同，颜色按边。等待的圆点半透明，两边同心，小的画在上面。
+ * 轨迹图：底图和平面图相同（fp- 开头的类名），房间只画方块和房号。你是墨色实线，对手是强调色虚线：新手和全知的样式
+ * 一样（两条对手的线不同时画），每条 .is-novice 的规则里都有对应的 .is-oracle。结、叉、圆点的形状两边相同，颜色按边。
+ * 等待的圆点半透明，两边同心，小的画在上面。
  */
 
 .route-map {
@@ -1199,7 +1290,8 @@ body {
   stroke: var(--ink);
 }
 
-.rm-line.is-novice {
+.rm-line.is-novice,
+.rm-line.is-oracle {
   stroke: var(--accent);
   stroke-dasharray: 7 5;
 }
@@ -1213,7 +1305,8 @@ body {
   stroke: var(--ink);
 }
 
-.rm-knot.is-novice circle {
+.rm-knot.is-novice circle,
+.rm-knot.is-oracle circle {
   fill: var(--accent-soft);
   stroke: var(--accent);
 }
@@ -1239,7 +1332,8 @@ body {
   fill: var(--ink);
 }
 
-.rm-knot.is-novice .rm-knot-order {
+.rm-knot.is-novice .rm-knot-order,
+.rm-knot.is-oracle .rm-knot-order {
   fill: var(--accent);
 }
 
@@ -1253,7 +1347,8 @@ body {
   stroke: var(--ink);
 }
 
-.rm-cross.is-novice path {
+.rm-cross.is-novice path,
+.rm-cross.is-oracle path {
   stroke: var(--accent);
 }
 
@@ -1267,7 +1362,8 @@ body {
   stroke: var(--ink);
 }
 
-.rm-wait.is-novice {
+.rm-wait.is-novice,
+.rm-wait.is-oracle {
   fill: var(--accent);
   stroke: var(--accent);
 }
@@ -1303,7 +1399,8 @@ body {
   stroke: var(--ink);
 }
 
-.rm-key-line.is-novice {
+.rm-key-line.is-novice,
+.rm-key-line.is-oracle {
   stroke: var(--accent);
   stroke-dasharray: 7 5;
 }

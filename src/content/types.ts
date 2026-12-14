@@ -82,8 +82,9 @@ export interface ShortcutsText {
 }
 
 /**
- * 结算页（docs/DESIGN.md 的屏幕清单）：班次结束以后，你和新手的成绩，加上轨迹图。阶段 1 只和新手比，星级和遗憾值
- * 等阶段 2。钟点由界面用 clock.ts 换好再传进来；"你""新手"的字由界面从这一节取了再传进句子（who）。
+ * 结算页（docs/DESIGN.md 的屏幕清单）：班次结束以后，你、新手和全知的成绩，离全知还差多少（遗憾值），事后看，加上轨迹图。
+ * 结论（h2）照旧和新手比；全知和事后看是关口以后的第 2 批加的（2026-12-14），星级和老手等阶段 2。钟点由界面用 clock.ts
+ * 换好再传进来；"你""新手""全知"的字由界面从这一节取了再传进句子（who、rival）。
  */
 export interface SettlementText {
   /** 页头的"结算"。 */
@@ -91,17 +92,27 @@ export interface SettlementText {
   /** 班次结束后主界面动作栏里去结算页的按钮；结算页回到主界面的按钮。 */
   readonly open: string;
   readonly back: string;
-  /** 两边的名字：成绩表的列名，图例和提示文字里的"谁"。 */
+  /** 三边的名字：成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。 */
   readonly you: string;
   readonly novice: string;
+  readonly oracle: string;
   /** 结论：比新手早、晚多少分钟，一样。minutes 不是负数。 */
   readonly ahead: (minutes: number) => string;
   readonly behind: (minutes: number) => string;
   readonly even: string;
-  /** 结论下面三句：两边的等效下班时间；等效下班时间怎么算；新手是谁。 */
-  readonly headline: (you: string, novice: string) => string;
+  /** 结论下面一句：三边的等效下班时间（钟点）。 */
+  readonly headline: (you: string, novice: string, oracle: string) => string;
+  /**
+   * 再下面一句，遗憾值（你的等效下班时间减全知的）：比全知晚几分钟、一样、比全知还早几分钟（全知是近似的）。
+   * minutes 不是负数。
+   */
+  readonly regretBehind: (minutes: number) => string;
+  readonly regretEven: string;
+  readonly regretAhead: (minutes: number) => string;
+  /** 再下面三句：等效下班时间怎么算；新手是谁；全知是谁（事先知道全部真相，成绩是搜出来的近似最好）。 */
   readonly formula: string;
   readonly noviceAbout: string;
+  readonly oracleAbout: string;
   /** 成绩表的标题（表格的 caption）。 */
   readonly tableLabel: string;
   /** 成绩表的行：还完车的时刻；强制下班时那一格后面的说明，hardStop 是 17:00。 */
@@ -109,8 +120,12 @@ export interface SettlementText {
   readonly forced: (hardStop: string) => string;
   /** 罚时的三类，按引擎 Score.penalties 的键，漏写一类过不了类型检查。 */
   readonly penaltyKind: Readonly<Record<keyof Score['penalties'], string>>;
-  /** 一类罚时的一格：罚在哪几间（按 world.rooms 的顺序），这一类一共罚多少分钟。 */
-  readonly penalty: (rooms: readonly RoomId[], minutes: number) => string;
+  /**
+   * 一类罚时的一格分两行：第一行这一类一共罚多少分钟，第二行罚在哪几间（按 world.rooms 的顺序）。三列的表一列很窄
+   * （375 像素宽的手机上约 65 像素），写成一句会在括号和逗号中间硬拆，所以分开，也不写间数（房号数一数就是）。
+   */
+  readonly penalty: (minutes: number) => string;
+  readonly penaltyRooms: (rooms: readonly RoomId[]) => string;
   /** 这一类没罚过的那一格。 */
   readonly noPenalty: string;
   /** 两边一类罚时都没有时，只列一行罚时，行头是它。 */
@@ -123,14 +138,80 @@ export interface SettlementText {
   readonly walked: string;
   /** 步行那一格：多少分钟。 */
   readonly minutes: (minutes: number) => string;
-  /** 轨迹图的标题、无障碍名称，显示切换那一组的无障碍名称和三个按钮。 */
+  /**
+   * 事后看那一块（src/ui/HindsightBlock.tsx，docs/DESIGN.md 的"事后看"）：标题；还没算好时的那一句；算好以后，列出亏得最多的
+   * 几步之前的开头那一句（含运气）。
+   */
+  readonly hindsightTitle: string;
+  readonly pending: string;
+  /** 事后看算的时候抛了错（引擎或全知有毛病）：那一块写这一句，不再一直写"正在算"。 */
+  readonly hindsightFailed: string;
+  readonly hindsightIntro: string;
+  /** 列出的一步的第一行：clock 是这一步开始的钟点，did 是 did 那一组里的一句，loss 是亏的分钟数（大于 0）。 */
+  readonly moment: (clock: string, did: string, loss: number) => string;
+  /**
+   * 你这一步做了什么，按动作（打扫按结果）：去做哪间；做到 17:00 停下、没做完（hardStop 是 17:00）；敲门被拒（列出的几步
+   * 里没有它，敲门被拒单列，这一句是为了每种结果都有写法）；回去补货；打给主管；去休息；等到几点（until 是连着几次等待
+   * 结束的钟点）；收工还车；回应事件（阶段 2 才有，先写一个通用的说法）。
+   */
+  readonly did: {
+    readonly cleaned: (room: RoomId) => string;
+    readonly interrupted: (room: RoomId, hardStop: string) => string;
+    readonly knocked: (room: RoomId) => string;
+    readonly restock: string;
+    readonly call: string;
+    readonly break: string;
+    readonly wait: (until: string) => string;
+    readonly finish: string;
+    readonly respond: string;
+  };
+  /**
+   * 第二行，全知在这一步开头那时的打算：马上做（adviceNow），或者先等到几点再做（adviceLater，clock 是钟点）。
+   * plan 是 would 那一组里的一句；then 是打算不是打扫（补货、打电话、休息）时它接着去做的那一间，打算本身是打扫、
+   * 收工还车，或者计划里没有打扫时为 null。
+   */
+  readonly adviceNow: (plan: string, then: RoomId | null) => string;
+  readonly adviceLater: (clock: string, plan: string, then: RoomId | null) => string;
+  /** 全知的打算，按动作：去做哪间、补货、打给主管、去休息、收工还车、回应事件（阶段 2）。全知的打算不会是等待。 */
+  readonly would: {
+    readonly service: (room: RoomId) => string;
+    readonly restock: string;
+    readonly call: string;
+    readonly break: string;
+    readonly finish: string;
+    readonly respond: string;
+  };
+  /**
+   * 敲门被拒单列的一句：每一次是 refusal（clock 是这一步开始、也就是出发去敲的钟点，和列出的几步一样；轨迹图上叉的
+   * 提示文字写的是到门口的钟点；loss 是亏的分钟数，可以是 0），refusals 把它们按时刻连成一句，写明这是碰运气。
+   */
+  readonly refusal: (clock: string, room: RoomId, loss: number) => string;
+  readonly refusals: (items: readonly string[]) => string;
+  /** 一步都没亏、也没有敲门被拒时的那一句。 */
+  readonly nothingToBlame: string;
+  /**
+   * 事后看那一块最后一句，这一班房里多乱（settlement.ts 的 MessLuck，实际打扫的分钟数减按线索估的，四舍五入）：比估的乱
+   * 多打扫几分钟、比估的整洁少打扫几分钟、差不多。minutes 是正数。界线在 src/ui/format.ts 的 MESS_LUCK_SLACK。
+   */
+  readonly messier: (minutes: number) => string;
+  readonly tidier: (minutes: number) => string;
+  readonly messAsUsual: string;
+  /**
+   * 轨迹图的标题；无障碍名称，跟着显示哪几条线（两条都看、只看你、只看对手，rival 是对手的名字）；对手切换那一组的名字
+   * （也写在按钮前面）；显示切换那一组的无障碍名称和三个按钮（只看对手的那个，who 是对手的名字）。
+   */
   readonly routeTitle: string;
-  readonly routeLabel: string;
+  readonly routeLabel: {
+    readonly both: (rival: string) => string;
+    readonly you: string;
+    readonly rival: (rival: string) => string;
+  };
+  readonly rivalLabel: string;
   readonly shownLabel: string;
   readonly shownBoth: string;
   readonly shownYou: string;
-  readonly shownNovice: string;
-  /** 图例：一条线（who 是你或新手），打扫的结，做到 17:00 停下的结（hardStop 是 17:00），敲门被拒，等待。 */
+  readonly shownRival: (who: string) => string;
+  /** 图例：一条线（who 是你、新手或全知），打扫的结，做到 17:00 停下的结（hardStop 是 17:00），敲门被拒，等待。 */
   readonly line: (who: string) => string;
   readonly knot: string;
   readonly cut: (hardStop: string) => string;

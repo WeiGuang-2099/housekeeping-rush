@@ -13,8 +13,9 @@
  *    两者合起来正好是终态里没做的房间。生成的世界里请勿打扰房在 11:00 到 14:00 之间摘牌，还有能做的房间时又不能提前
  *    收工，"收工以后才摘牌"几乎碰不到，它和收工时刻两侧的边界由 tests/ui-settlement.test.ts 的受控局面查。
  * 3. 新手的那一半不取决于你怎么玩：同一个世界上四种轨迹的结算，新手那一半的 JSON 相同。
- * 4. 画得出来（UI_RUNS，即 RUNS 的五分之一）：终态经 settlementProps 画出结算页，不抛错；HTML 里两边的结、叉的个数等于
- *    两边 routeOf 的个数；结论那一句是 verdictText(verdictOf(lead))。
+ * 4. 画得出来（UI_RUNS，即 RUNS 的五分之一）：终态经 settlementProps 画出结算页（事后看还没算好），不抛错；默认的对手
+ *    是新手，HTML 里你和新手的结、叉的个数等于两边 routeOf 的个数，没有全知的记号；结论那一句是
+ *    verdictText(verdictOf(lead))。
  * 5. 自检（fc.sample 配固定种子，三档）：样本里早、晚、一样都出现了（全知给早，随机序列给晚，新手从第 0 步做给一样）；
  *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）；有还挂着的房间
  *    （第 2 条的 hungAtQuit 不总是空的）。
@@ -166,7 +167,7 @@ function count(html: string, pattern: RegExp): number {
 
 describe('结算页：画得出来', () => {
   it.each(PARAM_SETS)(
-    '%s：终态经 settlementProps 画出结算页；两边的结、叉个数等于 routeOf 的；结论是 verdictText(verdictOf(lead))',
+    '%s：终态经 settlementProps 画出结算页；你和新手的结、叉个数等于 routeOf 的，没有全知的；结论是 verdictText(verdictOf(lead))',
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
@@ -177,6 +178,7 @@ describe('结算页：画得出来', () => {
               <SettlementScreen
                 settlement={data.settlement}
                 params={data.params}
+                hindsight={null}
                 onBack={ignore}
                 onReplay={ignore}
                 onNewShift={ignore}
@@ -194,6 +196,7 @@ describe('结算页：画得出来', () => {
                 route.steps.filter((step) => step.kind === 'cross').length,
               );
             }
+            expect(count(html, /class="rm-(?:line|knot|cross|wait) is-oracle/g), `${seed} ${name} oracle`).toBe(0);
             const heading = /<h2 tabindex="-1">[\s\S]*?<\/svg>([^<]*)<\/h2>/.exec(html);
             expect(heading?.[1]).toBe(verdictText(verdictOf(data.settlement.lead), zhUi));
           }

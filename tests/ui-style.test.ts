@@ -19,6 +19,10 @@
  * 9. "三种房间"每种下面列出客人类型以后（2026-12-14）：三种并排时一行跟着最高的续住房，矮的两种的方块和字仍从顶上排起
  *    （.guide-room 的 align-content: start，不然多出来的高度分给方块那一行，字就往下掉）；别的宽度不改。客人类型一种一行：
  *    名字（dt）和那一句（dd）都是行内的，那一句紧跟在名字后面，dd 不带浏览器默认的左缩进。
+ * 10. 结算页加了全知和事后看以后（关口以后的第 2 批，2026-12-14）：成绩表三列等宽：表是 fixed 布局、占满宽度，行头一列的
+ *    宽度用 em（窄屏字小一号时跟着缩），你、新手、全知三列（.st-col-side）哪条规则都不设宽度；窄屏只把表的字改小，不改
+ *    布局。事后看列出的几步不显示序号、不缩进，每一步的两行各占一行，全知的打算和"正在算"用 --quiet。轨迹图上对手的线
+ *    新手和全知样式一样：每条带 .is-novice 的选择器，同一条规则里都有把它换成 .is-oracle 的那一个，反过来也是。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -378,6 +382,81 @@ describe('"三种房间"从顶上排起', () => {
     expect(topLevel('.guide-clues dd', 'margin')).toBe('0');
     for (const selector of ['.guide-clues dt', '.guide-clues dd']) {
       for (const rule of rulesFor(selector)) expect(rule.declarations.display ?? 'inline').toBe('inline');
+    }
+  });
+});
+
+describe('结算页的三列和事后看', () => {
+  it('成绩表三列等宽：fixed 布局、占满宽度；行头一列的宽度用 em；三列（.st-col-side）哪条规则都不设宽度', () => {
+    expect(topLevel('.st-table', 'table-layout')).toBe('fixed');
+    expect(topLevel('.st-table', 'width')).toBe('100%');
+    expect(topLevel('.st-col-head', 'width')).toMatch(/^\d+(?:\.\d+)?em$/);
+    for (const rule of RULES.filter((each) => each.selectors.some((selector) => selector.includes('st-col-side')))) {
+      expect(rule.declarations.width, rule.selectors.join(', ')).toBeUndefined();
+      expect(rule.declarations['min-width'], rule.selectors.join(', ')).toBeUndefined();
+      expect(rule.declarations['max-width'], rule.selectors.join(', ')).toBeUndefined();
+    }
+  });
+
+  it('罚时那一格的房号另起一行（display: block），淡色用 --quiet（对 --sheet 不低于 4.5:1），窄屏上也一样', () => {
+    const rooms = rulesFor('.st-pen-rooms', null);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0]?.selectors).toEqual(['.st-pen-rooms']);
+    expect(rooms[0]?.declarations).toEqual({ display: 'block', color: 'var(--quiet)' });
+    expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+    expect(rulesFor('.st-pen-rooms').filter((rule) => rule.media !== null)).toEqual([]);
+  });
+
+  it('强制下班那一句另起一行、只在空格处换行（keep-all）：三列时一格五六十像素宽，按字拆会拆成"17:00 起强 / 制下班"', () => {
+    const forced = rulesFor('.st-forced', null);
+    expect(forced).toHaveLength(1);
+    expect(forced[0]?.selectors).toEqual(['.st-forced']);
+    expect(forced[0]?.declarations.display).toBe('block');
+    expect(forced[0]?.declarations['word-break']).toBe('keep-all');
+    // keep-all 放不下时靠格子的 overflow-wrap 拆开，不撑破格子。
+    const wrap = rulesFor('.st-table td', null).map((rule) => rule.declarations['overflow-wrap']);
+    expect(wrap.filter((value) => value !== undefined)).toEqual(['break-word']);
+    expect(rulesFor('.st-forced').filter((rule) => rule.media !== null)).toEqual([]);
+  });
+
+  it('窄屏上表的字小一号（13 像素），不改布局，也不给行头一列另设宽度', () => {
+    const narrow = rulesFor('.st-table', NARROW);
+    expect(narrow).toHaveLength(1);
+    expect(narrow[0]?.declarations).toEqual({ 'font-size': '13px' });
+    expect(pixels(narrow[0]?.declarations['font-size'] ?? '')).toBeLessThan(pixels(topLevel('.st-table', 'font-size')));
+    expect(rulesFor('.st-col-head').filter((rule) => rule.media !== null)).toEqual([]);
+  });
+
+  it('事后看列出的几步：不显示序号、不缩进；每一步两行各占一行；全知的打算和"正在算"用 --quiet（对 --sheet 不低于 4.5:1）', () => {
+    expect(topLevel('.st-moments', 'list-style')).toBe('none');
+    expect(topLevel('.st-moments', 'padding')).toBe('0');
+    expect(topLevel('.st-moments', 'margin')).toBe('0');
+    const lines = rulesFor('.st-moment-did', null);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.selectors).toEqual(['.st-moment-did', '.st-moment-advice']);
+    expect(lines[0]?.declarations.display).toBe('block');
+    expect(topLevel('.st-hs-pending', 'color')).toBe('var(--quiet)');
+    const advice = rulesFor('.st-moment-advice', null).map((rule) => rule.declarations.color).filter((color) => color !== undefined);
+    expect(advice).toEqual(['var(--quiet)']);
+    expect(contrast(rootColor('--quiet'), rootColor('--sheet'))).toBeGreaterThanOrEqual(4.5);
+    for (const selector of ['.st-moments', '.st-moment-did', '.st-moment-advice']) {
+      expect(rulesFor(selector).filter((rule) => rule.media !== null), selector).toEqual([]);
+    }
+  });
+
+  it('对手的线新手和全知样式一样：每条 .is-novice 的选择器在同一条规则里都有 .is-oracle 的那一个，反过来也是', () => {
+    const rival = RULES.filter((rule) => rule.selectors.some((selector) => /\.is-(novice|oracle)\b/.test(selector)));
+    expect(rival.length).toBeGreaterThanOrEqual(6);
+    for (const rule of rival) {
+      for (const selector of rule.selectors) {
+        if (selector.includes('.is-novice')) expect(rule.selectors, selector).toContain(selector.replaceAll('.is-novice', '.is-oracle'));
+        if (selector.includes('.is-oracle')) expect(rule.selectors, selector).toContain(selector.replaceAll('.is-oracle', '.is-novice'));
+      }
+    }
+    for (const mark of ['.rm-line', '.rm-key-line']) {
+      const [line] = rulesFor(`${mark}.is-oracle`);
+      expect(line?.declarations['stroke-dasharray'], mark).toBeDefined();
+      expect(line?.declarations.stroke, mark).toBe('var(--accent)');
     }
   });
 });
