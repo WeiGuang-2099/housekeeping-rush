@@ -24,14 +24,24 @@
  *    宽度用 em（窄屏字小一号时跟着缩），你、新手、全知三列（.st-col-side）哪条规则都不设宽度；窄屏只把表的字改小，不改
  *    布局。事后看列出的几步不显示序号、不缩进，每一步的两行各占一行，全知的打算和"正在算"用 --quiet。轨迹图上对手的线
  *    新手和全知样式一样：每条带 .is-novice 的选择器，同一条规则里都有把它换成 .is-oracle 的那一个，反过来也是。
+ * 11. 时间轴贴顶以后（2026-12-14，GPT 试玩反馈）：只在够高的屏幕（min-height 560 像素）上贴，sticky、top 为 0，叠放的层
+ *    比贴底的动作栏低，底色不透明；向上错开的纸色阴影和圆角一样大，纸色就是页面的底色，"怎么玩"的下外边距比阴影加焦点框
+ *    宽。键盘挪动焦点时让出时间轴和动作栏：主界面中间那一块（.shift-body）的控件上写 scroll-margin，上面只在够高的屏幕上、
+ *    比最高的时间轴（按 Timeline.tsx 画出来的轨道算）高，下面比量过的动作栏高；不用页面的 scroll-padding（那样一按 Tab
+ *    进动作栏页面就跳到最底下）。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
  */
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { generate, initial, observe, PARAMS } from '../src/engine';
 import { AXIS_MIN_WIDTH } from '../src/ui/outline';
+import { Timeline } from '../src/ui/Timeline';
 import timelineSource from '../src/ui/Timeline.tsx?raw';
+import { TIERS } from './helpers/play';
 
 /** 用到的 node:fs 的那一个函数。项目不装 @types/node，类型只写这一个；Node 22.3 起有 process.getBuiltinModule。 */
 interface NodeFs {
@@ -459,5 +469,74 @@ describe('结算页的三列和事后看', () => {
       expect(line?.declarations['stroke-dasharray'], mark).toBeDefined();
       expect(line?.declarations.stroke, mark).toBe('var(--accent)');
     }
+  });
+});
+
+describe('时间轴贴在屏幕顶上', () => {
+  const TALL = '(min-height: 560px)';
+  /** 焦点框伸出控件多远（偏移加宽）。主界面的焦点框都是偏移 2、宽 2，以"怎么玩"的 summary 那一条为准。 */
+  const RING = '.shift-guide > summary:focus-visible';
+  const ringReach = (): number =>
+    pixels(topLevel(RING, 'outline-offset')) + pixels(topLevel(RING, 'outline').split(' ')[0] ?? '');
+
+  it('够高的屏幕上贴顶：sticky、top 为 0，叠放的层比贴底的动作栏低；底色是顶层写的 --sheet，不透明', () => {
+    const [rule, ...others] = rulesFor('.timeline', TALL);
+    expect(others).toEqual([]);
+    expect(rule?.declarations).toMatchObject({ position: 'sticky', top: '0' });
+    const layer = Number(rule?.declarations['z-index']);
+    expect(layer).toBeGreaterThan(0);
+    expect(layer).toBeLessThan(Number(topLevel('.action-bar', 'z-index')));
+    expect(topLevel('.timeline', 'background')).toBe('var(--sheet)');
+    // 只有够高的屏幕贴：顶层和别的 @media 里的 .timeline 都不设 position。
+    const elsewhere = RULES.filter((other) => other.selectors.includes('.timeline') && other.media !== TALL);
+    expect(elsewhere.filter((other) => 'position' in other.declarations)).toEqual([]);
+  });
+
+  it('向上错开的纸色阴影和圆角一样大，贴住时盖住从两个圆角外面滚过去的东西；纸色就是页面的底色', () => {
+    const shadow = rulesFor('.timeline', TALL)[0]?.declarations['box-shadow'];
+    expect(shadow).toBe(`0 -${topLevel('.timeline', 'border-radius')} 0 var(--paper)`);
+    expect(topLevel('body', 'background')).toBe('var(--paper)');
+  });
+
+  it('"怎么玩"收着时，summary 的焦点框露在阴影上面："怎么玩"的下外边距比向上错开的阴影加焦点框（偏移加宽）宽', () => {
+    // ShiftScreen 里"怎么玩"紧挨在时间轴上面，阴影落在它的下外边距里。
+    const shadow = pixels(topLevel('.timeline', 'border-radius'));
+    const [, , bottom = ''] = topLevel('.shift-guide', 'margin').split(' ');
+    expect(pixels(bottom)).toBeGreaterThan(shadow + ringReach());
+  });
+
+  it('焦点挪到平面图、任务单里的控件上时让出时间轴：scroll-margin-top 只在够高的屏幕上，比最高的时间轴高出一个焦点框', () => {
+    const [rule, ...others] = rulesFor('.shift-body *', TALL);
+    expect(others).toEqual([]);
+    const margin = pixels(rule?.declarations['scroll-margin-top'] ?? '');
+    // 时间轴的高：Timeline.tsx 画出来的轨道（tl-track 的 height）加上下内边距和上下边框。轨道多高只看旗分几行，旗是贵宾、
+    // 催房的时限，阶段 1 开工时就定了，所以每档取开工时的 View。
+    const px = (value: string): number => (value === '0' ? 0 : pixels(value));
+    const [padTop = '', , padBottom = padTop] = topLevel('.timeline', 'padding').split(' ');
+    const border = pixels(topLevel('.timeline', 'border').split(' ')[0] ?? '');
+    const heights = TIERS.map((tier) => {
+      const world = generate('style-timeline', PARAMS[tier]);
+      const html = renderToStaticMarkup(createElement(Timeline, { view: observe(world, initial(world)), params: world.params }));
+      const track = /class="tl-track" style="height:(\d+)px"/.exec(html)?.[1];
+      if (track === undefined) throw new Error(`${tier}：时间轴里找不到轨道的高`);
+      return Number(track) + px(padTop) + px(padBottom) + 2 * border;
+    });
+    // 自检：和 npm run dev 里量的一样，标准、紧档两面贵宾旗 132 像素，周末档三面分三行 152 像素。
+    expect(heights).toEqual([132, 132, 152]);
+    expect(margin).toBeGreaterThanOrEqual(Math.max(...heights) + ringReach());
+  });
+
+  it('焦点挪到平面图、任务单里的控件上时让出动作栏：scroll-margin-bottom 在矮的屏幕上也有，比量过的动作栏高；不用 scroll-padding', () => {
+    const [rule, ...others] = rulesFor('.shift-body *', null);
+    expect(others).toEqual([]);
+    // 2026-12-14 在 npm run dev 里量的（375 宽）：预览打扫一间房时动作栏最高 224 像素（14:00 去敲一间续住房），三句结果
+    // 176 像素，等待的预览 174 像素。焦点框也要露出来。
+    expect(pixels(rule?.declarations['scroll-margin-bottom'] ?? '')).toBeGreaterThanOrEqual(224 + ringReach());
+    // 写成页面的 scroll-padding 时，动作栏自己的按钮也算被挡住，一按 Tab 进动作栏，页面就跳到最底下。
+    const has = (prefix: string): CssRule[] =>
+      RULES.filter((other) => Object.keys(other.declarations).some((name) => name.startsWith(prefix)));
+    expect(has('scroll-padding')).toEqual([]);
+    // 只写在 .shift-body 里面的元素上：时间轴、动作栏和页头不在里面（ShiftScreen.tsx）。
+    expect(has('scroll-margin').map((other) => other.selectors)).toEqual([['.shift-body *'], ['.shift-body *']]);
   });
 });
