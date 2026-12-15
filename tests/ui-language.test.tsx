@@ -463,8 +463,8 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
       '>[timeline.hardStop]<',
       '[link.copy]',
       '[preview.opened 1207 [descriptions.',
-      '<p class="ab-result">[preview.refused 1203 10:15]</p>',
-      '<p class="ab-result">[preview.called 1201,1202 ]</p>',
+      '<p class="ab-result" data-result="refused">[preview.refused 1203 10:15]</p>',
+      '<p class="ab-result" data-result="called">[preview.called 1201,1202 ]</p>',
       '[preview.breakRule]',
       '[preview.breakNextSure 14:30]',
       '[preview.finishHung ',
@@ -496,13 +496,13 @@ describe('补完货、休息完、在门口看到摘牌这几句结果也从 con
   const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
   const noticed = play(world, rested, act.service(1207));
   const cases: readonly (readonly [string, State, string])[] = [
-    ['补完货以后', restocked, '<p class="ab-result">[preview.restocked 08:58 8]</p>'],
-    ['休息完以后', rested, '<p class="ab-result">[preview.rested 11:00]</p>'],
+    ['补完货以后', restocked, '<p class="ab-result" data-result="restocked">[preview.restocked 08:58 8]</p>'],
+    ['休息完以后', rested, '<p class="ab-result" data-result="rested">[preview.rested 11:00]</p>'],
     [
       '开门看到、又在门口看到摘牌以后',
       noticed,
-      '<p class="ab-result">[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]</p>' +
-        '<p class="ab-result">[preview.noticed 1205]</p>',
+      '<p class="ab-result" data-result="opened">[preview.opened 1207 [descriptions.stayover.business.normal.1.text]]</p>' +
+        '<p class="ab-result" data-result="noticed">[preview.noticed 1205]</p>',
     ],
   ];
 

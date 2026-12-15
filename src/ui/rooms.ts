@@ -37,6 +37,9 @@
  *    doneAt 不晚于时限就不罚）；刚打扫完最后一间能做的房间（justDoneAll）：剩下没做完的都是还不知道摘牌的请勿打扰房
  *    （或者一间都不剩），是房间总数和剩下的那几间，按 splitHung 分成说不准的和今天不会摘牌了的（第 8 条），和收工预览
  *    一个分法。动作栏没选动作时写上一个动作的结果用它们。
+ *    上一个动作的结果有哪几句、按什么先后（resultKinds）也在这里定：动作本身的结果至多一句（按日志的结果：开门的打扫是
+ *    开门看到，敲门被拒、电话、补货、休息各一句，等待和收工还车没有），再是贵宾、做完最后一间、在门口看到的摘牌。
+ *    动作栏照它写字（format.ts 的 resultLines，开门的房间没有描述时不写开门看到），每一句带上是哪一句（data-result）。
  * 8. 今天不会摘牌了（hungForGood）：摘牌只在 params.dnd 的 [liftFrom, liftTo) 里的某一分钟发生（generate.ts），
  *    这是任务单上写明的公开规则；确认仍挂牌的时刻 c 说明摘牌时刻晚于 c（rules.ts 按"摘牌时刻不晚于这一刻"揭晓）。
  *    c 不早于 liftTo - 1 时，时段里已经没有还能摘牌的分钟，这间房今天不会摘牌了：不算没做完，打电话、路过也问不出新消息。
@@ -319,6 +322,53 @@ export function justDoneAll(view: View, params: Params, memory: Recall): DoneAll
   if (justCleaned(view) === null) return null;
   if (view.rooms.some((room) => room.doneAt === null && (room.kind !== 'dnd' || room.dndLifted))) return null;
   return { total: view.rooms.length, ...splitHung(memory, params) };
+}
+
+/**
+ * 动作栏里上一个动作的结果是哪一句（文件开头第 7 条）：开门看到、敲门被拒、打完电话、补完货、休息完，做完赶上时限的贵宾房，
+ * 做完最后一间，在门口看到的摘牌。
+ */
+export type ResultKind = 'opened' | 'refused' | 'called' | 'restocked' | 'rested' | 'vipInTime' | 'doneAll' | 'noticed';
+
+/**
+ * 上一个动作的结果有哪几句，按动作栏里写的先后（文件开头第 7 条）：动作本身的结果至多一句，再是 vipInTime、doneAll、noticed。
+ * 开工时（没有日志）是空的。memory 是同一个 View 的 recall 结果。doneAll 和 noticed 不会一起出现（看到的房间摘了牌、
+ * 还没做，就还有能做的房间），所以至多三句。
+ */
+export function resultKinds(view: View, params: Params, memory: Recall): ResultKind[] {
+  const kinds: ResultKind[] = [];
+  const outcome = outcomeKind(view);
+  if (outcome !== null) kinds.push(outcome);
+  if (justVipInTime(view) !== null) kinds.push('vipInTime');
+  if (justDoneAll(view, params, memory) !== null) kinds.push('doneAll');
+  if (justNoticed(view).length > 0) kinds.push('noticed');
+  return kinds;
+}
+
+/**
+ * 动作本身的结果是哪一句：按最后一条日志的结果；等待、收工还车、回应事件和开工时（没有日志）没有，为 null。
+ * 列全结果的种类，引擎加了一种就过不了类型检查，提醒想好它写不写一句。
+ */
+function outcomeKind(view: View): ResultKind | null {
+  const type = view.log[view.log.length - 1]?.outcome.type;
+  switch (type) {
+    case 'cleaned':
+    case 'interrupted':
+      return 'opened';
+    case 'knockRefused':
+      return 'refused';
+    case 'called':
+      return 'called';
+    case 'restocked':
+      return 'restocked';
+    case 'breakTaken':
+      return 'rested';
+    case 'waited':
+    case 'responded':
+    case 'finished':
+    case undefined:
+      return null;
+  }
 }
 
 /** 最后一条日志是打扫做完（不是做到 17:00 停下）时，那一间房；别的都是 null。 */

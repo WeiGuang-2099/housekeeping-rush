@@ -32,6 +32,7 @@ import {
   justRestocked,
   justRested,
   justVipInTime,
+  resultKinds,
   roomFacts,
   roomInfos,
   roomStatus,
@@ -759,6 +760,52 @@ describe('justNoticed：这一步在门口看到摘牌的请勿打扰房', () =>
     const view = viewAt(world, play(world, atDoor, act.call()));
     expect(justCalled(view)).toEqual({ departed: [], lifted: [1205] });
     expect(justNoticed(view)).toEqual([]);
+  });
+});
+
+describe('resultKinds：上一个动作的结果有哪几句', () => {
+  /** 按 resultLines 的用法：同一个 View 的 recall 结果。 */
+  const kindsAt = (world: World, state: State) => {
+    const view = viewAt(world, state);
+    return resultKinds(view, world.params, recall(view, world.params));
+  };
+
+  it('开工、等待、收工还车：没有动作本身的结果', () => {
+    const world = controlledWorld({ 1207: stayover() });
+    const start = initial(world);
+    expect(kindsAt(world, start)).toEqual([]);
+    expect(kindsAt(world, play(world, start, act.wait(3)))).toEqual([]);
+    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+    const ended = play(world, play(world, rested, act.service(1207)), act.finish());
+    expect(ended.ended).toBe('returned');
+    expect(kindsAt(world, ended)).toEqual([]);
+  });
+
+  it('开门的打扫是开门看到（不管有没有描述，做到 17:00 停下的也是）；敲门被拒、电话、补货、休息各一种', () => {
+    const world = controlledWorld({ 1201: departure(), 1203: stayover({ availableFrom: 100 }), 1208: stayover(), 1307: departure() });
+    const start = initial(world);
+    expect(kindsAt(world, play(world, start, act.service(1208)))).toEqual(['opened']);
+    expect(kindsAt(world, play(world, start, act.service(1203)))).toEqual(['refused']);
+    expect(kindsAt(world, play(world, start, act.call()))).toEqual(['called']);
+    expect(kindsAt(world, play(world, start, act.call(), act.call()))).toEqual(['called']);
+    expect(kindsAt(world, play(world, start, act.restock()))).toEqual(['restocked']);
+    expect(kindsAt(world, play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break()))).toEqual([
+      'rested',
+    ]);
+    // 1307 是 13 楼门位 4 的退房房：16:30 打电话问到已退，过去开门，做到 17:00 停下。
+    const rested = play(world, waitUntil(world, start, world.params.shift.breakEarliest), act.break());
+    const late = play(world, waitUntil(world, rested, world.params.shift.hardStop - 30), act.call(), act.service(1307));
+    expect(last(late).outcome).toMatchObject({ type: 'interrupted', room: 1307 });
+    expect(kindsAt(world, late)).toEqual(['opened']);
+  });
+
+  it('先后：动作本身的结果，再是贵宾、做完最后一间、在门口看到的摘牌', () => {
+    // 1201 是贵宾退房房，13:00 的时限，开工前已退，是唯一能做的房间：做完它既赶上时限，又是最后一间。
+    const vip = controlledWorld({ 1201: departure({ vipDeadline: 270 }) });
+    expect(kindsAt(vip, play(vip, initial(vip), act.call(), act.service(1201)))).toEqual(['opened', 'vipInTime', 'doneAll']);
+    // 同 justNoticed：150 从服务间去 1207，153 经过门位 3 看到 1205 摘牌，还有能做的 1205，不是最后一间。
+    const lift = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1207: stayover() });
+    expect(kindsAt(lift, play(lift, waitUntil(lift, initial(lift), 150), act.service(1207)))).toEqual(['opened', 'noticed']);
   });
 });
 

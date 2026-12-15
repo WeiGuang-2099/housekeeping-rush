@@ -15,6 +15,7 @@ import {
   type IllegalReason,
   type Minute,
   type Params,
+  type Recall,
   type RoomKind,
   type Tier,
   type View,
@@ -31,7 +32,9 @@ import {
   justRestocked,
   justRested,
   justVipInTime,
+  resultKinds,
   splitHung,
+  type ResultKind,
   type RoomFact,
   type RoomInfo,
   type RoomTag,
@@ -119,11 +122,18 @@ export function openedText(view: View, t: UiText): string | null {
   return description === null ? null : t.preview.opened(room.id, description);
 }
 
+/** 动作栏里的一句结果：是哪一句（rooms.ts 的 ResultKind，动作栏画成 data-result）和它的文字。 */
+export interface ResultLine {
+  readonly kind: ResultKind;
+  readonly text: string;
+}
+
 /**
- * 动作栏没选动作时写在提示位置上的几句：上一个动作的结果，只看最后一条日志（rooms.ts 文件开头第 6、7 条），按这个顺序：
- * 1. 动作本身的结果，最多一句：开门打扫了一间有描述的房间写开门看到（openedText）；敲门被拒写客人说几点以后再来；
- *    打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点补完、车里几份；休息写几点休息完。
- *    等待、收工还车、开门的房间没有描述时没有这一句。
+ * 动作栏没选动作时写在提示位置上的几句：上一个动作的结果，只看最后一条日志（rooms.ts 文件开头第 6、7 条），哪几句、
+ * 按什么先后照 rooms.ts 的 resultKinds：
+ * 1. 动作本身的结果，最多一句：开门打扫了一间有描述的房间写开门看到（openedText，没有描述就不写）；敲门被拒写客人说
+ *    几点以后再来；打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点补完、车里几份；
+ *    休息写几点休息完。等待、收工还车没有这一句。
  * 2. 刚做完一间贵宾房、赶上了时限（justVipInTime），写比时限早几分钟。
  * 3. 刚做完最后一间能做的房间（justDoneAll），写都做完了；剩下的请勿打扰房分两样列出来，还不知道摘牌的和今天不会摘牌了的
  *    （和收工预览一样按 splitHung 分），后面接收工的样子（backText）。
@@ -131,20 +141,53 @@ export function openedText(view: View, t: UiText): string | null {
  *    就还有能做的房间，所以第 3、4 句不会一起出现，最多三句。
  * 开工时（没有日志）是空的。班次结束以后动作栏只写几点还完车（ActionBar.tsx），不用这里的结果。
  */
-export function resultLines(view: View, params: Params, t: UiText): string[] {
-  const lines: string[] = [];
-  const outcome = outcomeText(view, t);
-  if (outcome !== null) lines.push(outcome);
-  const vip = justVipInTime(view);
-  if (vip !== null) lines.push(t.preview.vipInTime(vip.room, toClock(vip.deadline), vip.early));
-  const all = justDoneAll(view, params, recall(view, params));
-  if (all !== null) {
-    const back = backText(view, params, t, all.unsure.length > 0);
-    lines.push(t.preview.doneAll(all.total, all.unsure, all.forGood, back));
+export function resultLines(view: View, params: Params, t: UiText): ResultLine[] {
+  const memory = recall(view, params);
+  return resultKinds(view, params, memory).flatMap((kind): ResultLine[] => {
+    const text = resultText(kind, view, params, memory, t);
+    return text === null ? [] : [{ kind, text }];
+  });
+}
+
+/**
+ * resultLines 里一句的文字。kind 来自同一个 View 的 resultKinds，那一句的条件已经成立，所以只有开门的房间没有描述时
+ * 是 null（rooms.ts 和这里对不上时也是 null，不写那一句）。
+ */
+function resultText(kind: ResultKind, view: View, params: Params, memory: Recall, t: UiText): string | null {
+  switch (kind) {
+    case 'opened':
+      return openedText(view, t);
+    case 'refused': {
+      const refused = justRefused(view);
+      return refused === null ? null : t.preview.refused(refused.room, toClock(refused.comeBackAt));
+    }
+    case 'called': {
+      const called = justCalled(view);
+      return called === null ? null : t.preview.called(called.departed, called.lifted);
+    }
+    case 'restocked': {
+      const restocked = justRestocked(view);
+      return restocked === null ? null : t.preview.restocked(toClock(restocked.at), restocked.cart);
+    }
+    case 'rested': {
+      const rested = justRested(view);
+      return rested === null ? null : t.preview.rested(toClock(rested));
+    }
+    case 'vipInTime': {
+      const vip = justVipInTime(view);
+      return vip === null ? null : t.preview.vipInTime(vip.room, toClock(vip.deadline), vip.early);
+    }
+    case 'doneAll': {
+      const all = justDoneAll(view, params, memory);
+      if (all === null) return null;
+      const back = backText(view, params, t, all.unsure.length > 0);
+      return t.preview.doneAll(all.total, all.unsure, all.forGood, back);
+    }
+    case 'noticed': {
+      const noticed = justNoticed(view);
+      return noticed.length === 0 ? null : t.preview.noticed(noticed);
+    }
   }
-  const noticed = justNoticed(view);
-  if (noticed.length > 0) lines.push(t.preview.noticed(noticed));
-  return lines;
 }
 
 /**
@@ -164,21 +207,6 @@ function backText(view: View, params: Params, t: UiText, unsure: boolean): strin
   const { walk, end, forced } = finish.plan;
   if (forced) return t.preview.backForced(walk, toClock(end));
   return unsure ? null : t.preview.backNow(walk, toClock(end));
-}
-
-/** resultLines 的第 1 句：动作本身的结果；没有为 null。 */
-function outcomeText(view: View, t: UiText): string | null {
-  const opened = openedText(view, t);
-  if (opened !== null) return opened;
-  const refused = justRefused(view);
-  if (refused !== null) return t.preview.refused(refused.room, toClock(refused.comeBackAt));
-  const called = justCalled(view);
-  if (called !== null) return t.preview.called(called.departed, called.lifted);
-  const restocked = justRestocked(view);
-  if (restocked !== null) return t.preview.restocked(toClock(restocked.at), restocked.cart);
-  const rested = justRested(view);
-  if (rested !== null) return t.preview.rested(toClock(rested));
-  return null;
 }
 
 /** 非法动作的原因写成一句话：按编号取语言包里的句子，原因里的时刻换成钟点。 */

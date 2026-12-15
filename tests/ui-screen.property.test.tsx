@@ -166,7 +166,9 @@ const TITLE = /<g class="fp-room[^"]*" data-room="(\d+)"[^>]*><title>([\s\S]*?)<
 const DESCRIPTION = /<span class="ts-desc">([\s\S]*?)<\/span>/g;
 /** 做完的房间折成的一行：没有 open 的 details，第一组是 summary 里的，第二组是收在里面的。 */
 const FOLDED = /<details class="ts-more"><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/;
-const RESULT = /<p class="ab-result">([\s\S]*?)<\/p>/g;
+/** 动作栏里上一个动作的结果：整句，和它是哪一句（data-result）。 */
+const RESULT = /<p class="ab-result" data-result="[^"]*">([\s\S]*?)<\/p>/g;
+const RESULT_KIND = /<p class="ab-result" data-result="([^"]*)">/g;
 
 /** 这间房该显示的描述正文：View 里的编号换成中文正文，开门前（编号为 null）是 null。按目录直接取，不经界面的函数。 */
 function descriptionOf(room: RoomView): string | null {
@@ -178,7 +180,7 @@ function descriptionOf(room: RoomView): string | null {
 
 /** 动作本身的结果是哪一种，自检用；在门口看到的那一句是 noticed。 */
 type OutcomeKind = 'opened' | 'refused' | 'called' | 'restocked' | 'rested';
-type ResultKind = OutcomeKind | 'vip' | 'doneAll' | 'noticed';
+type ResultKind = OutcomeKind | 'vipInTime' | 'doneAll' | 'noticed';
 
 const OUTCOME_KINDS: readonly OutcomeKind[] = ['opened', 'refused', 'called', 'restocked', 'rested'];
 
@@ -219,7 +221,7 @@ function vipResult(view: View, id: RoomView['id']): ExpectedResult | null {
   if (room.vipDeadline === null || room.doneAt === null || room.doneAt > room.vipDeadline) return null;
   const clock = toClock(room.vipDeadline);
   const early = room.vipDeadline - room.doneAt;
-  return { kind: 'vip', text: zhUi.preview.vipInTime(id, clock, early), parts: [String(id), clock, String(early)] };
+  return { kind: 'vipInTime', text: zhUi.preview.vipInTime(id, clock, early), parts: [String(id), clock, String(early)] };
 }
 
 /**
@@ -355,7 +357,7 @@ describe('主界面：画得出来', () => {
         called: 0,
         restocked: 0,
         rested: 0,
-        vip: 0,
+        vipInTime: 0,
         doneAll: 0,
         noticed: 0,
       };
@@ -439,6 +441,7 @@ describe('主界面：画得出来', () => {
             const idle = texts(idleBarOf(world, state), RESULT);
             const expected = expectedResults(view, params);
             expect(idle, at).toEqual(expected.map((result) => result.text));
+            expect(texts(idleBarOf(world, state), RESULT_KIND), at).toEqual(expected.map((result) => result.kind));
             for (const [line, result] of expected.entries()) {
               for (const part of result.parts) expect(idle[line], at).toContain(part);
               results[result.kind]++;
@@ -500,7 +503,7 @@ describe('主界面：做完贵宾房和做完最后一间的自检', () => {
         const world = generate(seed, params, GENERAL_POOL);
         for (const state of playShift(world, picks).states) {
           const expected = expectedResults(observe(world, state), params);
-          const vip = expected.some((result) => result.kind === 'vip');
+          const vip = expected.some((result) => result.kind === 'vipInTime');
           const doneAll = expected.some((result) => result.kind === 'doneAll');
           if (!vip && !doneAll) continue;
           expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(

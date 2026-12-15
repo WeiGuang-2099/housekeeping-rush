@@ -732,12 +732,12 @@ describe('动作预览', () => {
     // 这个世界里 1201、1202 开工前已退，没写到的房间整班不摘牌。
     const called = play(world, initial(world), act.call());
     const html = renderScreen(world, called);
-    expect(html).toContain(`<p class="ab-result">${zhUi.preview.called([1201, 1202], [])}</p>`);
+    expect(html).toContain(`<p class="ab-result" data-result="called">${zhUi.preview.called([1201, 1202], [])}</p>`);
     expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
     expect(renderScreen(world, called, act.wait(1))).not.toContain('ab-result');
     // 马上再打一次：没有新的变化，也写一句。
     expect(renderScreen(world, play(world, called, act.call()))).toContain(
-      `<p class="ab-result">${zhUi.preview.called([], [])}</p>`,
+      `<p class="ab-result" data-result="called">${zhUi.preview.called([], [])}</p>`,
     );
   });
 
@@ -773,7 +773,7 @@ describe('动作预览', () => {
     const restocked = play(world, initial(world), act.service(1204), act.restock());
     expect(restocked.cart).toBe(world.params.cart.capacity);
     const html = renderScreen(world, restocked);
-    expect(idleOf(html)).toBe(`<p class="ab-result">${zhUi.preview.restocked('08:54', world.params.cart.capacity)}</p>`);
+    expect(idleOf(html)).toBe(`<p class="ab-result" data-result="restocked">${zhUi.preview.restocked('08:54', world.params.cart.capacity)}</p>`);
     expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
     expect(renderScreen(world, restocked, act.wait(1))).not.toContain('ab-result');
     expect(previewTextOf(renderScreen(world, play(world, restocked, act.wait(1))))).toContain(zhUi.preview.hint);
@@ -782,7 +782,7 @@ describe('动作预览', () => {
   it('休息完、没选动作：动作栏写几点休息完，不写提示', () => {
     const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
     const html = renderScreen(world, rested);
-    expect(idleOf(html)).toBe(`<p class="ab-result">${zhUi.preview.rested('11:00')}</p>`);
+    expect(idleOf(html)).toBe(`<p class="ab-result" data-result="rested">${zhUi.preview.rested('11:00')}</p>`);
     expect(renderScreen(world, rested, act.wait(1))).not.toContain('ab-result');
   });
 
@@ -915,7 +915,7 @@ describe('房间描述', () => {
     expect(count(html, /class="ts-desc"/g)).toBe(1);
     expect(titleOf(html, 1207)).toContain(text1207);
     expect(titleOf(html, 1203)).not.toContain(text1203);
-    expect(html).toContain(`<p class="ab-result">${opened1207}</p>`);
+    expect(html).toContain(`<p class="ab-result" data-result="opened">${opened1207}</p>`);
     // 正文直接查，不只经 zhUi.preview.opened 算出的期望值：句子的模板丢了描述时，期望值也会跟着丢。
     expect(previewTextOf(html)).toContain(text1207);
     expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
@@ -1017,7 +1017,7 @@ describe('房间描述', () => {
     expect(previewTextOf(html)).not.toContain(opened1207);
     const comeBack = observe(world, refused).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
     if (comeBack === null) throw new Error('1203 没有回来时间');
-    expect(html).toContain(`<p class="ab-result">${zhUi.preview.refused(1203, toClock(comeBack))}</p>`);
+    expect(html).toContain(`<p class="ab-result" data-result="refused">${zhUi.preview.refused(1203, toClock(comeBack))}</p>`);
     expect(previewTextOf(html)).not.toContain(zhUi.preview.hint);
     expect(rowOf(html, 1207)).toContain(`<span class="ts-desc">${text1207}</span>`);
 
@@ -1050,7 +1050,7 @@ describe('房间描述', () => {
     expect(text).toContain(textCut);
     expect(text).toContain(zhUi.illegal.afterHardStop('17:00'));
     // 先写开门看到，紧接着写原因：index.css 的 .ab-result + .ab-hint 靠这个相邻的先后，读屏软件也先读描述。
-    expect(html).toMatch(/<p class="ab-result">[^<]*<\/p><p class="ab-hint">/);
+    expect(html).toMatch(/<p class="ab-result" data-result="opened">[^<]*<\/p><p class="ab-hint">/);
   });
 });
 
@@ -1073,7 +1073,8 @@ describe('在门口看到摘牌', () => {
     const state = play(world, before, act.service(1207));
     const html = renderScreen(world, state);
     expect(idleOf(html)).toBe(
-      `<p class="ab-result">${zhUi.preview.opened(1207, text1207)}</p><p class="ab-result">${zhUi.preview.noticed([1205])}</p>`,
+      `<p class="ab-result" data-result="opened">${zhUi.preview.opened(1207, text1207)}</p>` +
+        `<p class="ab-result" data-result="noticed">${zhUi.preview.noticed([1205])}</p>`,
     );
     expect(liftedRow(html, 1205)).toBe(true);
     // 预览动作时两句都让给预览；做了下一个动作（在门口等 1 分钟，什么都没看到）就没有了，写提示，任务单照样是已摘牌。
@@ -1091,11 +1092,11 @@ describe('在门口看到摘牌', () => {
     const hung = world.rooms.map((room) => room.id).filter((id) => id !== 1201);
     const html = renderScreen(world, play(world, initial(world), act.call(), act.service(1201)));
     const lines = [
-      zhUi.preview.opened(1201, text1201),
-      zhUi.preview.vipInTime(1201, '13:00', 237),
-      zhUi.preview.doneAll(15, hung, [], zhUi.preview.breakFirst),
+      ['opened', zhUi.preview.opened(1201, text1201)],
+      ['vipInTime', zhUi.preview.vipInTime(1201, '13:00', 237)],
+      ['doneAll', zhUi.preview.doneAll(15, hung, [], zhUi.preview.breakFirst)],
     ];
-    expect(idleOf(html)).toBe(lines.map((line) => `<p class="ab-result">${line}</p>`).join(''));
+    expect(idleOf(html)).toBe(lines.map(([kind, line]) => `<p class="ab-result" data-result="${kind}">${line}</p>`).join(''));
   });
 
   it('补货的路上看到两间：先写几点补完，再写在门口看到，房号按 view.rooms 的顺序', () => {
@@ -1105,7 +1106,8 @@ describe('在门口看到摘牌', () => {
     const state = play(world, waitUntil(world, initial(world), 150), act.service(1208), act.wait(1), act.restock());
     const html = renderScreen(world, state);
     expect(idleOf(html)).toBe(
-      `<p class="ab-result">${zhUi.preview.restocked('11:29', 8)}</p><p class="ab-result">${zhUi.preview.noticed([1201, 1205])}</p>`,
+      `<p class="ab-result" data-result="restocked">${zhUi.preview.restocked('11:29', 8)}</p>` +
+        `<p class="ab-result" data-result="noticed">${zhUi.preview.noticed([1201, 1205])}</p>`,
     );
     expect([liftedRow(html, 1201), liftedRow(html, 1205)]).toEqual([true, true]);
   });
@@ -1114,7 +1116,7 @@ describe('在门口看到摘牌', () => {
     // 开工去 1206（门位 3），18 做完，原地等到 150，最后一次等待结束时看到 1205。
     const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1206: stayover() });
     const waited = waitUntil(world, play(world, initial(world), act.service(1206)), 150);
-    expect(idleOf(renderScreen(world, waited))).toBe(`<p class="ab-result">${zhUi.preview.noticed([1205])}</p>`);
+    expect(idleOf(renderScreen(world, waited))).toBe(`<p class="ab-result" data-result="noticed">${zhUi.preview.noticed([1205])}</p>`);
   });
 
   it('14:30 起只能休息：两句结果照写，后面紧跟原因', () => {
@@ -1126,8 +1128,8 @@ describe('在门口看到摘牌', () => {
     const state = play(world, waitUntil(world, initial(world), 341), act.service(1207));
     expect(state.minute).toBe(world.params.shift.breakLatest);
     expect(idleOf(renderScreen(world, state))).toBe(
-      `<p class="ab-result">${zhUi.preview.opened(1207, text1207)}</p>` +
-        `<p class="ab-result">${zhUi.preview.noticed([1205])}</p>` +
+      `<p class="ab-result" data-result="opened">${zhUi.preview.opened(1207, text1207)}</p>` +
+        `<p class="ab-result" data-result="noticed">${zhUi.preview.noticed([1205])}</p>` +
         `<p class="ab-hint">${zhUi.illegal.mustBreak('14:30')}</p>`,
     );
   });

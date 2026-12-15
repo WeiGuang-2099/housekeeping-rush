@@ -17,7 +17,8 @@
  * 路过或停留在门口看到请勿打扰房摘了牌，任务单那一行只是悄悄改成已摘牌，所以另写一句在门口看到哪几间摘了牌；
  * 哪种动作都可能顺带看到，这一句跟在动作本身的结果后面。做完一间贵宾房赶上了时限、做完了最后一间能做的房间，也各写一句
  * （比时限早几分钟；都做完了，现在收工的话几点还完车）：做完以后一句回应都没有，玩家不知道这一下做得好不好、接下来
- * 该收工了（2026-12-14 GPT 试玩反馈）。结果最多三句（format.ts 的 resultLines）。只看最后一条日志：
+ * 该收工了（2026-12-14 GPT 试玩反馈）。结果最多三句（format.ts 的 resultLines）。每一句带 data-result（是哪一句，
+ * rooms.ts 的 resultKinds）。只看最后一条日志：
  * 选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
  * 开门看到不写进预览：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
  *
@@ -30,7 +31,7 @@
 import { useEffect, useRef } from 'react';
 import { useText, type UiText } from '../content';
 import { toClock, type Action, type Params, type View } from '../engine';
-import { actionTitle, cannotText, illegalText, planLines, resultLines } from './format';
+import { actionTitle, cannotText, illegalText, planLines, resultLines, type ResultLine } from './format';
 import { BUTTONS, buttonAction, canPick, globalReason, waitLimit, type Preview } from './preview';
 import type { ScreenProps } from './shift';
 
@@ -146,7 +147,7 @@ interface IdleNotes {
    * 上一个动作的结果，最多三句：动作本身的结果，做完赶上时限的贵宾房，做完最后一间，在门口看到的摘牌（后两句不会一起出现，
    * 见 format.ts 的 resultLines）。没有就是空的。
    */
-  readonly results: readonly string[];
+  readonly results: readonly ResultLine[];
   /** 一句说明：班次结束了写几点还完车；只剩一种动作能做时写原因；平常是提示，有上一个动作的结果时不写提示。 */
   readonly note: string | null;
 }
@@ -163,13 +164,13 @@ function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
   return { results, note: results.length === 0 ? t.preview.hint : null };
 }
 
-/** 没选动作时预览位置上的几句：先写上一个动作的结果，再写说明。 */
+/** 没选动作时预览位置上的几句：先写上一个动作的结果，再写说明。每句结果带 data-result（是哪一句）。 */
 function Idle({ notes }: { readonly notes: IdleNotes }) {
   return (
     <>
       {notes.results.map((line) => (
-        <p key={line} className="ab-result">
-          {line}
+        <p key={line.kind} className="ab-result" data-result={line.kind}>
+          {line.text}
         </p>
       ))}
       {notes.note !== null && <p className="ab-hint">{notes.note}</p>}
