@@ -1,14 +1,17 @@
 /**
- * 批量模拟器（src/sim）的测试。命令行 scripts/sim.mjs 只读参数、计时和打印，不在这里测。
+ * 批量模拟器（src/sim）的测试。命令行 scripts/sim.mjs 只读参数、计时和打印，不在这里测。千里眼老手本身的测试在
+ * tests/clairvoyant.test.ts 和 tests/clairvoyant.property.test.ts。
  *
- * 1. 冒烟：三档各跑几个种子。每一局另外不经驱动函数、直接用 apply 逐步做一遍（新手每一步拿深度冻结的 observe 结果和
- *    world.params，全知拿深度冻结的 world 和 state），score 和模拟器给的完全相同；错过时限的贵宾房和未完成的房间
- *    另按定义数一遍。报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数。进度回调按局数调用。
- * 2. 同样的选项跑两次，结果和报告文本完全相同；种子是 sim-0 起的一串，各档相同。
+ * 1. 冒烟：三档各跑几个种子，五个幽灵都跑。每一局另外不经驱动函数、直接用 apply 逐步做一遍（新手和手写规则每一步拿
+ *    深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的 world 和 state），score 和模拟器给的完全相同；
+ *    错过时限的贵宾房和未完成的房间另按定义数一遍。报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数；
+ *    千里眼老手不比自己的基础策略差。进度回调按局数调用。
+ * 2. 不选幽灵时只跑新手和全知；选的幽灵按 SIM_GHOSTS 的顺序排，每一局只有选了的幽灵。同样的选项跑两次，结果和报告文本
+ *    完全相同；种子是 sim-0 起的一串，各档相同。
  * 3. 口径的边界（手工写的逐局成绩）：恰好在目标下班时间算不晚于；标准差是总体标准差；差距恰好是关口算过，差一点不算；
- *    全知比新手晚的局数。
- * 4. 关口的总结论（手工写的逐局成绩）：三档各 1000 个种子、三档都过才算过关；有一档没过就没过关；少跑一档或者种子数
- *    不是 1000 时不下结论，写明缺什么，只作参考。
+ *    全知比新手晚的局数；平均落后全知那一行；千里眼老手比基础策略晚的局数。
+ * 4. 关口的总结论（手工写的逐局成绩）：三档各 1000 个种子、三档都过才算过关；有一档没过就没过关；少跑一档、种子数
+ *    不是 1000、或者没跑新手或全知时不下结论，写明缺什么。
  * 5. 选项不合法时抛错。
  * 用到的数值从 params 读：目标下班时间是 params.shift.targetFinish，每间的罚时是 params.penalties。
  */
@@ -24,9 +27,14 @@ import { score } from '../src/engine/score';
 import type { Action, Score, State, World } from '../src/engine/types';
 import { novice } from '../src/policies/novice';
 import { oracle } from '../src/policies/oracle';
+import { rulebook } from '../src/policies/rulebook';
 import {
+  CLAIRVOYANT_BASES,
+  clairvoyant,
+  DEFAULT_GHOSTS,
   formatReport,
   GATE,
+  GHOST_NAMES,
   judgeGate,
   runGhost,
   runSim,
@@ -52,11 +60,24 @@ function playByHand(world: World, decide: (world: World, state: State) => Action
   return state;
 }
 
-/** 两个幽灵各自直接做一班：新手拿深度冻结的 observe 结果和 world.params，全知拿深度冻结的 world 和 state。 */
+/**
+ * 每个幽灵各自直接做一班：新手和手写规则拿深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的
+ * world 和 state。
+ */
 const BY_HAND: Readonly<Record<SimGhost, (world: World, state: State) => Action>> = {
   novice: (world, state) => novice(deepFreeze(observe(world, state)), world.params),
+  rulebook: (world, state) => rulebook(deepFreeze(observe(world, state)), world.params),
+  clairvoyantNovice: (world, state) => clairvoyant(novice)(deepFreeze(world), deepFreeze(state)),
+  clairvoyantRulebook: (world, state) => clairvoyant(rulebook)(deepFreeze(world), deepFreeze(state)),
   oracle: (world, state) => oracle(deepFreeze(world), deepFreeze(state)),
 };
+
+/** 一局里一个幽灵的结果，没有就抛错。 */
+function ghostOf(shift: ShiftResult, ghost: SimGhost): GhostShift {
+  const result = shift.ghosts[ghost];
+  if (result === undefined) throw new Error(`${shift.seed} 没有 ${ghost}`);
+  return result;
+}
 
 /** 错过时限的贵宾房间数，按定义直接数：有贵宾时限，没做完或者晚于时限做完。 */
 function lateVipsOf(world: World, final: State): number {
@@ -76,16 +97,23 @@ function populationSd(values: readonly number[]): number {
   return Math.sqrt(mean(values.map((value) => (value - average) ** 2)));
 }
 
-describe('冒烟：三档各跑几个种子', () => {
+describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
   // 跑一次，几个用例共用。
   const progress: [number, number][] = [];
-  const results = runSim({ tiers: SIM_TIERS, seeds: SEEDS, onProgress: (done, total) => progress.push([done, total]) });
+  const results = runSim({
+    tiers: SIM_TIERS,
+    seeds: SEEDS,
+    ghosts: SIM_GHOSTS,
+    onProgress: (done, total) => progress.push([done, total]),
+  });
 
-  it('结构：按选的档排，参数就是 PARAMS 里那一档，种子是 sim-0 起的一串、各档相同；每做完一局报一次进度', () => {
+  it('结构：按选的档排，参数就是 PARAMS 里那一档，种子是 sim-0 起的一串、各档相同；每局五个幽灵都有；每做完一局报一次进度', () => {
     expect(results.map((result) => result.tier)).toEqual([...SIM_TIERS]);
     for (const result of results) {
       expect(result.params).toBe(PARAMS[result.tier]);
+      expect(result.ghosts).toEqual([...SIM_GHOSTS]);
       expect(result.shifts.map((shift) => shift.seed)).toEqual(simSeeds(SEEDS));
+      for (const shift of result.shifts) expect(Object.keys(shift.ghosts)).toEqual([...SIM_GHOSTS]);
     }
     expect(simSeeds(SEEDS)).toEqual(['sim-0', 'sim-1', 'sim-2']);
     const total = SIM_TIERS.length * SEEDS;
@@ -102,7 +130,7 @@ describe('冒烟：三档各跑几个种子', () => {
             const label = `${result.tier} ${shift.seed} ${ghost}`;
             const final = playByHand(world, BY_HAND[ghost]);
             const expected = score(world, final);
-            const got = shift.ghosts[ghost];
+            const got = ghostOf(shift, ghost);
             expect(got.score, label).toStrictEqual(expected);
             expect(got.lateVips, label).toBe(lateVipsOf(world, final));
             expect(got.unfinishedRooms, label).toBe(expected.penalties.unfinished / world.params.penalties.unfinished);
@@ -113,23 +141,28 @@ describe('冒烟：三档各跑几个种子', () => {
     TIMEOUT,
   );
 
-  it('报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数', () => {
+  it('报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数；千里眼老手一局也不比自己的基础策略差', () => {
     const summaries = summarize(results);
     const text = formatReport(results);
     expect(summaries.map((summary) => summary.tier)).toEqual([...SIM_TIERS]);
     // 每档只跑了几个种子：不下总结论。
-    expect(judgeGate(summaries)).toMatchObject({ complete: false, passed: false, missingTiers: [] });
+    expect(judgeGate(summaries)).toMatchObject({ complete: false, passed: false, missingTiers: [], unjudgedTiers: [] });
     expect(text).toContain('结论：这次不下结论');
+    expect(text).toContain(`${SIM_GHOSTS.map((ghost) => GHOST_NAMES[ghost]).join('、')}各做一班`);
     results.forEach((result, index) => {
       const summary = at(summaries, index);
       const { targetFinish } = result.params.shift;
       expect(summary.shifts).toBe(SEEDS);
       expect(summary.targetFinish).toBe(targetFinish);
-      const cells: Record<SimGhost, string[]> = { novice: [], oracle: [] };
+      expect(summary.ran).toEqual([...SIM_GHOSTS]);
+      const finishesOf = (ghost: SimGhost): number[] =>
+        result.shifts.map((shift) => ghostOf(shift, ghost).score.equivalentFinish);
+      const cells = new Map<SimGhost, string[]>();
       for (const ghost of SIM_GHOSTS) {
-        const runs = result.shifts.map((shift) => shift.ghosts[ghost]);
-        const finishes = runs.map((run) => run.score.equivalentFinish);
+        const runs = result.shifts.map((shift) => ghostOf(shift, ghost));
+        const finishes = finishesOf(ghost);
         const stats = summary.ghosts[ghost];
+        if (stats === undefined) throw new Error(`${result.tier} 没有 ${ghost} 的统计`);
         const expected = {
           meanFinish: mean(finishes),
           sdFinish: populationSd(finishes),
@@ -141,23 +174,31 @@ describe('冒烟：三档各跑几个种子', () => {
         for (const [key, value] of Object.entries(expected)) {
           expect(stats[key as keyof typeof expected], `${result.tier} ${ghost} ${key}`).toBeCloseTo(value, 9);
         }
-        cells[ghost] = [
+        const behind = ghost === 'oracle' ? null : mean(finishes.map((finish, i) => finish - at(finishesOf('oracle'), i)));
+        if (behind === null) expect(summary.behindOracle[ghost]).toBeUndefined();
+        else expect(summary.behindOracle[ghost], `${result.tier} ${ghost} 落后全知`).toBeCloseTo(behind, 9);
+        cells.set(ghost, [
           `${toClock(expected.meanFinish)}（${expected.meanFinish.toFixed(1)} 分钟）`,
           `${(expected.onTargetShare * 100).toFixed(1)}%`,
           `${expected.sdFinish.toFixed(1)} 分钟`,
           `${expected.lateVips.toFixed(2)} 个`,
           `${expected.unfinishedRooms.toFixed(2)} 间`,
           `${expected.walkedMinutes.toFixed(1)} 分钟`,
-        ];
+          behind === null ? '-' : `${behind.toFixed(1)} 分钟`,
+        ]);
       }
-      const gaps = result.shifts.map(
-        (shift) => shift.ghosts.novice.score.equivalentFinish - shift.ghosts.oracle.score.equivalentFinish,
-      );
+      const gaps = finishesOf('novice').map((finish, i) => finish - at(finishesOf('oracle'), i));
       expect(summary.gap).toBeCloseTo(mean(gaps), 9);
       expect(summary.passesGate).toBe(mean(gaps) >= GATE.gapMinutes);
       expect(summary.oracleWorse).toBe(gaps.filter((gap) => gap < 0).length);
+      // 千里眼老手照策略改进的道理不比自己的基础策略差：一局也没有。
+      expect(summary.clairvoyantWorse).toEqual({ clairvoyantNovice: 0, clairvoyantRulebook: 0 });
+      for (const [ghost, base] of Object.entries(CLAIRVOYANT_BASES)) {
+        const own = finishesOf(ghost as SimGhost);
+        finishesOf(base).forEach((finish, i) => expect(at(own, i), `${result.tier} ${ghost}`).toBeLessThanOrEqual(finish));
+      }
 
-      // 这一档的表格：每一行的两格，按新手、全知的顺序。
+      // 这一档的表格：每一行的五格，按 SIM_GHOSTS 的顺序。
       const labels = [
         '平均等效下班时间',
         `不晚于 ${toClock(targetFinish)} 的比例`,
@@ -165,17 +206,20 @@ describe('冒烟：三档各跑几个种子', () => {
         '每班错过的贵宾时限',
         '每班未完成的房间',
         '每班步行',
+        '平均落后全知',
       ];
       labels.forEach((label, row) => {
-        expect(text, `${result.tier} ${label}`).toContain(`| ${label} | ${at(cells.novice, row)} | ${at(cells.oracle, row)} |`);
+        const line = `| ${label} | ${SIM_GHOSTS.map((ghost) => at(cells.get(ghost) ?? [], row)).join(' | ')} |`;
+        expect(text, `${result.tier} ${label}`).toContain(line);
       });
       expect(text).toContain(`新手平均落后全知 ${mean(gaps).toFixed(1)} 分钟，关口 ${GATE.gapMinutes} 分钟`);
     });
+    expect(text).toContain('千里眼老手不如自己的基础策略的局数：千里眼（新手）0 局，千里眼（手写规则）0 局。');
   });
 
   it(
     '错过时限的贵宾房和未完成的房间（冒烟的几局里没有未完成的房间，所以另用受控世界）：15 间都是灾难档的退房房，' +
-      '两间贵宾房的时限早到谁也赶不上，两个幽灵都既有错过的时限、又有做不完的房间；runGhost 数出来的和按定义数的相同',
+      '两间贵宾房的时限早到谁也赶不上，每个幽灵都既有错过的时限、又有做不完的房间；runGhost 数出来的和按定义数的相同',
     () => {
       const params = PARAMS.standard;
       // 打扫一间要 30 × 1.6 = 48 分钟，打电话标记已退至少 2 分钟：时限 40 谁也赶不上；15 间要 720 分钟，17:00 前做不完。
@@ -205,12 +249,67 @@ describe('冒烟：三档各跑几个种子', () => {
   it(
     '同样的选项跑两次，结果和报告文本完全相同',
     () => {
-      const again = runSim({ tiers: SIM_TIERS, seeds: SEEDS });
+      const again = runSim({ tiers: SIM_TIERS, seeds: SEEDS, ghosts: SIM_GHOSTS });
       expect(again).toStrictEqual(results);
       expect(formatReport(again)).toBe(formatReport(results));
     },
     TIMEOUT,
   );
+});
+
+describe('选哪几个幽灵', () => {
+  it('不选时只跑新手和全知；结果、每一局和报告的列都只有这两个', () => {
+    expect(DEFAULT_GHOSTS).toEqual(['novice', 'oracle']);
+    const results = runSim({ tiers: ['standard'], seeds: 2 });
+    for (const result of results) {
+      expect(result.ghosts).toEqual(['novice', 'oracle']);
+      for (const shift of result.shifts) expect(Object.keys(shift.ghosts)).toEqual(['novice', 'oracle']);
+    }
+    const text = formatReport(results);
+    expect(text).toContain('| 指标 | 新手 | 全知 |');
+    expect(text).toContain('新手、全知各做一班');
+    expect(text).toContain('| 平均落后全知 | ');
+    expect(text).toContain('- 新手落后全知：');
+    expect(text).toContain('- 全知不如新手的局数：');
+    expect(text).not.toContain('千里眼');
+    expect(text).not.toContain('手写规则');
+  });
+
+  it('选的幽灵按 SIM_GHOSTS 的顺序排，和写的顺序无关；结果和按顺序选的完全相同', () => {
+    const shuffled = runSim({ tiers: ['tight'], seeds: 1, ghosts: ['oracle', 'rulebook', 'novice'] });
+    const ordered = runSim({ tiers: ['tight'], seeds: 1, ghosts: ['novice', 'rulebook', 'oracle'] });
+    expect(shuffled.map((result) => result.ghosts)).toEqual([['novice', 'rulebook', 'oracle']]);
+    expect(shuffled).toStrictEqual(ordered);
+    expect(formatReport(shuffled)).toContain('| 指标 | 新手 | 手写规则 | 全知 |');
+  });
+
+  it('只跑一个幽灵、没有全知：没有平均落后全知那一行，这一档不判关口，总结论写没跑新手或全知', () => {
+    const results = runSim({ tiers: SIM_TIERS, seeds: 1, ghosts: ['rulebook'] });
+    const summaries = summarize(results);
+    for (const summary of summaries) {
+      expect(summary.behindOracle).toEqual({});
+      expect([summary.gap, summary.passesGate, summary.oracleWorse]).toEqual([null, false, null]);
+      expect(summary.clairvoyantWorse).toEqual({});
+    }
+    expect(judgeGate(summaries)).toEqual({
+      complete: false,
+      passed: false,
+      failedTiers: [],
+      missingTiers: [],
+      unjudgedTiers: [...SIM_TIERS],
+    });
+    const text = formatReport(results);
+    expect(text).toContain('| 指标 | 手写规则 |');
+    expect(text).not.toContain('平均落后全知 |');
+    // 口径一节只写印出来了的：没有新手落后全知、平均落后全知和全知不如新手的局数。
+    expect(text).not.toContain('- 新手落后全知');
+    expect(text).not.toContain('- 平均落后全知');
+    expect(text).not.toContain('全知不如新手的局数');
+    expect(text).toContain('没跑新手或全知，这一档不判关口。');
+    expect(text).toContain('各档：标准档没判；紧档没判；周末档没判。');
+    expect(text).toContain('结论：这次不下结论。关口要三档各跑 1000 个种子、比新手和全知，这次每档跑了 1 个种子，没跑新手或全知。');
+    expect(text).not.toContain('只作参考');
+  });
 });
 
 /** 手工写的成绩：只有等效下班时间和步行分钟有意义，没有罚时。 */
@@ -238,7 +337,18 @@ function fakeTier(tier: Tier, finishes: readonly (readonly [number, number])[]):
       ghosts: { novice: fakeGhost(noviceFinish), oracle: fakeGhost(oracleFinish) },
     }),
   );
-  return { tier, params: PARAMS[tier], shifts };
+  return { tier, params: PARAMS[tier], ghosts: ['novice', 'oracle'], shifts };
+}
+
+/** 手工写的一档，幽灵随意：每一局是各个幽灵的等效下班时间。 */
+function fakeTierOf(tier: Tier, ghosts: readonly SimGhost[], finishes: readonly (readonly number[])[]): TierResult {
+  const shifts = finishes.map(
+    (row, index): ShiftResult => ({
+      seed: `sim-${index}`,
+      ghosts: Object.fromEntries(ghosts.map((ghost, i) => [ghost, fakeGhost(at(row, i))])),
+    }),
+  );
+  return { tier, params: PARAMS[tier], ghosts, shifts };
 }
 
 describe('口径的边界', () => {
@@ -254,10 +364,10 @@ describe('口径的边界', () => {
       ]),
     ]);
     if (summary === undefined) throw new Error('没有统计');
-    expect(summary.ghosts.novice.meanFinish).toBe(target);
-    expect(summary.ghosts.novice.sdFinish).toBe(10);
-    expect(summary.ghosts.novice.onTargetShare).toBe(0.5);
-    expect(summary.ghosts.oracle.onTargetShare).toBe(0.5);
+    expect(summary.ghosts.novice?.meanFinish).toBe(target);
+    expect(summary.ghosts.novice?.sdFinish).toBe(10);
+    expect(summary.ghosts.novice?.onTargetShare).toBe(0.5);
+    expect(summary.ghosts.oracle?.onTargetShare).toBe(0.5);
   });
 
   it('差距恰好是关口算过，差半分钟不算；全知比新手晚的局数单独列出，一样的不算', () => {
@@ -279,8 +389,69 @@ describe('口径的边界', () => {
     expect(text).toContain('没过的档：紧档');
   });
 
-  it('有一档一局都没有时抛错', () => {
+  it('平均落后全知：每一局减全知再平均，可以是负数；全知那一格写 -', () => {
+    // 手写规则两局：比全知晚 12、早 4，平均 4；千里眼（手写规则）两局：晚 2、一样，平均 1。
+    const tier = fakeTierOf(
+      'standard',
+      ['rulebook', 'clairvoyantRulebook', 'oracle'],
+      [
+        [target + 12, target + 2, target],
+        [target + 6, target + 10, target + 10],
+      ],
+    );
+    const [summary] = summarize([tier]);
+    if (summary === undefined) throw new Error('没有统计');
+    expect(summary.behindOracle).toEqual({ rulebook: 4, clairvoyantRulebook: 1 });
+    const text = formatReport([tier]);
+    expect(text).toContain('| 平均落后全知 | 4.0 分钟 | 1.0 分钟 | - |');
+    // 没跑新手：口径写的是平均落后全知，不写新手落后全知和全知不如新手的局数。
+    expect(text).toContain('- 平均落后全知：每一局这个幽灵减全知的等效下班时间，取平均。');
+    expect(text).not.toContain('- 新手落后全知');
+    expect(text).not.toContain('全知不如新手的局数');
+  });
+
+  it('跑了更多幽灵时，全知不如新手的局数只数新手：千里眼老手比全知早的那一局不算', () => {
+    // 第一局千里眼（手写规则）比全知早 5 分钟；新手两局都比全知晚。
+    const tier = fakeTierOf(
+      'standard',
+      ['novice', 'clairvoyantRulebook', 'oracle'],
+      [
+        [target + 10, target - 5, target],
+        [target + 3, target + 1, target],
+      ],
+    );
+    const [summary] = summarize([tier]);
+    expect(summary?.oracleWorse).toBe(0);
+    expect(summary?.behindOracle).toEqual({ novice: 6.5, clairvoyantRulebook: -2 });
+    expect(formatReport([tier])).toContain('全知不如新手的局数：0。');
+  });
+
+  it('千里眼老手比自己的基础策略晚的局数：两个都跑了才数，一样的不算；报告里列出来', () => {
+    // 第一局千里眼（新手）比新手晚 1 分钟，第二局一样，第三局早。
+    const both = fakeTierOf(
+      'weekend',
+      ['novice', 'clairvoyantNovice', 'oracle'],
+      [
+        [target, target + 1, target],
+        [target + 5, target + 5, target],
+        [target + 9, target + 3, target],
+      ],
+    );
+    const [summary] = summarize([both]);
+    expect(summary?.clairvoyantWorse).toEqual({ clairvoyantNovice: 1 });
+    expect(formatReport([both])).toContain('千里眼老手不如自己的基础策略的局数：千里眼（新手）1 局。');
+    expect(formatReport([both])).toContain('不如自己的基础策略的局数照道理应该是 0。');
+    // 没跑基础策略：不数，也不写那一行，口径里也不写那一句。
+    const alone = fakeTierOf('weekend', ['clairvoyantRulebook', 'oracle'], [[target + 1, target]]);
+    expect(summarize([alone])[0]?.clairvoyantWorse).toEqual({});
+    expect(formatReport([alone])).not.toContain('不如自己的基础策略的局数');
+    expect(formatReport([alone])).toContain('约等于算力的价格。');
+  });
+
+  it('有一档一局都没有时抛错；有一局缺了跑了的幽灵的结果时抛错', () => {
     expect(() => summarize([fakeTier('standard', [])])).toThrow('一局都没有');
+    const broken: TierResult = { ...fakeTier('standard', [[target, target]]), ghosts: ['novice', 'rulebook', 'oracle'] };
+    expect(() => summarize([broken])).toThrow('sim-0 没有 rulebook 的结果');
   });
 });
 
@@ -299,7 +470,13 @@ describe(`关口的总结论：三档各跑 ${GATE.seeds} 个种子，每一档�
   it(`三档都是 ${GATE.seeds} 个种子、都过：过关，不注明只作参考`, () => {
     const results = GATE.tiers.map((tier) => tierOf(tier, GATE.seeds, passing));
     expect(GATE.tiers).toEqual(['standard', 'tight', 'weekend']);
-    expect(judgeGate(summarize(results))).toEqual({ complete: true, passed: true, failedTiers: [], missingTiers: [] });
+    expect(judgeGate(summarize(results))).toEqual({
+      complete: true,
+      passed: true,
+      failedTiers: [],
+      missingTiers: [],
+      unjudgedTiers: [],
+    });
     const text = formatReport(results);
     expect(text).toContain('结论：过关，三档都过了。');
     expect(text).toContain(`每档 ${GATE.seeds} 个种子（sim-0 到 sim-${GATE.seeds - 1}`);
@@ -313,6 +490,7 @@ describe(`关口的总结论：三档各跑 ${GATE.seeds} 个种子，每一档�
       passed: false,
       failedTiers: ['weekend'],
       missingTiers: [],
+      unjudgedTiers: [],
     });
     const text = formatReport(results);
     expect(text).toContain('结论：没过关，没过的档：周末档。');
@@ -326,10 +504,11 @@ describe(`关口的总结论：三档各跑 ${GATE.seeds} 个种子，每一档�
       passed: false,
       failedTiers: [],
       missingTiers: ['weekend'],
+      unjudgedTiers: [],
     });
     const text = formatReport(results);
     expect(text).toContain(UNDECIDED);
-    expect(text).toContain('这次没跑周末档。按这次的数，跑的档都过了，只作参考。');
+    expect(text).toContain('这次没跑周末档。按这次的数，判了的档都过了，只作参考。');
   });
 
   it(`三档都跑了、种子不是 ${GATE.seeds} 个：不下结论，写明种子数；有一档没过时按这次的数列出它`, () => {
@@ -339,10 +518,29 @@ describe(`关口的总结论：三档各跑 ${GATE.seeds} 个种子，每一档�
       passed: false,
       failedTiers: ['tight'],
       missingTiers: [],
+      unjudgedTiers: [],
     });
     const text = formatReport(results);
     expect(text).toContain(UNDECIDED);
     expect(text).toContain('这次每档跑了 2 个种子。按这次的数，没过的档：紧档，只作参考。');
+  });
+
+  it(`三档各 ${GATE.seeds} 个种子、都过，可是有一档没跑全知：不下结论，写明没跑新手或全知，按判了的档说一句`, () => {
+    const results = GATE.tiers.map((tier) =>
+      tier === 'tight'
+        ? fakeTierOf(tier, ['novice', 'rulebook'], Array.from({ length: GATE.seeds }, () => [target, target]))
+        : tierOf(tier, GATE.seeds, passing),
+    );
+    expect(judgeGate(summarize(results))).toEqual({
+      complete: false,
+      passed: false,
+      failedTiers: [],
+      missingTiers: [],
+      unjudgedTiers: ['tight'],
+    });
+    const text = formatReport(results);
+    expect(text).toContain('各档：标准档 60.0 分钟，过；紧档没判；周末档 60.0 分钟，过。');
+    expect(text).toContain('这次没跑新手或全知。按这次的数，判了的档都过了，只作参考。');
   });
 });
 
@@ -357,5 +555,15 @@ describe('选项不合法时抛错', () => {
     expect(() => runSim({ tiers: [], seeds: 1 })).toThrow('至少要选一档');
     expect(() => runSim({ tiers: ['monday' as Tier], seeds: 1 })).toThrow('没有 monday 这一档');
     expect(() => runSim({ tiers: ['tight', 'tight'], seeds: 1 })).toThrow('档重复了');
+  });
+
+  it('幽灵是空的、不认识、重复', () => {
+    expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: [] })).toThrow('至少要选一个幽灵');
+    expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: ['veteran' as SimGhost] })).toThrow(
+      '没有 veteran 这个幽灵',
+    );
+    expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: ['novice', 'oracle', 'novice'] })).toThrow(
+      '幽灵重复了',
+    );
   });
 });

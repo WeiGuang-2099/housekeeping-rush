@@ -4,20 +4,31 @@
  *
  * 1. 成绩是 score 的等效下班时间：还车完成的时刻加全部罚时，越早越好。单位是分钟，从 08:30 起算；钟点由 toClock 换算，
  *    四舍五入到分钟。
- * 2. 每档、每个幽灵：平均等效下班时间；等效下班时间不晚于目标下班时间（params.shift.targetFinish，16:00，恰好 16:00
+ * 2. 每档、每个跑了的幽灵：平均等效下班时间；等效下班时间不晚于目标下班时间（params.shift.targetFinish，16:00，恰好 16:00
  *    也算）的局数比例；等效下班时间的总体标准差（除以局数），也就是同一个幽灵在不同种子之间的运气幅度；
- *    调参看的诊断，都是每班平均：错过的贵宾时限、未完成的房间、步行分钟。
+ *    调参看的诊断，都是每班平均：错过的贵宾时限、未完成的房间、步行分钟。跑了全知时，每个别的幽灵还有平均落后全知的
+ *    分钟数（每一局这个幽灵减全知，取平均）；千里眼老手的这个数就是算力的价格（src/sim/clairvoyant.ts 开头第 2 条）。
  * 3. 新手落后全知：每一局新手减全知的等效下班时间，取平均。全知不如新手的局数也列出来：全知是束搜索的近似，
- *    不保证每一局都不比新手差。
+ *    不保证每一局都不比新手差。千里眼老手和它的基础策略都跑了时，列出千里眼老手比基础策略晚的局数：照策略改进的道理
+ *    应该是 0，不是 0 说明千里眼老手或者基础策略有毛病。
  * 4. 关口（GATE，docs/TASKS.md 阶段 0，2026-11-16 定的口径）：标准、紧、周末三档各跑 1000 个种子，每一档新手平均都落后
  *    全知至少 30 分钟，这一档才算过；三档都过才算过关。报告按档判断过没过，最后给总结论（judgeGate）：三档都跑了、
- *    每档都是 1000 个种子时才下结论，否则写明缺什么，按这次的数说一句，只作参考。关口还要求测试全部通过，
- *    那一条不归模拟器判断，报告里提醒用 npm test 另查。
+ *    每档都是 1000 个种子、新手和全知都跑了时才下结论，否则写明缺什么，按这次的数说一句，只作参考。
+ *    关口还要求测试全部通过，那一条不归模拟器判断，报告里提醒用 npm test 另查。
  * 5. 纯函数，不读系统时间：同样的结果给出同样的文本。
  */
 
 import { toClock, type Minute, type Tier } from '../engine';
-import { SIM_GHOSTS, SIM_TIERS, type GhostShift, type SimGhost, type TierResult } from './run';
+import {
+  CLAIRVOYANT_BASES,
+  SIM_GHOSTS,
+  SIM_TIERS,
+  type ClairvoyantGhost,
+  type GhostShift,
+  type ShiftResult,
+  type SimGhost,
+  type TierResult,
+} from './run';
 
 /**
  * docs/TASKS.md 阶段 0 的关口（文件开头第 4 条）：这几档（标准、紧、周末三档）各跑 seeds 个种子，每一档新手平均都落后
@@ -26,7 +37,17 @@ import { SIM_GHOSTS, SIM_TIERS, type GhostShift, type SimGhost, type TierResult 
 export const GATE = { tiers: SIM_TIERS, seeds: 1000, gapMinutes: 30 } as const;
 
 const TIER_NAMES: Readonly<Record<Tier, string>> = { standard: '标准档', tight: '紧档', weekend: '周末档' };
-const GHOST_NAMES: Readonly<Record<SimGhost, string>> = { novice: '新手', oracle: '全知' };
+
+/** 报告里各个幽灵的名字。 */
+export const GHOST_NAMES: Readonly<Record<SimGhost, string>> = {
+  novice: '新手',
+  rulebook: '手写规则',
+  clairvoyantNovice: '千里眼（新手）',
+  clairvoyantRulebook: '千里眼（手写规则）',
+  oracle: '全知',
+};
+
+const CLAIRVOYANT_GHOSTS = Object.keys(CLAIRVOYANT_BASES) as ClairvoyantGhost[];
 
 /** 一个幽灵在一档里的统计（文件开头第 2 条）。分钟都从 08:30 起算。 */
 export interface GhostStats {
@@ -51,40 +72,75 @@ export interface TierSummary {
   readonly shifts: number;
   /** 目标下班时间，params.shift.targetFinish。 */
   readonly targetFinish: Minute;
-  readonly ghosts: Readonly<Record<SimGhost, GhostStats>>;
-  /** 新手落后全知的平均分钟数：每一局新手减全知，取平均。 */
-  readonly gap: number;
-  /** gap 不少于 GATE.gapMinutes。 */
+  /** 这次跑了哪几个幽灵，按 SIM_GHOSTS 的顺序。 */
+  readonly ran: readonly SimGhost[];
+  /** 跑了的幽灵各自的统计。 */
+  readonly ghosts: Readonly<Partial<Record<SimGhost, GhostStats>>>;
+  /** 跑了全知时，别的每个跑了的幽灵平均落后全知的分钟数：每一局这个幽灵减全知，取平均。全知自己不列。 */
+  readonly behindOracle: Readonly<Partial<Record<SimGhost, number>>>;
+  /** 新手落后全知的平均分钟数，也就是 behindOracle.novice；没跑新手或全知时为 null。 */
+  readonly gap: number | null;
+  /** gap 不少于 GATE.gapMinutes。gap 为 null 时为 false。 */
   readonly passesGate: boolean;
-  /** 全知的等效下班时间比新手晚的局数。 */
-  readonly oracleWorse: number;
+  /** 全知的等效下班时间比新手晚的局数；没跑新手或全知时为 null。 */
+  readonly oracleWorse: number | null;
+  /** 千里眼老手和它的基础策略都跑了时，千里眼老手的等效下班时间比基础策略晚的局数。 */
+  readonly clairvoyantWorse: Readonly<Partial<Record<ClairvoyantGhost, number>>>;
 }
 
-/** 每档的统计，按 results 的顺序。有一档一局都没有时抛错。 */
+/** 每档的统计，按 results 的顺序。有一档一局都没有，或者有一局缺了跑了的幽灵的结果时抛错。 */
 export function summarize(results: readonly TierResult[]): TierSummary[] {
   return results.map((result): TierSummary => {
-    const { shifts, tier } = result;
+    const { shifts, tier, ghosts: ran } = result;
     if (shifts.length === 0) throw new Error(`report: ${tier} 一局都没有`);
     const targetFinish = result.params.shift.targetFinish;
-    const statsFor = (ghost: SimGhost): GhostStats =>
-      statsOf(
-        shifts.map((shift) => shift.ghosts[ghost]),
+    const finishesOf = (ghost: SimGhost): number[] => shifts.map((shift) => ghostOf(shift, ghost).score.equivalentFinish);
+    const ghosts: Partial<Record<SimGhost, GhostStats>> = {};
+    for (const ghost of ran) {
+      ghosts[ghost] = statsOf(
+        shifts.map((shift) => ghostOf(shift, ghost)),
         targetFinish,
       );
-    const gaps = shifts.map(
-      (shift) => shift.ghosts.novice.score.equivalentFinish - shift.ghosts.oracle.score.equivalentFinish,
-    );
-    const gap = mean(gaps);
+    }
+    const behindOracle: Partial<Record<SimGhost, number>> = {};
+    let oracleWorse: number | null = null;
+    if (ran.includes('oracle')) {
+      const oracleFinishes = finishesOf('oracle');
+      for (const ghost of ran) {
+        if (ghost === 'oracle') continue;
+        const gaps = finishesOf(ghost).map((finish, index) => finish - at(oracleFinishes, index));
+        behindOracle[ghost] = mean(gaps);
+        if (ghost === 'novice') oracleWorse = gaps.filter((value) => value < 0).length;
+      }
+    }
+    const clairvoyantWorse: Partial<Record<ClairvoyantGhost, number>> = {};
+    for (const ghost of CLAIRVOYANT_GHOSTS) {
+      const base = CLAIRVOYANT_BASES[ghost];
+      if (!ran.includes(ghost) || !ran.includes(base)) continue;
+      const baseFinishes = finishesOf(base);
+      clairvoyantWorse[ghost] = finishesOf(ghost).filter((finish, index) => finish > at(baseFinishes, index)).length;
+    }
+    const gap = behindOracle.novice ?? null;
     return {
       tier,
       shifts: shifts.length,
       targetFinish,
-      ghosts: { novice: statsFor('novice'), oracle: statsFor('oracle') },
+      ran,
+      ghosts,
+      behindOracle,
       gap,
-      passesGate: gap >= GATE.gapMinutes,
-      oracleWorse: gaps.filter((value) => value < 0).length,
+      passesGate: gap !== null && gap >= GATE.gapMinutes,
+      oracleWorse,
+      clairvoyantWorse,
     };
   });
+}
+
+/** 一局里一个幽灵的结果；这一局没有它就抛错。 */
+function ghostOf(shift: ShiftResult, ghost: SimGhost): GhostShift {
+  const result = shift.ghosts[ghost];
+  if (result === undefined) throw new Error(`report: ${shift.seed} 没有 ${ghost} 的结果`);
+  return result;
 }
 
 /** 评测表的 Markdown 文本，以换行结尾。内容见文件开头。 */
@@ -95,62 +151,101 @@ export function formatReport(results: readonly TierResult[]): string {
   const lastSeed = first?.at(-1)?.seed;
   if (first === undefined || firstSeed === undefined || lastSeed === undefined) throw new Error('report: 没有结果');
   const seedCounts = new Set(summaries.map((summary) => summary.shifts));
+  const ran = SIM_GHOSTS.filter((ghost) => summaries.some((summary) => summary.ran.includes(ghost)));
   const lines: string[] = [
     '# 批量模拟',
     '',
-    `每档 ${[...seedCounts].join('、')} 个种子（${firstSeed} 到 ${lastSeed}，各档用同一批），新手和全知各做一班。` +
-      '成绩是等效下班时间（含罚时），越早越好。',
+    `每档 ${[...seedCounts].join('、')} 个种子（${firstSeed} 到 ${lastSeed}，各档用同一批），` +
+      `${ran.map((ghost) => GHOST_NAMES[ghost]).join('、')}各做一班。成绩是等效下班时间（含罚时），越早越好。`,
   ];
   for (const summary of summaries) lines.push('', ...tierSection(summary));
   lines.push('', ...gateSection(summaries), '', ...definitions(summaries));
   return `${lines.join('\n')}\n`;
 }
 
-/** 一档的表格和差距那一行。 */
+/** 一档的表格和表格下面的几行。 */
 function tierSection(summary: TierSummary): string[] {
-  const row = (label: string, cell: (stats: GhostStats) => string): string =>
-    `| ${label} | ${SIM_GHOSTS.map((ghost) => cell(summary.ghosts[ghost])).join(' | ')} |`;
-  return [
+  const { ran } = summary;
+  const row = (label: string, cell: (ghost: SimGhost) => string): string =>
+    `| ${label} | ${ran.map((ghost) => cell(ghost)).join(' | ')} |`;
+  const stat = (cell: (stats: GhostStats) => string) => (ghost: SimGhost): string => {
+    const stats = summary.ghosts[ghost];
+    if (stats === undefined) throw new Error(`report: ${summary.tier} 没有 ${ghost} 的统计`);
+    return cell(stats);
+  };
+  const lines = [
     `## ${TIER_NAMES[summary.tier]}（${summary.shifts} 局）`,
     '',
-    `| 指标 | ${SIM_GHOSTS.map((ghost) => GHOST_NAMES[ghost]).join(' | ')} |`,
-    `| --- | ${SIM_GHOSTS.map(() => '---').join(' | ')} |`,
-    row('平均等效下班时间', (stats) => `${toClock(stats.meanFinish)}（${fixed(stats.meanFinish, 1)} 分钟）`),
-    row(`不晚于 ${toClock(summary.targetFinish)} 的比例`, (stats) => `${fixed(stats.onTargetShare * 100, 1)}%`),
-    row('标准差（运气幅度）', (stats) => `${fixed(stats.sdFinish, 1)} 分钟`),
-    row('每班错过的贵宾时限', (stats) => `${fixed(stats.lateVips, 2)} 个`),
-    row('每班未完成的房间', (stats) => `${fixed(stats.unfinishedRooms, 2)} 间`),
-    row('每班步行', (stats) => `${fixed(stats.walkedMinutes, 1)} 分钟`),
-    '',
-    `新手平均落后全知 ${fixed(summary.gap, 1)} 分钟，关口 ${GATE.gapMinutes} 分钟：${verdict(summary)}。` +
-      `全知不如新手的局数：${summary.oracleWorse}。`,
+    `| 指标 | ${ran.map((ghost) => GHOST_NAMES[ghost]).join(' | ')} |`,
+    `| --- | ${ran.map(() => '---').join(' | ')} |`,
+    row('平均等效下班时间', stat((stats) => `${toClock(stats.meanFinish)}（${fixed(stats.meanFinish, 1)} 分钟）`)),
+    row(`不晚于 ${toClock(summary.targetFinish)} 的比例`, stat((stats) => `${fixed(stats.onTargetShare * 100, 1)}%`)),
+    row('标准差（运气幅度）', stat((stats) => `${fixed(stats.sdFinish, 1)} 分钟`)),
+    row('每班错过的贵宾时限', stat((stats) => `${fixed(stats.lateVips, 2)} 个`)),
+    row('每班未完成的房间', stat((stats) => `${fixed(stats.unfinishedRooms, 2)} 间`)),
+    row('每班步行', stat((stats) => `${fixed(stats.walkedMinutes, 1)} 分钟`)),
   ];
+  if (ran.includes('oracle') && ran.length > 1) {
+    lines.push(
+      row('平均落后全知', (ghost) => {
+        const behind = summary.behindOracle[ghost];
+        return behind === undefined ? '-' : `${fixed(behind, 1)} 分钟`;
+      }),
+    );
+  }
+  lines.push('');
+  if (summary.gap === null || summary.oracleWorse === null) {
+    lines.push('没跑新手或全知，这一档不判关口。');
+  } else {
+    lines.push(
+      `新手平均落后全知 ${fixed(summary.gap, 1)} 分钟，关口 ${GATE.gapMinutes} 分钟：${verdict(summary)}。` +
+        `全知不如新手的局数：${summary.oracleWorse}。`,
+    );
+  }
+  const worse = CLAIRVOYANT_GHOSTS.flatMap((ghost) => {
+    const count = summary.clairvoyantWorse[ghost];
+    return count === undefined ? [] : [`${GHOST_NAMES[ghost]}${count} 局`];
+  });
+  if (worse.length > 0) lines.push('', `千里眼老手不如自己的基础策略的局数：${worse.join('，')}。`);
+  return lines;
 }
 
 /** 关口的总结论（文件开头第 4 条）。 */
 export interface GateVerdict {
-  /** 能下结论：GATE.tiers 的每一档都跑了，并且每档都是 GATE.seeds 个种子。 */
+  /** 能下结论：GATE.tiers 的每一档都跑了，每档都是 GATE.seeds 个种子，并且新手和全知都跑了。 */
   readonly complete: boolean;
   /** 过关：能下结论，并且每一档都过。 */
   readonly passed: boolean;
-  /** 跑了但没过的档，按跑的顺序。 */
+  /** 判了但没过的档，按跑的顺序。 */
   readonly failedTiers: readonly Tier[];
   /** 关口要、这次却没跑的档，按 GATE.tiers 的顺序。 */
   readonly missingTiers: readonly Tier[];
+  /** 跑了、却没跑新手或全知、判不了的档，按跑的顺序。 */
+  readonly unjudgedTiers: readonly Tier[];
 }
 
-/** 关口的总结论：三档都跑了、每档都是 GATE.seeds 个种子才下结论，三档都过才算过关。 */
+/** 关口的总结论：三档都跑了、每档都是 GATE.seeds 个种子、新手和全知都跑了才下结论，三档都过才算过关。 */
 export function judgeGate(summaries: readonly TierSummary[]): GateVerdict {
   const ran = new Set(summaries.map((summary) => summary.tier));
   const missingTiers = GATE.tiers.filter((tier) => !ran.has(tier));
-  const failedTiers = summaries.filter((summary) => !summary.passesGate).map((summary) => summary.tier);
-  const complete = missingTiers.length === 0 && summaries.every((summary) => summary.shifts === GATE.seeds);
-  return { complete, passed: complete && failedTiers.length === 0, failedTiers, missingTiers };
+  const unjudgedTiers = summaries.filter((summary) => summary.gap === null).map((summary) => summary.tier);
+  const failedTiers = summaries
+    .filter((summary) => summary.gap !== null && !summary.passesGate)
+    .map((summary) => summary.tier);
+  const complete =
+    missingTiers.length === 0 &&
+    unjudgedTiers.length === 0 &&
+    summaries.every((summary) => summary.shifts === GATE.seeds);
+  return { complete, passed: complete && failedTiers.length === 0, failedTiers, missingTiers, unjudgedTiers };
 }
 
 /** 关口一节：口径、每档过没过、总结论。 */
 function gateSection(summaries: readonly TierSummary[]): string[] {
-  const perTier = summaries.map((summary) => `${TIER_NAMES[summary.tier]} ${fixed(summary.gap, 1)} 分钟，${verdict(summary)}`);
+  const perTier = summaries.map((summary) =>
+    summary.gap === null
+      ? `${TIER_NAMES[summary.tier]}没判`
+      : `${TIER_NAMES[summary.tier]} ${fixed(summary.gap, 1)} 分钟，${verdict(summary)}`,
+  );
   return [
     '## 关口',
     '',
@@ -172,7 +267,11 @@ function conclusion(gate: GateVerdict, summaries: readonly TierSummary[]): strin
   if (gate.missingTiers.length > 0) lacking.push(`没跑${tierNames(gate.missingTiers)}`);
   const counts = [...new Set(summaries.map((summary) => summary.shifts))];
   if (counts.some((count) => count !== GATE.seeds)) lacking.push(`每档跑了 ${counts.join('、')} 个种子`);
-  const soFar = gate.failedTiers.length === 0 ? '跑的档都过了' : `没过的档：${tierNames(gate.failedTiers)}`;
+  if (gate.unjudgedTiers.length > 0) lacking.push('没跑新手或全知');
+  if (gate.unjudgedTiers.length === summaries.length) {
+    return `结论：这次不下结论。关口要三档各跑 ${GATE.seeds} 个种子、比新手和全知，这次${lacking.join('，')}。`;
+  }
+  const soFar = gate.failedTiers.length === 0 ? '判了的档都过了' : `没过的档：${tierNames(gate.failedTiers)}`;
   return `结论：这次不下结论。关口要三档各跑 ${GATE.seeds} 个种子，这次${lacking.join('，')}。按这次的数，${soFar}，只作参考。`;
 }
 
@@ -183,17 +282,43 @@ function tierNames(tiers: readonly Tier[]): string {
 /** 口径一节（文件开头第 1 到 3 条）。 */
 function definitions(summaries: readonly TierSummary[]): string[] {
   const targets = [...new Set(summaries.map((summary) => toClock(summary.targetFinish)))].join('、');
-  return [
+  const ran = new Set(summaries.flatMap((summary) => summary.ran));
+  // 只写印出来了的那几行：新手落后全知那一句要新手和全知都跑了，平均落后全知那一行要跑了全知和别的幽灵（tierSection）。
+  const judged = summaries.some((summary) => summary.gap !== null);
+  const behindRow = summaries.some((summary) => summary.ran.includes('oracle') && summary.ran.length > 1);
+  const compared = summaries.some((summary) => Object.keys(summary.clairvoyantWorse).length > 0);
+  const lines = [
     '## 口径',
     '',
     '- 成绩是 score 的等效下班时间：还车完成的时刻加全部罚时。分钟从 08:30 起算，钟点四舍五入到分钟。平均是这一档全部局的算术平均。',
     `- 不晚于 ${targets} 的比例：等效下班时间不晚于目标下班时间（params.shift.targetFinish）的局数占这一档局数的比例，恰好 ${targets} 也算。`,
     '- 标准差是等效下班时间的总体标准差（除以局数），说明同一个幽灵在不同种子之间成绩差多少，也就是运气幅度。',
-    '- 新手落后全知：每一局新手减全知的等效下班时间，取平均。',
+  ];
+  if (judged) {
+    lines.push('- 新手落后全知：每一局新手减全知的等效下班时间，取平均。平均落后全知那一行对每个幽灵也这样算。');
+  } else if (behindRow) {
+    lines.push('- 平均落后全知：每一局这个幽灵减全知的等效下班时间，取平均。');
+  }
+  lines.push(
     '- 错过的贵宾时限是晚于时限做完或者没做完的贵宾房间数；未完成的房间按 score 的口径，被 17:00 截断的算，' +
       '收工时已经摘牌却没做的请勿打扰房也算（不管知不知道摘牌）；步行是全班走路的分钟数。三项都是每班平均。',
-    '- 全知不如新手的局数：全知的等效下班时间比新手晚的局数。全知是束搜索的近似（src/policies/oracle.ts），不保证每一局都不比新手差。',
-  ];
+  );
+  if (judged) {
+    lines.push(
+      '- 全知不如新手的局数：全知的等效下班时间比新手晚的局数。全知是束搜索的近似（src/policies/oracle.ts），不保证每一局都不比新手差。',
+    );
+  }
+  if (ran.has('rulebook')) {
+    lines.push('- 手写规则：老手推演用的基础策略，只看 View（src/policies/rulebook.ts）。');
+  }
+  if (CLAIRVOYANT_GHOSTS.some((ghost) => ran.has(ghost))) {
+    lines.push(
+      '- 千里眼老手（src/sim/clairvoyant.ts，括号里是它的基础策略）：每一步把基础策略自己的动作和全部合法动作各推演到下班，' +
+        '推演看的是真实世界，挑等效下班时间最早的。它知道真相，只用于评测；它落后全知的分钟数约等于算力的价格。' +
+        (compared ? '千里眼老手不如自己的基础策略的局数照道理应该是 0。' : ''),
+    );
+  }
+  return lines;
 }
 
 function verdict(summary: TierSummary): string {
@@ -212,6 +337,13 @@ function statsOf(runs: readonly GhostShift[], targetFinish: Minute): GhostStats 
     unfinishedRooms: mean(runs.map((run) => run.unfinishedRooms)),
     walkedMinutes: mean(runs.map((run) => run.score.walkedMinutes)),
   };
+}
+
+/** list[index]，越界就抛错。 */
+function at<T>(list: readonly T[], index: number): T {
+  const value = list[index];
+  if (value === undefined) throw new Error(`report: 下标 ${index} 越界`);
+  return value;
 }
 
 /** 算术平均。values 不能是空的。 */
