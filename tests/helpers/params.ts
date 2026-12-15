@@ -1,6 +1,6 @@
 /**
  * 性质测试用的一套参数 ODD_PARAMS，以及确认它和三档确实都不同的 numbersUsedByRules、numbersUsedByScore、
- * numbersUsedByNovice、numbersUsedByOracle。
+ * numbersUsedByNovice、numbersUsedByOracle；手写规则另用一套 RULEBOOK_PARAMS 和 numbersUsedByRulebook（见它的说明）。
  *
  * ODD_PARAMS 的楼层和房号，以及 rules 用到的每项数值（见 numbersUsedByRules）、score 用到的每项数值
  * （见 numbersUsedByScore）、新手用到的每项数值（见 numbersUsedByNovice）、全知用到的每项数值
@@ -144,5 +144,73 @@ export function numbersUsedByOracle(params: Params): Record<string, number> {
     vipLate: params.penalties.vipLate,
     rushLate: params.penalties.rushLate,
     unfinished: params.penalties.unfinished,
+  };
+}
+
+/**
+ * 手写规则（src/policies/rulebook.ts）的测试用的一套参数：在 ODD_PARAMS 的基础上，把手写规则读的公开分布（每种续住线索
+ * 开工时客人在房里的概率和出门的时间窗，客人整体推迟和加成，退房的开工前、早、晚三段和延迟退房的时刻，请勿打扰的摘牌）
+ * 和它自己的两个数也换掉，numbersUsedByRulebook 列的每一项都和三档不同。ODD_PARAMS 本身沿用标准档的分布
+ * （tests/ui-outline.test.ts 要它们是同一个对象），所以另起一套。各项仍然自洽：退房四段的 share 加起来是 1，时间窗都是
+ * 非空的整数分钟区间，延迟退房和摘牌都在 ODD_PARAMS 的 17:00（480）以前；续住线索的 share 和脏乱分布沿用标准档。
+ */
+export const RULEBOOK_PARAMS: Params = {
+  ...ODD_PARAMS,
+  checkout: {
+    beforeStart: { share: 0.15 },
+    early: { share: 0.45, from: 10, to: 100 },
+    late: { share: 0.25, from: 100, to: 170 },
+    lateCheckout: { share: 0.15, at: 190 },
+  },
+  stayClues: {
+    business: { ...PARAMS.standard.stayClues.business, inRoomAtStart: 0.35, leaveFrom: 5, leaveTo: 70 },
+    tourist: { ...PARAMS.standard.stayClues.tourist, inRoomAtStart: 0.6, leaveFrom: 20, leaveTo: 140 },
+    family: { ...PARAMS.standard.stayClues.family, inRoomAtStart: 0.8, leaveFrom: 40, leaveTo: 200 },
+    longStay: { ...PARAMS.standard.stayClues.longStay, inRoomAtStart: 0.95, leaveFrom: 160, leaveTo: 250 },
+  },
+  guests: { leaveDelay: 10, inRoomBoost: 0.05 },
+  dnd: { liftChance: 0.6, liftFrom: 140, liftTo: 300 },
+  // 三档都是 1 和 0.5。
+  rulebook: { callNews: 0.8, maxRisk: 0.4 },
+};
+
+/**
+ * 手写规则（src/policies/rulebook.ts）直接读的每一项数值，用来确认 RULEBOOK_PARAMS 和三档都不同：它自己的两个数，
+ * 算概率用的公开分布，以及 17:00、14:30、电话的分钟数、布草车的容量、两种房间的布草和服务间所在的楼层。
+ * 服务间的门位三档都是 0，RULEBOOK_PARAMS 也是 0，不列。它判定合法动作时经由 legalActionsForView 读的数值见
+ * numbersUsedByRules，算步行分钟时 walkMinutes 读的两项也在那里。
+ */
+export function numbersUsedByRulebook(params: Params): Record<string, number> {
+  const { checkout, stayClues, guests, dnd } = params;
+  return {
+    callNews: params.rulebook.callNews,
+    maxRisk: params.rulebook.maxRisk,
+    ...Object.fromEntries(
+      (['business', 'tourist', 'family', 'longStay'] as const).flatMap((clue) => [
+        [`${clue}.inRoomAtStart`, stayClues[clue].inRoomAtStart],
+        [`${clue}.leaveFrom`, stayClues[clue].leaveFrom],
+        [`${clue}.leaveTo`, stayClues[clue].leaveTo],
+      ]),
+    ),
+    leaveDelay: guests.leaveDelay,
+    inRoomBoost: guests.inRoomBoost,
+    beforeStartShare: checkout.beforeStart.share,
+    earlyShare: checkout.early.share,
+    earlyFrom: checkout.early.from,
+    earlyTo: checkout.early.to,
+    lateShare: checkout.late.share,
+    lateFrom: checkout.late.from,
+    lateTo: checkout.late.to,
+    lateCheckoutAt: checkout.lateCheckout.at,
+    liftChance: dnd.liftChance,
+    liftFrom: dnd.liftFrom,
+    liftTo: dnd.liftTo,
+    hardStop: params.shift.hardStop,
+    breakLatest: params.shift.breakLatest,
+    callMinutes: params.callMinutes,
+    capacity: params.cart.capacity,
+    departureLinen: params.rooms.departure.linen,
+    stayoverLinen: params.rooms.stayover.linen,
+    servicePointFloor: params.layout.servicePoint.floor,
   };
 }

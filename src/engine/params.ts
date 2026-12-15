@@ -128,6 +128,14 @@ export interface Params {
    * 它决定全知有多强，所以和新手的休息时刻一样放在这里。三档共用一个对象。
    */
   oracle: { beamWidth: number };
+
+  /**
+   * 手写规则（src/policies/rulebook.ts）用的数值。它是老手推演用的基础策略，只看 View，和新手一样不是规则：
+   * 玩家和别的幽灵不受它约束。客人在不在、退房和摘牌的概率按上面公开的分布算，这里只放它自己的两个数。
+   * callNews：一通电话期望能问出的新消息（新标记已退的退房房和新得知摘牌的请勿打扰房，按间数算）不少于它，就先打电话，
+   * 要大于 0。maxRisk：到门口时客人还在房里的概率高于它的房间，别的房间能做时不去，在 0 到 1 之间。三档共用一个对象。
+   */
+  rulebook: { callNews: number; maxRisk: number };
 }
 
 const STANDARD: Params = {
@@ -215,6 +223,9 @@ const STANDARD: Params = {
 
   // 三档共用。
   oracle: { beamWidth: 24 },
+
+  // 三档共用。两个数在阶段 2 的评测工具里试过（docs/TASKS.md 阶段 2 的"评测工具"），换成相近的值，千里眼老手的成绩差不多。
+  rulebook: { callNews: 1, maxRisk: 0.5 },
 };
 
 /** 周四周五档：布草车减到 6 份。 */

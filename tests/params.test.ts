@@ -167,6 +167,15 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     expect(beamWidth).toBeGreaterThanOrEqual(1);
   });
 
+  it('手写规则的两个数：期望问出 1 间新消息就打电话（要大于 0），客人还在的概率高于 0.5 的房间先不去（在 0 到 1 之间）', () => {
+    const { callNews, maxRisk } = params.rulebook;
+    expect(callNews).toBe(1);
+    expect(callNews).toBeGreaterThan(0);
+    expect(maxRisk).toBe(0.5);
+    expect(maxRisk).toBeGreaterThanOrEqual(0);
+    expect(maxRisk).toBeLessThanOrEqual(1);
+  });
+
   it('最晚的强制休息也在 17:00 之前结束：按现有参数是 457（16:07）', () => {
     const { breakLatest, breakMinutes, hardStop } = params.shift;
     const service = params.layout.servicePoint;
@@ -220,6 +229,11 @@ describe('难度档之间的差别', () => {
     expect(PARAMS.weekend.oracle).toBe(PARAMS.standard.oracle);
   });
 
+  it('手写规则的数值三档相同：紧档和周末档共用标准档的那个对象', () => {
+    expect(PARAMS.tight.rulebook).toBe(PARAMS.standard.rulebook);
+    expect(PARAMS.weekend.rulebook).toBe(PARAMS.standard.rulebook);
+  });
+
   it('难度随星期递增', () => {
     expect([1, 2, 3].map(tierForWeekday)).toEqual(['standard', 'standard', 'standard']);
     expect([4, 5].map(tierForWeekday)).toEqual(['tight', 'tight']);
@@ -248,6 +262,7 @@ describe('PARAMS 深度冻结', () => {
       PARAMS.standard.events.rushRequest,
       PARAMS.weekend.novice,
       PARAMS.weekend.oracle,
+      PARAMS.weekend.rulebook,
     ];
     for (const sample of samples) expect(objects.has(sample)).toBe(true);
     expect([...objects].filter((object) => !Object.isFrozen(object))).toEqual([]);
