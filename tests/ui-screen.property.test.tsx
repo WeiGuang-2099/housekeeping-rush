@@ -166,7 +166,7 @@ const TITLE = /<g class="fp-room[^"]*" data-room="(\d+)"[^>]*><title>([\s\S]*?)<
 const DESCRIPTION = /<span class="ts-desc">([\s\S]*?)<\/span>/g;
 /** 做完的房间折成的一行：没有 open 的 details，第一组是 summary 里的，第二组是收在里面的。 */
 const FOLDED = /<details class="ts-more"><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/;
-/** 动作栏里上一个动作的结果：整句，和它是哪一句（data-result）。 */
+/** 动作栏里上一个动作的结果：整句，和它是哪一句（data-result，动效照它找这一句）。 */
 const RESULT = /<p class="ab-result" data-result="[^"]*">([\s\S]*?)<\/p>/g;
 const RESULT_KIND = /<p class="ab-result" data-result="([^"]*)">/g;
 

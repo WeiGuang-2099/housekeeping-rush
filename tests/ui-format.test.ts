@@ -472,7 +472,7 @@ describe('resultLines：在门口看到的摘牌跟在动作本身的结果后�
   });
 });
 
-describe('resultLines：每一句是哪一句（动作栏画成 data-result）', () => {
+describe('resultLines：每一句是哪一句（动作栏画成 data-result，动效照它找这一句）', () => {
   /** 每一句的 kind，按先后。 */
   const kindsOf = (view: View, params: Params): string[] => resultLines(view, params, t).map((line) => line.kind);
 

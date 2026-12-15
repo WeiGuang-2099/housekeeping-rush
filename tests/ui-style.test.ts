@@ -34,6 +34,11 @@
  *    .copy-link 不生成盒子（display: contents），提示锚在整行按钮下面、左右和这一行对齐（.st-actions 是定位的祖先）。
  *    "你的记录"最后一句和首页上次成绩下面的小字用 --quiet，首页上次成绩那一句用强调色，对 --sheet 都不低于 4.5:1（两处的
  *    底色都是 --sheet）；这几句都用 text-wrap: pretty，不让最后一个字单独占一行。
+ * 14. 动效（关口以后的第 4 批，2026-12-15）：样式表里不写过渡和动画（transition、animation 和它们的分项写法，@keyframes）。
+ *    动效都由 animate.ts 用 Web Animations 放：系统设了减少动态效果就不放，一点、一按键就跳到结束；写在样式表里的过渡这两样
+ *    都做不到。动效末尾一帧写明了值的几样（圆点的 transform、指针的 left、方块底色的 fill-opacity、状态图标、结果句和
+ *    "现在几点"标签的 opacity、休息那一段和结果句的 clip-path），样式表都不给动到的元素设，放完正好接上画出来的样子，
+ *    不会最后跳一下。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -579,5 +584,52 @@ describe('本机成绩和复制挑战', () => {
   it('"你的记录"的几句和首页上次成绩那一句不让最后一个字单独占一行（text-wrap: pretty）', () => {
     expect(topLevel('.st-record p', 'text-wrap')).toBe('pretty');
     expect(topLevel('.home-record-line', 'text-wrap')).toBe('pretty');
+  });
+});
+
+describe('动效不写在样式表里', () => {
+  /** 过渡和动画的属性：简写和分项写法，带不带浏览器前缀。 */
+  const MOVING = /^(?:-[a-z]+-)?(?:transition|animation)(?:-|$)/;
+
+  /**
+   * 动效末尾一帧写明了值的属性（motion.ts 的 WIPE、APPEAR、FILL 和圆点、指针的关键帧），和动到的元素：样式表给这些元素设了，
+   * 放完就会从末尾一帧跳到样式表的值。transform 一并查 CSS 的 translate、rotate、scale 这几个单独的属性。
+   */
+  const ENDS: readonly (readonly [RegExp, readonly string[]])[] = [
+    [/\.fp-you(?![\w-])/, ['transform', 'translate', 'rotate', 'scale']],
+    [/\.tl-now/, ['left', 'inset', 'inset-inline', 'inset-inline-start']],
+    [/\.tl-now-label/, ['opacity']],
+    [/\.fp-room(?![\w-])/, ['fill-opacity', 'opacity']],
+    [/\.fp-room-icon/, ['opacity']],
+    [/\.ab-result/, ['opacity', 'clip-path']],
+    [/\.tl-break/, ['clip-path']],
+  ];
+
+  it('没有过渡和动画的声明，也没有 @keyframes：放不放、跳不跳到结束都由 animate.ts 管', () => {
+    expect(RULES.filter((rule) => Object.keys(rule.declarations).some((name) => MOVING.test(name)))).toEqual([]);
+    expect(css).not.toMatch(/@(?:-[a-z]+-)?keyframes/);
+  });
+
+  it('动效末尾一帧写明了值的属性，样式表不给动到的元素设（放完不跳一下）', () => {
+    for (const [target, properties] of ENDS) {
+      const touched = RULES.filter((rule) => rule.selectors.some((selector) => target.test(selector)));
+      expect(touched.length, String(target)).toBeGreaterThan(0);
+      for (const rule of touched) {
+        for (const property of properties) expect(rule.declarations[property], `${rule.selectors.join(', ')} ${property}`).toBe(undefined);
+      }
+    }
+  });
+
+  it('自检：认得出过渡、动画（含分项和前缀）和设了这些属性的规则', () => {
+    const moving = ['transition', 'transition-duration', 'animation', 'animation-name', '-webkit-transition'];
+    for (const name of moving) expect(MOVING.test(name), name).toBe(true);
+    for (const name of ['transform', 'translate', 'clip-path', 'opacity', 'transition_x']) expect(MOVING.test(name), name).toBe(false);
+    const broken = rulesOf('.fp-room.is-done rect { fill-opacity: 0.6; }\n.tl-now-dot { left: 0; }\n.fp-you circle { scale: 2; }');
+    const hits = broken.filter((rule) =>
+      ENDS.some(([target, properties]) =>
+        rule.selectors.some((selector) => target.test(selector)) && properties.some((property) => rule.declarations[property] !== undefined),
+      ),
+    );
+    expect(hits).toHaveLength(3);
   });
 });

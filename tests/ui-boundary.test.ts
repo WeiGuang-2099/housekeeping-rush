@@ -34,6 +34,9 @@
  *    键盘的快捷键那一项加了 keyboard.ts（在 document 上听 keydown，KeyHost 的方法名也算；规则在纯函数 shortcuts.ts 里）：
  *    挂监听器的只有 address.ts 和它。结算加全知和事后看那一项（关口以后的第 2 批）加了 later.ts（afterPaint 等这一帧画完
  *    再跑事后看，默认的 host 是 window；requestAnimationFrame、setTimeout 这些方法名不在 BROWSER_GLOBALS 里，只查到 window）。
+ *    动效那一项（关口以后的第 4 批）加了 animate.ts（问系统设没设减少动态效果，动的时候在 document 上听 pointerdown、
+ *    keydown，一来就跳到结束；matchMedia、animate 这些方法名不在 BROWSER_GLOBALS 里）：挂监听器的现在是 address.ts、
+ *    animate.ts 和 keyboard.ts。
  *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
@@ -278,6 +281,9 @@ const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
   'keyboard.ts': ['document', 'addEventListener', 'removeEventListener'],
   // 结算加全知和事后看那一项加的：等这一帧画完再算事后看（later.ts 的 afterPaint，默认是 window）。
   'later.ts': ['window'],
+  // 动效那一项（关口以后的第 4 批）加的：问系统设没设减少动态效果，动的时候在 document 上听 pointerdown、keydown，一来就
+  // 跳到结束（animate.ts 的 playMotion，默认是 window；MotionHost 的属性名 document 和两个方法名也算）。
+  'animate.ts': ['window', 'document', 'addEventListener', 'removeEventListener'],
 };
 
 /** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
@@ -448,7 +454,7 @@ describe('引擎一律从对外入口导入', () => {
 describe('班次进行中界面只读 View', () => {
   const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(path));
 
-  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型，本机成绩；结算的数据不在里面', () => {
+  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型，本机成绩，动效的时间表和胶水；结算的数据不在里面', () => {
     const names = viewOnly.map(([path]) => fileName(path));
     expect(names).toEqual(
       expect.arrayContaining([
@@ -465,6 +471,8 @@ describe('班次进行中界面只读 View', () => {
         'route.ts',
         'FloorBase.tsx',
         'records.ts',
+        'motion.ts',
+        'animate.ts',
       ]),
     );
     expect(names).not.toContain('settlement.ts');
@@ -549,12 +557,12 @@ describe('浏览器的全局对象和系统时间只在胶水文件里', () => {
     expect(BROWSER_GLUE['address.ts']).toEqual(expect.arrayContaining(['window', 'crypto']));
   });
 
-  it('只有 address.ts 用 crypto；挂监听器的只有 address.ts 和 keyboard.ts；谁都不用 Math.random，也不读系统时间', () => {
+  it('只有 address.ts 用 crypto；挂监听器的只有 address.ts、animate.ts 和 keyboard.ts；谁都不用 Math.random，也不读系统时间', () => {
     const users = (name: string): string[] =>
       checked.filter(([, source]) => browserGlobalsIn(source).includes(name)).map(([path]) => fileName(path));
     expect(users('crypto')).toEqual(['address.ts']);
-    expect(users('addEventListener')).toEqual(['address.ts', 'keyboard.ts']);
-    expect(users('removeEventListener')).toEqual(['address.ts', 'keyboard.ts']);
+    expect(users('addEventListener')).toEqual(['address.ts', 'animate.ts', 'keyboard.ts']);
+    expect(users('removeEventListener')).toEqual(['address.ts', 'animate.ts', 'keyboard.ts']);
     for (const name of ['Math.random', 'Date', 'performance', 'self', 'onpopstate', 'onhashchange']) expect(users(name), name).toEqual([]);
   });
 });

@@ -122,7 +122,7 @@ export function openedText(view: View, t: UiText): string | null {
   return description === null ? null : t.preview.opened(room.id, description);
 }
 
-/** 动作栏里的一句结果：是哪一句（rooms.ts 的 ResultKind，动作栏画成 data-result）和它的文字。 */
+/** 动作栏里的一句结果：是哪一句（rooms.ts 的 ResultKind，动作栏画成 data-result，动效照它找这一句）和它的文字。 */
 export interface ResultLine {
   readonly kind: ResultKind;
   readonly text: string;

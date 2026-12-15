@@ -18,7 +18,7 @@
  * 哪种动作都可能顺带看到，这一句跟在动作本身的结果后面。做完一间贵宾房赶上了时限、做完了最后一间能做的房间，也各写一句
  * （比时限早几分钟；都做完了，现在收工的话几点还完车）：做完以后一句回应都没有，玩家不知道这一下做得好不好、接下来
  * 该收工了（2026-12-14 GPT 试玩反馈）。结果最多三句（format.ts 的 resultLines）。每一句带 data-result（是哪一句，
- * rooms.ts 的 resultKinds）。只看最后一条日志：
+ * rooms.ts 的 resultKinds），确认以后的动效（motion.ts）照它找到这一句，在它说的事发生的那一刻露出来。只看最后一条日志：
  * 选了动作时由预览替掉，取消预览以后又出现，做了下一个动作就没有了。不另外记状态，全由 View 推出。
  * 开门看到不写进预览：预览发生在确认之前，没开过门的房间还不知道描述；开过门又没做完的只有被 17:00 截断的，那时房间都不能点。
  *
@@ -164,7 +164,10 @@ function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
   return { results, note: results.length === 0 ? t.preview.hint : null };
 }
 
-/** 没选动作时预览位置上的几句：先写上一个动作的结果，再写说明。每句结果带 data-result（是哪一句）。 */
+/**
+ * 没选动作时预览位置上的几句：先写上一个动作的结果，再写说明。每句结果带 data-result（是哪一句），确认以后的动效照它找到
+ * 这一句，在那件事发生的时刻让它出现（motion.ts）。
+ */
 function Idle({ notes }: { readonly notes: IdleNotes }) {
   return (
     <>

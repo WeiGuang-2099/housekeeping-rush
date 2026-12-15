@@ -19,16 +19,24 @@
  * 开新的一班（View 的日志是空的）时，焦点放在页头的游戏名上（h1 的 tabIndex 为 -1）：结算页的"再玩这一局""换一局"、
  * 浏览器前进后退换到另一班以后，按下去的按钮已经卸载，焦点不掉到 body 上，读屏软件从页头读起。打开页面时也一样。
  * 只在"是不是刚开的一班"变了时放一次，做了第一个动作以后不再动焦点。
+ *
+ * 动效（docs/DESIGN.md 美术方向的"动效"，关口以后的第 4 批）：确认了一个动作，日志正好多了一条（motion.ts 的 stepAfter，
+ * 和上一次画的时候看到的最后一条比），就在 layout effect 里放这一步的动画（motion.ts 排时间，animate.ts 放），在画到屏幕上
+ * 以前开始，第一帧就是这一步开始的样子，不先闪一下结束的样子。打开页面、回到班次、选预览、取消、换到另一班都不放。
+ * effect 的清理把上一步的动画放到结束：下一步确认了、换了一班、离开主界面时不留到下一步。动画只动画面，班次的状态和
+ * 能点什么都在确认那一刻就是新的。
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useText } from '../content';
-import type { Action } from '../engine';
+import type { Action, LogEntry } from '../engine';
 import { ActionBar } from './ActionBar';
+import { playMotion } from './animate';
 import { Cart } from './Cart';
 import { CopyLink } from './CopyLink';
 import { FloorPlan } from './FloorPlan';
 import { Guide } from './Guide';
+import { motionTracks, stepAfter } from './motion';
 import { previewAction } from './preview';
 import type { ScreenData } from './shift';
 import { TaskSheet } from './TaskSheet';
@@ -65,8 +73,18 @@ export function ShiftScreen({
   useEffect(() => {
     if (fresh) headingRef.current?.focus();
   }, [fresh]);
+  // 确认了一个动作就放这一步的动效；清理时把它放到结束（见文件开头）。
+  const rootRef = useRef<HTMLElement>(null);
+  const seenRef = useRef<LogEntry | null>(view.log[view.log.length - 1] ?? null);
+  useLayoutEffect(() => {
+    const seen = seenRef.current;
+    seenRef.current = view.log[view.log.length - 1] ?? null;
+    const root = rootRef.current;
+    if (root === null || stepAfter(view, seen) === null) return undefined;
+    return playMotion(root, motionTracks(view, params));
+  }, [view, params]);
   return (
-    <main className="shift">
+    <main className="shift" ref={rootRef}>
       <header className="shift-header">
         <h1 tabIndex={-1} ref={headingRef}>
           {t.title}
