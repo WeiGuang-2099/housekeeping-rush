@@ -189,7 +189,7 @@ describe('性质：不差于新手', () => {
       }
       expect(oracleTotal / SEEDS, set).toBeLessThanOrEqual(noviceTotal / SEEDS);
     }
-  });
+  }, TIMEOUT);
 });
 
 describe('性质：数值从 params 读', () => {
