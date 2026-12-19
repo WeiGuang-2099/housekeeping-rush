@@ -16,6 +16,7 @@ import { recall } from '../src/engine/recall';
 import {
   apply,
   eventKeyOf,
+  eventPrompt,
   illegalReasonForView,
   initial,
   legalActions,
@@ -612,6 +613,44 @@ describe('按规矩回应：properResponse 和幽灵', () => {
     expect(clairvoyantCandidates(world, state, novice).map((candidate) => candidate.action)).toEqual([act.respond('register')]);
     const next = play(world, state, act.respond('register'));
     expect(clairvoyantCandidates(world, next, rulebook).map((candidate) => candidate.action)).toEqual([act.respond('refuse')]);
+  });
+});
+
+describe('eventPrompt', () => {
+  it('弹出的样子：失物按贵不贵重给登记的分钟数，冒充者在做完的那间房弹出；每次新建对象', () => {
+    const params = PARAMS.standard;
+    const lost = { type: 'lostProperty', room: 1204, valuable: true } as const;
+    expect(eventPrompt(lost, 35, 1204, params)).toStrictEqual({
+      key: 'lostProperty:1204',
+      type: 'lostProperty',
+      at: 35,
+      room: 1204,
+      valuable: true,
+      options: [
+        { id: 'register', minutes: params.events.lostProperty.valuableMinutes, violation: false, endsShift: false },
+        { id: 'ignore', minutes: 0, violation: true, endsShift: false },
+      ],
+    });
+    expect(eventPrompt({ ...lost, valuable: false }, 35, 1204, params).options[0]?.minutes).toBe(
+      params.events.lostProperty.minutes,
+    );
+    expect(eventPrompt({ type: 'impostor', at: 30 }, 35, 1201, params)).toStrictEqual({
+      key: 'impostor',
+      type: 'impostor',
+      at: 35,
+      room: 1201,
+      options: [
+        { id: 'refuse', minutes: params.events.impostor.minutes, violation: false, endsShift: false },
+        { id: 'open', minutes: 0, violation: true, endsShift: true },
+      ],
+    });
+    expect(eventPrompt(lost, 35, 1204, params)).not.toBe(eventPrompt(lost, 35, 1204, params));
+  });
+
+  it('失物的房号和做完的房间对不上时抛错，不悄悄弹出标识对不上的失物', () => {
+    expect(errorOf(() => eventPrompt({ type: 'lostProperty', room: 1204, valuable: false }, 35, 1203, PARAMS.standard))).toMatch(
+      '失物掷在 1204，不是做完的 1203',
+    );
   });
 });
 

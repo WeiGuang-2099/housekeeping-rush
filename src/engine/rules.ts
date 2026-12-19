@@ -816,9 +816,8 @@ function extraTowels(timeline: Timeline, door: Place, at: Minute): Minute {
 
 /**
  * 做完一间房时的事件，从打扫做完的那一刻起按这个顺序：维修（报修，花 minutes 分钟）；失物（弹出）；
- * 冒充者（掷好的时刻不晚于做完的那一刻、还没发生过，弹出）。弹出的排在待回应事件的后面，at 是弹出的时刻（报修以后）。
- * 失物的两个选项：登记（贵重物品要多打一通电话，花 valuableMinutes），不处理（0 分钟，违规）。
- * 冒充者的两个选项：拒绝，请对方用自己的房卡（花 minutes），帮忙开门（0 分钟，违规，判负）。
+ * 冒充者（掷好的时刻不晚于做完的那一刻、还没发生过，弹出）。弹出的排在待回应事件的后面，at 是弹出的时刻（报修以后），
+ * 弹出的样子见 eventPrompt。
  */
 function roomDoneEvents(timeline: Timeline, room: RoomId): void {
   const { params } = timeline.world;
@@ -831,34 +830,57 @@ function roomDoneEvents(timeline: Timeline, room: RoomId): void {
   const lost = pendingEvent(timeline, 'lostProperty', `lostProperty:${room}`);
   if (lost !== undefined) {
     const at = timeline.minute;
-    const { minutes, valuableMinutes } = params.events.lostProperty;
     fire(timeline, { type: 'lostProperty', at, room, valuable: lost.valuable });
-    timeline.prompts.push({
-      key: `lostProperty:${room}`,
-      type: 'lostProperty',
-      at,
-      room,
-      valuable: lost.valuable,
-      options: [
-        { id: 'register', minutes: lost.valuable ? valuableMinutes : minutes, violation: false, endsShift: false },
-        { id: 'ignore', minutes: 0, violation: true, endsShift: false },
-      ],
-    });
+    timeline.prompts.push(eventPrompt(lost, at, room, params));
   }
   const impostor = pendingEvent(timeline, 'impostor', 'impostor');
   if (impostor !== undefined && impostor.at <= doneAt) {
     const at = timeline.minute;
     fire(timeline, { type: 'impostor', at, room });
-    timeline.prompts.push({
-      key: 'impostor',
-      type: 'impostor',
-      at,
-      room,
-      options: [
-        { id: 'refuse', minutes: params.events.impostor.minutes, violation: false, endsShift: false },
-        { id: 'open', minutes: 0, violation: true, endsShift: true },
-      ],
-    });
+    timeline.prompts.push(eventPrompt(impostor, at, room, params));
+  }
+}
+
+/**
+ * 弹出的事件长什么样：失物和冒充者在 at 这一刻、做完 room 时弹出，带上各自的选项（编号、分钟数、违不违规、判不判负）。
+ * 选项只在这里写一份：弹出时（roomDoneEvents）用它，全知拼计划里的回应也用它（src/policies/oracle.ts）。
+ * 失物的两个选项：登记（贵重物品要多打一通电话，花 valuableMinutes），不处理（0 分钟，违规）。
+ * 冒充者的两个选项：拒绝，请对方用自己的房卡（花 minutes），帮忙开门（0 分钟，违规，判负）。
+ * 失物的 room 要是掷好的那间房，不是就抛错（不悄悄弹出一个标识对不上的失物）。每次返回新建的对象。
+ */
+export function eventPrompt(
+  event: Extract<ScheduledEvent, { type: 'lostProperty' | 'impostor' }>,
+  at: Minute,
+  room: RoomId,
+  params: Params,
+): EventPrompt {
+  switch (event.type) {
+    case 'lostProperty': {
+      if (event.room !== room) throw new Error(`rules: 失物掷在 ${event.room}，不是做完的 ${room}`);
+      const { minutes, valuableMinutes } = params.events.lostProperty;
+      return {
+        key: `lostProperty:${room}`,
+        type: 'lostProperty',
+        at,
+        room,
+        valuable: event.valuable,
+        options: [
+          { id: 'register', minutes: event.valuable ? valuableMinutes : minutes, violation: false, endsShift: false },
+          { id: 'ignore', minutes: 0, violation: true, endsShift: false },
+        ],
+      };
+    }
+    case 'impostor':
+      return {
+        key: 'impostor',
+        type: 'impostor',
+        at,
+        room,
+        options: [
+          { id: 'refuse', minutes: params.events.impostor.minutes, violation: false, endsShift: false },
+          { id: 'open', minutes: 0, violation: true, endsShift: true },
+        ],
+      };
   }
 }
 
