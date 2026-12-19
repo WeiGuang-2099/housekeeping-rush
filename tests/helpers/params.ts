@@ -178,12 +178,25 @@ export function numbersUsedByNovice(params: Params): Record<string, number> {
 }
 
 /**
- * 全知（src/policies/oracle.ts）直接读的每一项数值，用来确认 ODD_PARAMS 和三档都不同：束宽，以及它的模型照规则推演、
- * 照 score 计分时读的数值。它经由 cleanMinutes、walkMinutes、walkPath 读的数值（基础打扫时间、脏乱系数、楼层）见
+ * 全知（src/policies/oracle.ts）直接读的每一项数值，用来确认 ODD_PARAMS 和三档都不同：束宽，以及它的模型照规则推演
+ * （含事件的分钟数和份数）、照 score 计分时读的数值。失物、冒充者的回应分钟数是经由 rules 的 eventPrompt 读的，
+ * 也列在这里。它经由 cleanMinutes、walkMinutes、walkPath 读的数值（基础打扫时间、脏乱系数、楼层）见
  * numbersUsedByRules；新手的走法也是它的候选，新手读的见 numbersUsedByNovice。
  */
 export function numbersUsedByOracle(params: Params): Record<string, number> {
+  const ev = params.events;
   return {
+    // 全知的模型照 rules 推演事件（src/policies/oracle.ts 开头第 8 条），读的事件数值和 rules 的一样。
+    showerNoiseMinutes: ev.showerNoise.minutes,
+    showerNoiseRetryAfter: ev.showerNoise.retryAfter,
+    guestReturnsComeBackAfter: ev.guestReturns.comeBackAfter,
+    rushMinutesAllowed: ev.rushRequest.minutesAllowed,
+    extraTowelsMinutes: ev.extraTowels.minutes,
+    extraTowelsLinen: ev.extraTowels.linen,
+    maintenanceMinutes: ev.maintenance.minutes,
+    lostPropertyMinutes: ev.lostProperty.minutes,
+    lostPropertyValuableMinutes: ev.lostProperty.valuableMinutes,
+    impostorMinutes: ev.impostor.minutes,
     beamWidth: params.oracle.beamWidth,
     hardStop: params.shift.hardStop,
     breakEarliest: params.shift.breakEarliest,
