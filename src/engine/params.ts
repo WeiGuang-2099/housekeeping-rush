@@ -99,14 +99,22 @@ export interface Params {
   /** 贵宾时限。有几个时限，就有几间退房房被标为贵宾房。 */
   vipDeadlines: Minute[];
 
+  /**
+   * 事件（docs/DESIGN.md 的"事件"），generate 开工时掷好。chancePerStayover 对续住房和请勿打扰房都算；
+   * 时段 [from, to) 左闭右开，在里面等概率掷一个整数分钟。
+   * showerNoise：听到淋浴声花 minutes 分钟，听到的时刻加 retryAfter 分钟以后才能再来。
+   * guestReturns：说请继续的概率是 continueChance；说请稍后再来时，那一刻加 comeBackAfter 分钟以后才能再来。
+   * rushRequest：时限是催的时刻加 minutesAllowed。extraTowels：花 minutes 分钟，给 linen 份（车里不够就给剩下的）。
+   * lostProperty：登记花 minutes 分钟，贵重物品（占 valuableShare）花 valuableMinutes 分钟。impostor：拒绝花 minutes 分钟。
+   */
   events: {
-    showerNoise: { chancePerStayover: number; retryAfter: Minute };
+    showerNoise: { chancePerStayover: number; minutes: Minute; retryAfter: Minute };
     guestReturns: { chancePerStayover: number; continueChance: number; comeBackAfter: Minute };
     rushRequest: { chancePerShift: number; from: Minute; to: Minute; minutesAllowed: Minute };
-    extraTowels: { chancePerShift: number; minutes: Minute; linen: number };
+    extraTowels: { chancePerShift: number; from: Minute; to: Minute; minutes: Minute; linen: number };
     maintenance: { chancePerRoom: number; minutes: Minute };
     lostProperty: { chancePerDeparture: number; minutes: Minute; valuableShare: number; valuableMinutes: Minute };
-    impostor: { chancePerShift: number; minutes: Minute };
+    impostor: { chancePerShift: number; from: Minute; to: Minute; minutes: Minute };
   };
 
   /** 罚时，单位分钟。 */
@@ -205,13 +213,14 @@ const STANDARD: Params = {
 
   // 事件没有进过原型试算。标了"待调"的数值设计文档里没有定，是占位的初始值。
   events: {
-    showerNoise: { chancePerStayover: 0.05, retryAfter: 20 },
+    showerNoise: { chancePerStayover: 0.05, minutes: 1, retryAfter: 20 },
     guestReturns: { chancePerStayover: 0.05 /* 待调 */, continueChance: 0.5 /* 待调 */, comeBackAfter: 30 },
     rushRequest: { chancePerShift: 0.7 /* 待调 */, from: 150, to: 300, minutesAllowed: 45 },
-    extraTowels: { chancePerShift: 0.5 /* 待调 */, minutes: 2, linen: 1 },
+    // 加送毛巾和冒充者的时段都是 09:00 到 16:00（2026-12-15 定的初值）。
+    extraTowels: { chancePerShift: 0.5 /* 待调 */, from: 30, to: 450, minutes: 2, linen: 1 },
     maintenance: { chancePerRoom: 0.05, minutes: 2 },
     lostProperty: { chancePerDeparture: 0.15, minutes: 3, valuableShare: 0.3 /* 待调 */, valuableMinutes: 5 },
-    impostor: { chancePerShift: 1 / 3, minutes: 1 },
+    impostor: { chancePerShift: 1 / 3, from: 30, to: 450, minutes: 1 },
   },
 
   penalties: { vipLate: 30, rushLate: 20, unfinished: 45 },

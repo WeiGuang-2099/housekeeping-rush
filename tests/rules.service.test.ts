@@ -50,6 +50,7 @@ describe('service：已标记的退房房', () => {
       outcome: { type: 'cleaned', room: 1207, minutes: total },
       walk: 4,
       noticedLifted: [],
+      events: [],
     });
     expect(state.minute).toBe(end);
     expect(state.place).toEqual({ floor: 12, door: 4 });
@@ -99,6 +100,7 @@ describe('service：客人还在房内', () => {
       outcome: { type: 'knockRefused', room: 1201, comeBackAt: comeBack },
       walk: 1,
       noticedLifted: [],
+      events: [],
     });
     expect(state.minute).toBe(2);
     expect(state.place).toEqual({ floor: 12, door: 1 });
@@ -133,6 +135,7 @@ describe('service：客人还在房内', () => {
       outcome: { type: 'knockRefused', room: 1203, comeBackAt: 210 },
       walk: 2,
       noticedLifted: [],
+      events: [],
     });
     expect(state.cart).toBe(8);
     expect(progress(state, 1203)).toStrictEqual({ ...freshProgress(1203), knownAvailableFrom: 210, dndLiftKnown: true });
@@ -166,6 +169,7 @@ describe('service：客人不在房内', () => {
       outcome: { type: 'cleaned', room: 1201, minutes: 15 },
       walk: 1,
       noticedLifted: [],
+      events: [],
     });
     expect(state.cart).toBe(7);
     expect(progress(state, 1201)).toStrictEqual({ ...freshProgress(1201), doneAt: 60, workDone: 15, messRevealed: true });
@@ -440,6 +444,7 @@ describe('停留', () => {
       outcome: { type: 'waited', minutes: 1 },
       walk: 0,
       noticedLifted: [1204],
+      events: [],
     });
     expect(progress(state, 1204).dndLiftKnown).toBe(true);
   });
@@ -456,6 +461,7 @@ describe('停留', () => {
       end: 153,
       outcome: { type: 'knockRefused', room: 1203, comeBackAt: 210 },
       noticedLifted: [1204],
+      events: [],
     });
   });
 });
@@ -522,6 +528,7 @@ describe('电话和路过', () => {
       outcome: { type: 'called', newlyDeparted: [], newlyLifted: [1204] },
       walk: 0,
       noticedLifted: [],
+      events: [],
     });
     expect(progress(state, 1204).dndLiftKnown).toBe(true);
     expect(state.log.some((entry) => entry.noticedLifted.includes(1204))).toBe(false);

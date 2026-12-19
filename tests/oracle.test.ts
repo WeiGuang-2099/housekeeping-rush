@@ -394,21 +394,26 @@ describe('全知：14:30、17:00 和班次结束', () => {
     expect(last(replay(world, state, plan).final).outcome).toStrictEqual({ type: 'finished' });
   });
 
-  it('班次结束以后、或者带着待回应的事件时调用，抛出中文报错', () => {
+  it('班次结束以后调用，抛出中文报错', () => {
     const world = controlledWorld({});
     const ended = play(world, waitUntil(world, play(world, waitUntil(world, initial(world), 360), act.break()), 510), act.finish());
     expect(ended.ended).toBe('hardStop');
     expect(errorOf(() => decide(world, ended))).toMatch('班次已经结束');
-    // 阶段 0 推不出带着待回应事件的状态，手工拼一个（和 observe 的测试一样）。
-    const prompted: State = {
-      ...initial(world),
-      prompt: {
-        eventIndex: 0,
-        event: { type: 'extraTowels', at: 10 },
-        options: [{ id: 'deliver', minutes: 2, violation: false, endsShift: false }],
-      },
-    };
-    expect(errorOf(() => decide(world, prompted))).toMatch(CHINESE);
+    expect(errorOf(() => decide(world, ended))).toMatch(CHINESE);
+  });
+
+  it('有待回应的事件时先按规矩回应（选第一个既不违规也不判负的），计划从回应接着做到收工，照做的成绩和计划的相同', () => {
+    // 1201 是开工前已退的退房房，掷好了贵重的失物，做完时弹出：登记（打主管电话，共 5 分钟）或者不处理（违规）。
+    const world = controlledWorld({ 1201: departure() }, { events: [{ type: 'lostProperty', room: 1201, valuable: true }] });
+    const prompted = play(world, initial(world), act.call(), act.service(1201));
+    expect(prompted.prompts.map((prompt) => prompt.type)).toEqual(['lostProperty']);
+    expect(decide(world, prompted)).toEqual(act.respond('register'));
+    const plan = planOf(world, prompted);
+    expect(plan.actions[0]).toEqual(act.respond('register'));
+    // 失物已经发生，剩下的一班没有事件，模型照规则推演，照做的成绩和计划给出的相同。
+    const { final } = replay(world, prompted, plan);
+    expect(final.violation).toBe(false);
+    expect(score(world, final).equivalentFinish).toBe(plan.equivalentFinish);
   });
 
   it('state 和 world 的房间对不上时抛出中文报错', () => {

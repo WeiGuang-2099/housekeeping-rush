@@ -32,6 +32,7 @@ describe('call', () => {
       outcome: { type: 'called', newlyDeparted: [1201], newlyLifted: [] },
       walk: 0,
       noticedLifted: [],
+      events: [],
     });
     expect(state.minute).toBe(52);
     expect(state.place).toEqual({ floor: 12, door: 3 });

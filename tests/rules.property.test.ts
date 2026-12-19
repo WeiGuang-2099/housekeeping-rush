@@ -31,9 +31,9 @@ import {
 } from './helpers/play';
 
 /** State 恰好有这十个字段（按字母排序）。不加累计步行之类的字段：步行分钟只记在每条日志的 walk 里。 */
-const STATE_KEYS = ['breakTaken', 'cart', 'ended', 'firedEvents', 'log', 'minute', 'place', 'prompt', 'rooms', 'violation'];
-/** 每条日志恰好有这八个字段（按字母排序）。 */
-const LOG_ENTRY_KEYS = ['action', 'end', 'from', 'noticedLifted', 'outcome', 'start', 'to', 'walk'];
+const STATE_KEYS = ['breakTaken', 'cart', 'ended', 'fired', 'log', 'minute', 'place', 'prompts', 'rooms', 'violation'];
+/** 每条日志恰好有这九个字段（按字母排序）。 */
+const LOG_ENTRY_KEYS = ['action', 'end', 'events', 'from', 'noticedLifted', 'outcome', 'start', 'to', 'walk'];
 
 function samePlace(a: Place, b: Place): boolean {
   return a.floor === b.floor && a.door === b.door;
@@ -204,7 +204,8 @@ function expectEntryFollowsRules(world: World, before: State, after: State, entr
       expect(after.cart).toBe(before.cart);
       break;
     case 'respond':
-      throw new Error('阶段 0 没有事件，不该出现 respond');
+      // 这里的世界由 generate 生成，现在还没有事件（掷事件的规则另有 tests/events.test.ts 和 tests/events.property.test.ts）。
+      throw new Error('这里的世界没有事件，不该出现 respond');
   }
 
   if (action.type !== 'finish') expect(after.ended).toBeNull();
@@ -237,9 +238,10 @@ function expectEntryFollowsRules(world: World, before: State, after: State, entr
 function expectedLegalActions(world: World, state: State): Action[] {
   const { params } = world;
   const { hardStop, breakEarliest, breakLatest } = params.shift;
-  // 优先级：班次结束；待回应的事件（阶段 0 没有）；17:00 起只能还车；14:30 起还没休息只能休息。
+  // 优先级：班次结束；待回应的事件（只能回应排在第一个的，按选项的顺序）；17:00 起只能还车；14:30 起还没休息只能休息。
   if (state.ended !== null) return [];
-  if (state.prompt !== null) throw new Error('阶段 0 不该有待回应的事件');
+  const [prompt] = state.prompts;
+  if (prompt !== undefined) return prompt.options.map((option): Action => ({ type: 'respond', option: option.id }));
   if (state.minute >= hardStop) return [{ type: 'finish' }];
   if (!state.breakTaken && state.minute >= breakLatest) return [{ type: 'break' }];
 

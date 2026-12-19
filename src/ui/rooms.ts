@@ -369,6 +369,10 @@ function outcomeKind(view: View): ResultKind | null {
     case 'finished':
     case undefined:
       return null;
+    // 到了门口没进去（淋浴声，加送毛巾以后来不及敲门或者布草不够）：事件进界面时再写一句（docs/TASKS.md 阶段 2），
+    // 实际的班次现在没有事件。
+    case 'turnedBack':
+      return null;
   }
 }
 

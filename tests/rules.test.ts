@@ -54,8 +54,8 @@ describe('initial', () => {
         cart: capacity[tier],
         breakTaken: false,
         rooms: world.rooms.map((room) => freshProgress(room.id)),
-        prompt: null,
-        firedEvents: [],
+        prompts: [],
+        fired: [],
         violation: false,
         ended: null,
         log: [],
@@ -352,7 +352,7 @@ describe('legalActions：列表的顺序和内容', () => {
   });
 
   it('respond 永远不在列表里，apply 收到 respond 时抛错', () => {
-    // 阶段 0 没有事件，prompt 恒为 null。沿途几个状态都检查一遍。
+    // 这个世界没有事件，不会弹出要回应的事件。沿途几个状态都检查一遍。
     const world = controlledWorld({ 1201: stayover(), 1203: departure(), 1205: stayover({ clue: 'tourist', availableFrom: 100 }) });
     const states: State[] = [initial(world)];
     const steps = [act.call(), act.service(1203), act.service(1205), act.service(1201), act.restock()];
@@ -362,7 +362,7 @@ describe('legalActions：列表的顺序和内容', () => {
       states.push(apply(world, previous, action));
     }
     for (const state of states) {
-      expect(state.prompt).toBeNull();
+      expect(state.prompts).toEqual([]);
       expect(legalActions(world, state).some((action) => action.type === 'respond')).toBe(false);
       expectIllegal(world, state, act.respond('continue'));
       expectIllegal(world, state, act.respond(''));
@@ -598,8 +598,7 @@ describe('日志里的动作', () => {
   // toStrictEqual 不比较键的顺序（{ a: 1, b: 2 } 和 { b: 2, a: 1 } 判为相等），要证明顺序的地方都比 Object.keys 或 JSON.stringify。
 
   /**
-   * 日志里每种动作的键，按这个顺序。respond 阶段 0 走不到：prompt 恒为 null，apply 收到 respond 就抛错
-   * （见"respond 永远不在列表里"那个用例），日志里不会出现，所以这里不列。
+   * 日志里每种动作的键，按这个顺序。respond 要有待回应的事件，这里的世界没有事件，不列（回应的日志见 tests/events.test.ts）。
    */
   const LOGGED_KEYS: Record<Exclude<Action['type'], 'respond'>, readonly string[]> = {
     service: ['type', 'room'],

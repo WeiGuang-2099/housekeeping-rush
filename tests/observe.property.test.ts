@@ -80,7 +80,7 @@ function expectSameViews(world: World, picks: readonly number[], prefixLength: n
  * 违规、班次怎么结束的）和日志取 state；每间房的房号、位置、房型、线索、延迟退房、贵宾时限取 world.rooms，
  * 催房时限、完成时刻、已做分钟、已退标记、回来时间取 state.rooms，是否得知摘牌取 dndLiftKnown；
  * 开过门（messRevealed）的房间才有脏乱档位和描述编号，取 world.rooms 的真值，没开过门的两者都是 null。
- * 阶段 0 的 prompt 恒为 null。
+ * 待回应的事件和已发生事件的标识取 state（都是玩家已经知道的）。
  */
 function expectedView(world: World, state: State): View {
   return {
@@ -107,7 +107,8 @@ function expectedView(world: World, state: State): View {
         descriptionId: progress.messRevealed ? truth.descriptionId : null,
       };
     }),
-    prompt: null,
+    prompts: state.prompts,
+    fired: state.fired,
     violation: state.violation,
     ended: state.ended,
     log: state.log,

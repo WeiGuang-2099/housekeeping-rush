@@ -114,6 +114,7 @@ function restedView(world: World, from: Minute, to: Minute): View {
     outcome: { type: 'breakTaken' },
     walk: 0,
     noticedLifted: [],
+    events: [],
   };
   return { ...view, minute: to, breakTaken: true, log: [entry] };
 }

@@ -19,10 +19,10 @@
  * 3. 不加记号的：
  *    - 打电话：电话不走路，它的价值在什么时候打，平面图上画不出时刻，画上去又和等待的圆点叠在一起，留给阶段 2 的回放。
  *    - 补货、休息、还车：总在服务间，走回服务间的几段就是线的一部分，回了几趟在线上看得出来；还车是线的终点。
- *    - 回应事件（阶段 2）：到时和下一条的步行检查一起重新定。
+ *    - 回应事件：不走路，不加记号。
  * 4. 日志要首尾相接：每一条的 from 是上一条的 to（第一条的 from 就是开工的位置），步行分钟等于 walkPath 终点的 offset。
- *    对不上就抛错，不画一条悄悄出错的线。阶段 0、1 的规则里两者总是对得上；阶段 2 的事件在动作中途弹出时这里会抛错，
- *    提醒重新核对（同 recall.ts 开头第 6 条）。
+ *    对不上就抛错，不画一条悄悄出错的线。有事件的日志条目（加送毛巾在步行途中停下、到了门口没进去等）怎么画，
+ *    要到事件进界面时再定（docs/TASKS.md 阶段 2）；在那以前遇到就抛错，实际的班次现在没有事件。
  * 5. 画法（routeDrawing）：两条线（你和对手）画在同一张平面图上，重叠的地方错开：走廊上一上一下（LANE_DY，相隔 8），
  *    电梯旁乘电梯的竖线一左一右（LIFT_DX，相隔 10），进房间的竖线、结和叉一左一右（SPUR_DX，相隔 24；结的半径是 8，
  *    两个结碰不到）。新手和全知两条对手的线不同时画（shownSides），所以全知的车道、电梯旁、进房间的偏移和新手的一样。
@@ -91,6 +91,9 @@ export function routeOf(log: readonly LogEntry[], params: Params): Route {
     const path = walkPath(entry.from, entry.to, params);
     if (path[path.length - 1]?.offset !== entry.walk) {
       throw new Error(`轨迹：第 ${index} 条日志的步行分钟和 walkPath 对不上`);
+    }
+    if (entry.events.length > 0 || entry.outcome.type === 'turnedBack') {
+      throw new Error(`轨迹：第 ${index} 条日志里有事件，轨迹图要到事件进界面时再定怎么画`);
     }
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1];

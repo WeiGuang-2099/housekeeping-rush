@@ -177,6 +177,18 @@ describe('routeOf', () => {
     expect(errorOf(() => routeOf(longer, world.params))).toBe('轨迹：第 0 条日志的步行分钟和 walkPath 对不上');
   });
 
+  it('有事件的日志条目抛错（轨迹图要到事件进界面时再定怎么画）：带着事件记录的，到了门口没进去的', () => {
+    const towels = controlledWorld({ 1204: stayover() }, { events: [{ type: 'extraTowels', at: 0 }] });
+    const withTowels = play(towels, initial(towels), act.service(1204)).log;
+    expect(errorOf(() => routeOf(withTowels, towels.params))).toBe('轨迹：第 0 条日志里有事件，轨迹图要到事件进界面时再定怎么画');
+    const shower = controlledWorld({ 1204: stayover() }, { events: [{ type: 'showerNoise', room: 1204 }] });
+    const turnedBack = play(shower, initial(shower), act.restock(), act.service(1204)).log;
+    expect(errorOf(() => routeOf(turnedBack, shower.params))).toBe('轨迹：第 1 条日志里有事件，轨迹图要到事件进界面时再定怎么画');
+    // 对照：同样的走法，世界里没有事件时照常画。
+    const quiet = controlledWorld({ 1204: stayover() });
+    expect(() => routeOf(play(quiet, initial(quiet), act.restock(), act.service(1204)).log, quiet.params)).not.toThrow();
+  });
+
   it('纯函数：深度冻结的日志照样算，每次返回新对象，不和日志共用对象', () => {
     const { world, state } = refusedGame();
     const log = deepFreeze([...state.log]);

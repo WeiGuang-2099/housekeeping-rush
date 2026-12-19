@@ -14,7 +14,7 @@
  * 3. 不泄露：前缀结束后用 hideDifferently 造只差玩家还不知道的隐藏信息、种子也不同的第二个世界，在它上面逐步重放同一前缀、
  *    核对状态；前缀的每一步，每个探测动作在两个世界里的原因（编号和数据）完全相同。
  * 4. 自检（fc.sample 配固定种子）：三档和 ODD_PARAMS 各自的随机轨迹里，探测走到了按 View 能给出的 19 个编号
- *    （mustRespond 和 noSuchOption 要有待回应的事件，阶段 0 的 View 没有，见单元测试）。
+ *    （mustRespond 和 noSuchOption 要有待回应的事件；这里的世界由 generate 生成，现在还没有事件，见单元测试）。
  */
 
 import fc from 'fast-check';
@@ -73,7 +73,7 @@ function probes(view: View, params: Params): Action[] {
 }
 
 /**
- * 不经过 rules，按 docs/DESIGN.md 的规则从世界和状态直接算出的原因：先按优先级看班次结束、待回应的事件（阶段 0 没有）、
+ * 不经过 rules，按 docs/DESIGN.md 的规则从世界和状态直接算出的原因：先按优先级看班次结束、待回应的事件、
  * 17:00 以后、14:30 起还没休息，再看各动作自己的条件，第一条不满足的就是原因，数据取这一条用到的数。
  * 只用玩家已知的字段：任务单上的房号、房型、门位，房间进度里已知的部分，状态里的时刻、位置、布草、是否休息过。
  */
@@ -81,7 +81,11 @@ function expectedReason(world: World, state: State, action: Action): IllegalReas
   const { params } = world;
   const { hardStop, breakEarliest, breakLatest } = params.shift;
   if (state.ended !== null) return { code: 'ended' };
-  if (state.prompt !== null) throw new Error('阶段 0 不该有待回应的事件');
+  const [prompt] = state.prompts;
+  if (prompt !== undefined) {
+    if (action.type !== 'respond') return { code: 'mustRespond' };
+    return prompt.options.some((option) => option.id === action.option) ? null : { code: 'noSuchOption', option: action.option };
+  }
   if (state.minute >= hardStop) return action.type === 'finish' ? null : { code: 'afterHardStop', hardStop };
   if (!state.breakTaken && state.minute >= breakLatest) {
     return action.type === 'break' ? null : { code: 'mustBreak', breakLatest };

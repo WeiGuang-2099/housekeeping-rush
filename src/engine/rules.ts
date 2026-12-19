@@ -21,11 +21,26 @@
  * 3. 动作按时间线推进。Timeline 是一个动作执行中的草稿：walkTo 沿 layout.walkPath 逐个门位步行
  *    （含乘电梯），每到一个门位（包括起点和终点），在到达的那一分钟做一次门位观察；然后是动作本身
  *    （doService、doRestock 等）；closeAction 在结束的那一分钟对所在门位再观察一次，写出新的 State。
- *    门位观察只揭晓请勿打扰房已摘牌，不揭晓别的隐藏信息。17:00 截断用同一条时间线。
- *    段与段之间调用 eventCheckpoint，阶段 2 在那里处理事件，现在什么都不做。
+ *    门位观察只揭晓请勿打扰房已摘牌，不揭晓别的隐藏信息。17:00 截断用同一条时间线，事件也在时间线上发生（第 5 条）。
  *
  * 4. 每次 apply 恰好追加一条日志，引擎从不自动追加记录。日志里的动作是按类型重建的副本（copyAction）：
  *    只留这个类型的字段，键的顺序固定，提交时多带的键不进日志。
+ *
+ * 5. 事件（docs/DESIGN.md 的"事件"）。掷好的事件在 world.events 里，按标识找（eventKeyOf：绑定房间的四种是类型加房号，
+ *    每班至多一个的三种只有类型）；发生过的标识记在 State.fired，所以每个事件至多发生一次。都发生在时间线上：
+ *    - 步行途中每到一个有房间的门位，先做门位观察，再看加送毛巾（到达的时刻不早于掷好的时刻、早于 17:00）：花几分钟、
+ *      给布草（车里不够就给剩下的），这以后的门位到达时刻都往后挪这么多。
+ *    - 打扫到了门口：这一步里加送过毛巾，可能已经来不及在 17:00 前敲一次门，或者布草不够第一次开门要扣的份数，
+ *      就不敲门、不进门，在门口结束（turnedBack）。然后照旧敲门。敲门这一关过了、第一次要开门时听到淋浴声，
+ *      就不开门、不扣布草、不揭晓脏乱，在门口结束。
+ *    - 打扫中途：客人在这间房累计做到第 afterWork 分钟时回来（17:00 以前），说请继续就接着做，说请稍后再来就停在那一刻。
+ *    - 做完一间房：先报修（维修），再弹出失物、冒充者，排进 State.prompts 等回应。
+ *    - 动作的收尾：前台催房掷好的时刻落在这一步里（晚于开始、不晚于结束），那间房到那一刻还没做完，就加时限、标成已退。
+ *      打电话的这一步在挂断以前先看催房：到点就生效，催的那间算前台先说的，挂断时电话不再把它当新消息报。
+ *    要回应的事件只在一步动作结束的那一刻弹出，所以没有哪个动作被回应打断。回应（respond）是一个动作，回应排在第一个的。
+ *    这一步发生的事件按时刻先后（同一分钟按 EVENT_ORDER）记进日志的 events，和 State.fired 一一对应。
+ *    17:00 以后不再发生事件；恰好 17:00 做完的照常有做完时的事件；事件花的时间不被 17:00 截断。
+ *    合法性判定读不到 world.events，没发生的事件影响不到哪个动作合不合法。
  */
 
 import { toClock } from './clock';
@@ -33,6 +48,9 @@ import { allRooms, walkMinutes, walkPath } from './layout';
 import type { Params } from './params';
 import type {
   Action,
+  EventKey,
+  EventPrompt,
+  EventRecord,
   IllegalReason,
   LogEntry,
   MessLevel,
@@ -43,6 +61,7 @@ import type {
   RoomKind,
   RoomProgress,
   RoomTruth,
+  ScheduledEvent,
   ShiftEnd,
   State,
   View,
@@ -80,8 +99,8 @@ export function initial(world: World): State {
         rushDeadline: null,
       }),
     ),
-    prompt: null,
-    firedEvents: [],
+    prompts: [],
+    fired: [],
     violation: false,
     ended: null,
     log: [],
@@ -115,7 +134,6 @@ export function legalActionsForView(view: View, params: Params): Action[] {
  * 界面按编号从语言包取文案，数据填进去。和 legalActions、apply 共用同一个判定：把 View 投影成 KnownState，交给 illegalReason。
  * 所以对任意状态和动作，illegalReasonForView(observe(world, state), world.params, action) 为 null 当且仅当 apply 接受这个动作，
  * 不为 null 时 apply 的报错就是这个原因写成的中文。等待按提交的分钟数判定，1 到上限之间的整数都合法。
- * 阶段 0 的 View 没有待回应的事件，所以不会给出 mustRespond 和 noSuchOption。
  * View 的房间和 allRooms(params) 的房号、顺序对不上时抛错。不修改 view 和 action，深度冻结的也能用；每次返回新建的对象。
  */
 export function illegalReasonForView(view: View, params: Params, action: Action): IllegalReason | null {
@@ -185,7 +203,7 @@ function knownStateOf(world: World, state: State): KnownState {
     cart: state.cart,
     breakTaken: state.breakTaken,
     ended: state.ended,
-    pendingOptions: state.prompt === null ? null : state.prompt.options.map((option) => option.id),
+    pendingOptions: pendingOptionsOf(state.prompts),
     rooms: world.rooms.map((truth, index): KnownRoom => {
       const progress = state.rooms[index];
       if (progress === undefined || progress.id !== truth.id) {
@@ -226,8 +244,7 @@ function knownStateOfView(view: View, params: Params): KnownState {
     cart: view.cart,
     breakTaken: view.breakTaken,
     ended: view.ended,
-    // 阶段 0 的 View.prompt 恒为 null，没有待回应的事件。阶段 2 换成事件视图类型以后，从它的选项编号投影。
-    pendingOptions: null,
+    pendingOptions: pendingOptionsOf(view.prompts),
     rooms: view.rooms.map(
       (room): KnownRoom => ({
         id: room.id,
@@ -246,6 +263,12 @@ function knownStateOfView(view: View, params: Params): KnownState {
       }),
     ),
   };
+}
+
+/** 待回应的第一个事件的选项编号，按原来的顺序；没有待回应的事件时为 null。State 和 View 的待回应事件是同一个类型。 */
+function pendingOptionsOf(prompts: readonly EventPrompt[]): string[] | null {
+  const [head] = prompts;
+  return head === undefined ? null : head.options.map((option) => option.id);
 }
 
 /**
@@ -278,7 +301,7 @@ function illegalReason(known: KnownState, action: Action, params: Params): Illeg
   // 1. 班次已经结束：没有合法动作。
   if (known.ended !== null) return { code: 'ended' };
 
-  // 2. 有待回应的事件：只能回应（阶段 0 不会出现）。
+  // 2. 有待回应的事件：只能回应排在第一个的。
   if (known.pendingOptions !== null) {
     if (action.type !== 'respond') return { code: 'mustRespond' };
     return known.pendingOptions.includes(action.option) ? null : { code: 'noSuchOption', option: action.option };
@@ -428,6 +451,8 @@ function formatIllegalReason(reason: IllegalReason): string {
  */
 interface Timeline {
   readonly world: World;
+  /** 动作开始的时刻（动作前的 state.minute）。前台催房按"晚于开始、不晚于结束"判断到点落在不落在这一步里。 */
+  readonly start: Minute;
   minute: Minute;
   place: Place;
   cart: number;
@@ -436,21 +461,21 @@ interface Timeline {
   rooms: RoomProgress[];
   /** 本动作中路过或停留时新得知摘牌的房间在 world.rooms 里的下标。 */
   noticed: number[];
-  /** 本动作实际走过的分钟数。 */
+  /** 本动作实际走过的分钟数，不含加送毛巾停下的时间。 */
   walk: Minute;
+  /** 本动作里发生的事件，按发生的先后；收尾时按时刻排好，记进日志。 */
+  events: EventRecord[];
+  /** 已经发生的事件的标识：state.fired 加上本动作里发生的。 */
+  fired: Set<EventKey>;
+  /** 待回应的事件：state.prompts 的副本，回应时去掉第一个，做完一间房时可能排进新的。 */
+  prompts: EventPrompt[];
+  violation: boolean;
 }
-
-/**
- * 事件检查点在时间线上的位置：
- * arrived 是步行段结束、到了目的地（打扫时就是到了门口，判定能不能进门之前）；
- * doorOpened 是打扫时开门之后（布草已扣，脏乱已揭晓）、开始打扫之前；
- * actionDone 是动作本身做完之后、结束时的门位观察之前。
- */
-type Checkpoint = 'arrived' | 'doorOpened' | 'actionDone';
 
 function startTimeline(world: World, state: State): Timeline {
   return {
     world,
+    start: state.minute,
     minute: state.minute,
     place: state.place,
     cart: state.cart,
@@ -459,6 +484,10 @@ function startTimeline(world: World, state: State): Timeline {
     rooms: state.rooms.slice(),
     noticed: [],
     walk: 0,
+    events: [],
+    fired: new Set(state.fired),
+    prompts: state.prompts.slice(),
+    violation: state.violation,
   };
 }
 
@@ -478,12 +507,14 @@ function runAction(timeline: Timeline, action: Action): Outcome {
     case 'finish':
       return doFinish(timeline);
     case 'respond':
-      // 阶段 0 没有事件，prompt 恒为 null，respond 过不了合法性检查，走不到这里。
-      throw new Error('rules: 回应事件要到阶段 2 才实现');
+      return doRespond(timeline, action.option);
   }
 }
 
-/** 打扫一间房：步行，到门口判定，进门，打扫（或在 17:00 截断）。 */
+/**
+ * 打扫一间房：步行（途中可能被叫住加送毛巾），到门口判定（来不及敲门、布草不够、敲门被拒、淋浴声），进门，
+ * 打扫（客人可能中途回来，或者停在 17:00），做完时的事件（维修、失物、冒充者）。
+ */
 function doService(timeline: Timeline, roomId: RoomId): Outcome {
   const { world } = timeline;
   const { params } = world;
@@ -492,11 +523,20 @@ function doService(timeline: Timeline, roomId: RoomId): Outcome {
   // 合法性检查已经保证房间存在，这里只是让类型检查知道。
   if (truth === undefined) throw new Error(`没有房间 ${roomId}`);
 
-  // 1. 步行到房间的门位，沿途逐个门位观察。
+  // 1. 步行到房间的门位，沿途逐个门位观察，可能被叫住加送毛巾。
   walkTo(timeline, truth.place);
-  eventCheckpoint(timeline, 'arrived');
 
-  // 2. 到门口判定。已标记的退房房直接进门：标记说明退房时刻不晚于那次电话的挂断时刻，也就不晚于现在。
+  // 2. 到门口。合法性是按出发时判断的；这一步里加送过毛巾，到门口时可能已经来不及在 17:00 前敲一次门，
+  //    或者车里的布草不够第一次开门要扣的份数。这两种不敲门、不进门，这一步在门口结束。
+  const { hardStop } = params.shift;
+  const before = progressAt(timeline, index);
+  const { linen } = roomSpec(truth.kind, params);
+  if (timeline.minute + params.knockRefusedMinutes > hardStop) {
+    return { type: 'turnedBack', room: roomId, reason: 'hardStop' };
+  }
+  if (before.workDone === 0 && timeline.cart < linen) return { type: 'turnedBack', room: roomId, reason: 'linenShort' };
+
+  // 3. 敲门。已标记的退房房直接进门：标记说明退房时刻不晚于那次电话的挂断时刻（或者前台催房的时刻），也就不晚于现在。
   //    续住房和已知摘牌的请勿打扰房，客人还没出门就敲门被拒，得知回来时间；客人不在就直接进门，不另花时间。
   if (truth.kind !== 'departure' && timeline.minute < truth.availableFrom) {
     const { comeBackRounding } = params;
@@ -506,20 +546,49 @@ function doService(timeline: Timeline, roomId: RoomId): Outcome {
     return { type: 'knockRefused', room: roomId, comeBackAt };
   }
 
-  // 3. 进门。第一次开门（workDone 为 0）时扣布草，续做时不扣。开门就知道脏乱档位。
-  const before = progressAt(timeline, index);
-  if (before.workDone === 0) timeline.cart -= roomSpec(truth.kind, params).linen;
-  patchRoom(timeline, index, { messRevealed: true });
-  eventCheckpoint(timeline, 'doorOpened');
+  // 4. 淋浴声：敲门这一关过了、第一次要开门时（workDone 为 0）。不开门、不扣布草、不揭晓脏乱，
+  //    听到的时刻加 retryAfter 分钟以后才能再来。
+  if (before.workDone === 0) {
+    const shower = pendingEvent(timeline, 'showerNoise', `showerNoise:${roomId}`);
+    if (shower !== undefined) {
+      const { minutes, retryAfter } = params.events.showerNoise;
+      const at = timeline.minute;
+      const comeBackAt = at + retryAfter;
+      timeline.minute += minutes;
+      patchRoom(timeline, index, { knownAvailableFrom: comeBackAt });
+      fire(timeline, { type: 'showerNoise', at, room: roomId, comeBackAt });
+      return { type: 'turnedBack', room: roomId, reason: 'showerNoise' };
+    }
+  }
 
-  // 4. 打扫剩下的分钟数。17:00 前（含 17:00 整）做完算完成；做不完就停在 17:00，保留已做的分钟数。
+  // 5. 进门。第一次开门（workDone 为 0）时扣布草，续做时不扣。开门就知道脏乱档位。
+  if (before.workDone === 0) timeline.cart -= linen;
+  patchRoom(timeline, index, { messRevealed: true });
+
+  // 6. 打扫剩下的分钟数。客人中途回来：这间房累计做到第 afterWork 分钟时（17:00 以前）遇到，说请继续就接着做，
+  //    说请稍后再来就停在那一刻，保留已做的分钟数，那一刻加 comeBackAfter 分钟以后才能再来。
+  //    17:00 前（含 17:00 整）做完算完成，接着是做完时的事件；做不完就停在 17:00，保留已做的分钟数。
   const total = cleanMinutes(truth.kind, truth.mess, params);
-  const remaining = total - before.workDone;
-  const { hardStop } = params.shift;
   const start = timeline.minute;
+  const returns = pendingEvent(timeline, 'guestReturns', `guestReturns:${roomId}`);
+  // 掷好的 afterWork 在 0 和总时长之间（不含两端）；没发生过的，一定还没做到它。
+  if (returns !== undefined && returns.afterWork > before.workDone && returns.afterWork < total) {
+    const at = start + (returns.afterWork - before.workDone);
+    if (at < hardStop && returns.outcome === 'continue') {
+      fire(timeline, { type: 'guestReturns', at, room: roomId, outcome: 'continue', comeBackAt: null });
+    } else if (at < hardStop) {
+      const comeBackAt = at + params.events.guestReturns.comeBackAfter;
+      timeline.minute = at;
+      patchRoom(timeline, index, { workDone: returns.afterWork, knownAvailableFrom: comeBackAt });
+      fire(timeline, { type: 'guestReturns', at, room: roomId, outcome: 'comeBackLater', comeBackAt });
+      return { type: 'interrupted', room: roomId, workDone: returns.afterWork, reason: 'guestReturns' };
+    }
+  }
+  const remaining = total - before.workDone;
   if (start + remaining <= hardStop) {
     timeline.minute = start + remaining;
     patchRoom(timeline, index, { doneAt: timeline.minute, workDone: total });
+    roomDoneEvents(timeline, roomId);
     return { type: 'cleaned', room: roomId, minutes: remaining };
   }
   const workDone = before.workDone + (hardStop - start);
@@ -532,7 +601,6 @@ function doService(timeline: Timeline, roomId: RoomId): Outcome {
 function doRestock(timeline: Timeline): Outcome {
   const { params } = timeline.world;
   walkTo(timeline, params.layout.servicePoint);
-  eventCheckpoint(timeline, 'arrived');
   timeline.minute += params.cart.restockMinutes;
   timeline.cart = params.cart.capacity;
   return { type: 'restocked' };
@@ -545,6 +613,8 @@ function doRestock(timeline: Timeline): Outcome {
 function doCall(timeline: Timeline): Outcome {
   const { world } = timeline;
   const hangUp = timeline.minute + world.params.callMinutes;
+  // 前台催房在挂断以前（含挂断那一分钟）到点的，先生效：催的那间已经标成已退，电话不再报它（文件开头第 5 条）。
+  rushRequest(timeline, hangUp);
   const newlyDeparted: RoomId[] = [];
   const newlyLifted: RoomId[] = [];
   for (const [index, truth] of world.rooms.entries()) {
@@ -566,7 +636,6 @@ function doCall(timeline: Timeline): Outcome {
 function doBreak(timeline: Timeline): Outcome {
   const { params } = timeline.world;
   walkTo(timeline, params.layout.servicePoint);
-  eventCheckpoint(timeline, 'arrived');
   timeline.minute += params.shift.breakMinutes;
   timeline.breakTaken = true;
   return { type: 'breakTaken' };
@@ -578,12 +647,23 @@ function doWait(timeline: Timeline, minutes: Minute): Outcome {
   return { type: 'waited', minutes };
 }
 
+/** 回应待回应的第一个事件：花这个选项的分钟数；违规的选项记违规，判负的选项让班次立即结束。合法性检查已经保证选项存在。 */
+function doRespond(timeline: Timeline, optionId: string): Outcome {
+  const [head, ...rest] = timeline.prompts;
+  const option = head?.options.find((candidate) => candidate.id === optionId);
+  if (head === undefined || option === undefined) throw new Error(`rules: 没有待回应的选项 ${optionId}`);
+  timeline.minute += option.minutes;
+  timeline.prompts = rest;
+  if (option.violation) timeline.violation = true;
+  if (option.endsShift) timeline.ended = 'failed';
+  return { type: 'responded', event: head.key, option: optionId };
+}
+
 /** 走回服务间还车，班次结束。17:00 起开始的还车是强制下班，之前是自己收工。不被 17:00 截断。 */
 function doFinish(timeline: Timeline): Outcome {
   const { params } = timeline.world;
   const ended: ShiftEnd = timeline.minute >= params.shift.hardStop ? 'hardStop' : 'returned';
   walkTo(timeline, params.layout.servicePoint);
-  eventCheckpoint(timeline, 'arrived');
   timeline.minute += params.shift.returnCartMinutes;
   timeline.ended = ended;
   return { type: 'finished' };
@@ -591,16 +671,20 @@ function doFinish(timeline: Timeline): Outcome {
 
 /**
  * 步行段：沿 walkPath 逐个门位走到 target（跨层时含乘电梯），
- * 每到一个门位（包括起点和终点）在到达的那一分钟做一次门位观察。耗时用 walkMinutes，和合法性判定算的一致。
+ * 每到一个门位（包括起点和终点）在到达的那一分钟做一次门位观察，再看会不会被叫住加送毛巾；加送花掉的分钟数让后面
+ * 门位的到达时刻都往后挪。走路的分钟数用 walkMinutes，和合法性判定算的一致；timeline.walk 只算走路，不算加送。
  */
 function walkTo(timeline: Timeline, target: Place): void {
   const { params } = timeline.world;
   const departAt = timeline.minute;
+  let delay = 0;
   for (const step of walkPath(timeline.place, target, params)) {
-    observeDoor(timeline, step.place, departAt + step.offset);
+    const at = departAt + step.offset + delay;
+    observeDoor(timeline, step.place, at);
+    delay += extraTowels(timeline, step.place, at);
   }
   const minutes = walkMinutes(timeline.place, target, params);
-  timeline.minute = departAt + minutes;
+  timeline.minute = departAt + minutes + delay;
   timeline.walk += minutes;
   timeline.place = copyPlace(target);
 }
@@ -619,15 +703,14 @@ function observeDoor(timeline: Timeline, door: Place, at: Minute): void {
   }
 }
 
-/** 事件检查点：时间线上段与段之间的位置。阶段 2 在这里检查到点的事件和绑定房间的事件；阶段 0 没有事件，什么都不做。 */
-function eventCheckpoint(_timeline: Timeline, _at: Checkpoint): void {
-  // 阶段 0 的 world.events 恒为空。
-}
-
-/** 动作的收尾：事件检查点，结束时刻对所在门位的门位观察，然后写出新的 State，并在日志里追加恰好一条。 */
+/**
+ * 动作的收尾：前台催房到没到点，结束时刻对所在门位的门位观察，然后写出新的 State，并在日志里追加恰好一条。
+ * 这一步的事件按时刻排好记进日志，标识按同样的顺序接在 state.fired 后面。
+ */
 function closeAction(timeline: Timeline, state: State, action: Action, outcome: Outcome): State {
-  eventCheckpoint(timeline, 'actionDone');
+  rushRequest(timeline, timeline.minute);
   observeDoor(timeline, timeline.place, timeline.minute);
+  const events = sortEvents(timeline.events);
 
   const entry: LogEntry = {
     start: state.minute,
@@ -639,6 +722,7 @@ function closeAction(timeline: Timeline, state: State, action: Action, outcome: 
     walk: timeline.walk,
     // 按 world.rooms 的顺序，而不是看到的先后。
     noticedLifted: timeline.world.rooms.filter((_, index) => timeline.noticed.includes(index)).map((truth) => truth.id),
+    events,
   };
   return {
     minute: timeline.minute,
@@ -646,12 +730,163 @@ function closeAction(timeline: Timeline, state: State, action: Action, outcome: 
     cart: timeline.cart,
     breakTaken: timeline.breakTaken,
     rooms: timeline.rooms,
-    prompt: state.prompt,
-    firedEvents: state.firedEvents,
-    violation: state.violation,
+    prompts: timeline.prompts,
+    fired: [...state.fired, ...events.map(eventKeyOf)],
+    violation: timeline.violation,
     ended: timeline.ended,
     log: [...state.log, entry],
   };
+}
+
+// ---------------------------------------------------------------------------
+// 事件
+// ---------------------------------------------------------------------------
+
+/** 同一分钟里几个事件的先后：docs/DESIGN.md 事件表里的顺序。 */
+const EVENT_ORDER = [
+  'showerNoise',
+  'guestReturns',
+  'rushRequest',
+  'extraTowels',
+  'maintenance',
+  'lostProperty',
+  'impostor',
+] as const satisfies readonly ScheduledEvent['type'][];
+// 七种都列了：少列一种，这一句类型检查就报错（少列的那种 indexOf 是 -1，会悄悄排到最前面）。
+true satisfies [Exclude<ScheduledEvent['type'], (typeof EVENT_ORDER)[number]>] extends [never] ? true : false;
+
+/**
+ * 按规矩回应待回应的第一个事件：选第一个既不违规也不判负的选项（docs/DESIGN.md 的"违规和判负"：幽灵永远按规矩做）。
+ * State 和 View 的待回应事件是同一个类型，两边都能用。没有待回应的事件，或者没有这样的选项时抛错。
+ */
+export function properResponse(prompts: readonly EventPrompt[]): Action {
+  const [head] = prompts;
+  const option = head?.options.find((candidate) => !candidate.violation && !candidate.endsShift);
+  if (option === undefined) throw new Error('properResponse: 没有待回应的事件，或者没有按规矩的选项');
+  return { type: 'respond', option: option.id };
+}
+
+/** 一个事件的标识（types.ts 的 EventKey）：绑定房间的四种是类型加房号，每班至多一个的三种只写类型。掷好的事件和日志里的记录都能用。 */
+export function eventKeyOf(event: ScheduledEvent | EventRecord): EventKey {
+  switch (event.type) {
+    case 'showerNoise':
+    case 'guestReturns':
+    case 'maintenance':
+    case 'lostProperty':
+      return `${event.type}:${event.room}`;
+    case 'rushRequest':
+    case 'extraTowels':
+    case 'impostor':
+      return event.type;
+  }
+}
+
+/** 掷好的、到现在（含这一步里）还没发生的 type 类事件，标识是 key；没有就是 undefined。 */
+function pendingEvent<T extends ScheduledEvent['type']>(
+  timeline: Timeline,
+  type: T,
+  key: EventKey,
+): Extract<ScheduledEvent, { type: T }> | undefined {
+  if (timeline.fired.has(key)) return undefined;
+  return timeline.world.events.find(
+    (event): event is Extract<ScheduledEvent, { type: T }> => event.type === type && eventKeyOf(event) === key,
+  );
+}
+
+/** 一个事件发生了：记进这一步的事件记录，标识算已经发生。 */
+function fire(timeline: Timeline, record: EventRecord): void {
+  timeline.events.push(record);
+  timeline.fired.add(eventKeyOf(record));
+}
+
+/**
+ * 加送毛巾：步行途中到了一个有房间的门位（门位不是 0），到达的时刻不早于掷好的时刻、早于 17:00，并且还没发生过，
+ * 就在这里被客人叫住：花 minutes 分钟，车里给 linen 份（不够就给剩下的）。返回花掉的分钟数，没发生是 0。
+ */
+function extraTowels(timeline: Timeline, door: Place, at: Minute): Minute {
+  if (door.door === 0 || at >= timeline.world.params.shift.hardStop) return 0;
+  const event = pendingEvent(timeline, 'extraTowels', 'extraTowels');
+  if (event === undefined || at < event.at) return 0;
+  const { minutes, linen } = timeline.world.params.events.extraTowels;
+  const given = Math.min(linen, timeline.cart);
+  timeline.cart -= given;
+  fire(timeline, { type: 'extraTowels', at, place: copyPlace(door), minutes, linen: given });
+  return minutes;
+}
+
+/**
+ * 做完一间房时的事件，从打扫做完的那一刻起按这个顺序：维修（报修，花 minutes 分钟）；失物（弹出）；
+ * 冒充者（掷好的时刻不晚于做完的那一刻、还没发生过，弹出）。弹出的排在待回应事件的后面，at 是弹出的时刻（报修以后）。
+ * 失物的两个选项：登记（贵重物品要多打一通电话，花 valuableMinutes），不处理（0 分钟，违规）。
+ * 冒充者的两个选项：拒绝，请对方用自己的房卡（花 minutes），帮忙开门（0 分钟，违规，判负）。
+ */
+function roomDoneEvents(timeline: Timeline, room: RoomId): void {
+  const { params } = timeline.world;
+  const doneAt = timeline.minute;
+  if (pendingEvent(timeline, 'maintenance', `maintenance:${room}`) !== undefined) {
+    const { minutes } = params.events.maintenance;
+    fire(timeline, { type: 'maintenance', at: doneAt, room, minutes });
+    timeline.minute += minutes;
+  }
+  const lost = pendingEvent(timeline, 'lostProperty', `lostProperty:${room}`);
+  if (lost !== undefined) {
+    const at = timeline.minute;
+    const { minutes, valuableMinutes } = params.events.lostProperty;
+    fire(timeline, { type: 'lostProperty', at, room, valuable: lost.valuable });
+    timeline.prompts.push({
+      key: `lostProperty:${room}`,
+      type: 'lostProperty',
+      at,
+      room,
+      valuable: lost.valuable,
+      options: [
+        { id: 'register', minutes: lost.valuable ? valuableMinutes : minutes, violation: false, endsShift: false },
+        { id: 'ignore', minutes: 0, violation: true, endsShift: false },
+      ],
+    });
+  }
+  const impostor = pendingEvent(timeline, 'impostor', 'impostor');
+  if (impostor !== undefined && impostor.at <= doneAt) {
+    const at = timeline.minute;
+    fire(timeline, { type: 'impostor', at, room });
+    timeline.prompts.push({
+      key: 'impostor',
+      type: 'impostor',
+      at,
+      room,
+      options: [
+        { id: 'refuse', minutes: params.events.impostor.minutes, violation: false, endsShift: false },
+        { id: 'open', minutes: 0, violation: true, endsShift: true },
+      ],
+    });
+  }
+}
+
+/**
+ * 前台催房：掷好的时刻落在这一步里（晚于开始、不晚于 until），那间房到那一刻还没做完，就催：加时限（那一刻加
+ * minutesAllowed），顺带标成已退。到那一刻已经做完就不催，也不记（玩家不知道有过这件事），以后也不会再催。
+ * 收尾时 until 是这一步的结束；打电话在挂断以前先按挂断的时刻看一次。17:00 以后（含 17:00 整）到点的不催
+ * （17:00 以后不再发生事件）；开工那一刻（0）到点的也催不到（没有在那以前开始的动作），掷事件时不会掷出这两种。
+ */
+function rushRequest(timeline: Timeline, until: Minute): void {
+  const event = pendingEvent(timeline, 'rushRequest', 'rushRequest');
+  if (event === undefined || event.at <= timeline.start || event.at > until) return;
+  if (event.at >= timeline.world.params.shift.hardStop) return;
+  const index = timeline.world.rooms.findIndex((truth) => truth.id === event.room);
+  const truth = timeline.world.rooms[index];
+  if (truth === undefined || truth.kind !== 'departure') {
+    throw new Error(`rules: 前台催房的 ${event.room} 不是这一班的退房房`);
+  }
+  const { doneAt } = progressAt(timeline, index);
+  if (doneAt !== null && doneAt <= event.at) return;
+  const deadline = event.at + timeline.world.params.events.rushRequest.minutesAllowed;
+  patchRoom(timeline, index, { rushDeadline: deadline, flaggedDeparted: true });
+  fire(timeline, { type: 'rushRequest', at: event.at, room: event.room, deadline });
+}
+
+/** 这一步的事件记录按时刻先后排好，同一分钟按 EVENT_ORDER。 */
+function sortEvents(events: readonly EventRecord[]): EventRecord[] {
+  return events.slice().sort((a, b) => a.at - b.at || EVENT_ORDER.indexOf(a.type) - EVENT_ORDER.indexOf(b.type));
 }
 
 function progressAt(timeline: Timeline, index: number): RoomProgress {

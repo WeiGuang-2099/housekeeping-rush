@@ -6,14 +6,15 @@
 
 import type { Place, RoomView, View, World } from '../../src/engine/types';
 
-/** View 恰好这 9 个键，按这个顺序。 */
+/** View 恰好这 10 个键，按这个顺序。 */
 export const VIEW_KEYS = [
   'minute',
   'place',
   'cart',
   'breakTaken',
   'rooms',
-  'prompt',
+  'prompts',
+  'fired',
   'violation',
   'ended',
   'log',

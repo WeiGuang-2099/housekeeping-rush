@@ -26,14 +26,17 @@
  * 5. 已经得知摘牌的请勿打扰房不列。界面用不着；而且路过或停留时得知的，最近一次看到挂牌是哪一刻推不准：日志只记
  *    在哪个动作里得知，不记是那个动作里的哪一次看到的（一个动作里可以两次看到同一个门位：到门口时和动作结束时）。
  *
- * 6. 阶段 2 的事件会在动作中途弹出，到时候要重新核对门位观察的推法（例如回应事件的日志条目、作废的剩余步行）。
+ * 6. 事件（rules.ts 开头第 5 条）。要回应的事件只在一步动作结束时弹出，回应的日志条目不走路（from 和 to 相同），
+ *    照第 4 条只有结束时的那一次。加送毛巾在步行途中停下几分钟：日志的事件记录写了在哪个门位、停了几分钟，那个门位
+ *    以后的门位，到达时刻都往后挪这么多，和 rules.ts 的步行一样；停下的这几分钟不另算一次观察。事件不打断步行，
+ *    没有作废的剩余步行。
  *
  * 7. 纯函数。没有随机数，不读系统时间；只导入类型、参数的类型和几何（tests/engine-purity.test.ts 检查）。
  */
 
 import { allRooms, walkPath } from './layout';
 import type { Params } from './params';
-import type { HungDnd, LogEntry, Minute, Place, Recall, View } from './types';
+import type { EventRecord, HungDnd, LogEntry, Minute, Place, Recall, View } from './types';
 
 /** 从 View 的日志推出的关键事实，推法见文件开头。View 的房间和 params 的楼层对不上时抛错。 */
 export function recall(view: View, params: Params): Recall {
@@ -61,14 +64,21 @@ interface Sighting {
   minute: Minute;
 }
 
-/** 一条日志里的门位观察：步行途中到达每个门位（含起点和终点）的那一分钟，以及结束时在所在门位的那一次。 */
+/**
+ * 一条日志里的门位观察：步行途中到达每个门位（含起点和终点）的那一分钟，以及结束时在所在门位的那一次。
+ * 加送毛巾停下的门位以后，到达时刻往后挪停下的分钟数（文件开头第 6 条）。
+ */
 function sightingsOf(entry: LogEntry, params: Params): Sighting[] {
-  return [
-    ...walkPath(entry.from, entry.to, params).map(
-      (step): Sighting => ({ place: step.place, minute: entry.start + step.offset }),
-    ),
-    { place: entry.to, minute: entry.end },
-  ];
+  const towels = entry.events.find(
+    (event): event is Extract<EventRecord, { type: 'extraTowels' }> => event.type === 'extraTowels',
+  );
+  let delay = 0;
+  const walking = walkPath(entry.from, entry.to, params).map((step): Sighting => {
+    const sighting = { place: step.place, minute: entry.start + step.offset + delay };
+    if (towels !== undefined && samePlace(towels.place, step.place)) delay += towels.minutes;
+    return sighting;
+  });
+  return [...walking, { place: entry.to, minute: entry.end }];
 }
 
 /** 最晚的时刻；一个都没有时为 null。 */

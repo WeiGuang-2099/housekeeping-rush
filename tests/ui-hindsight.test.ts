@@ -73,7 +73,17 @@ const CHINESE = /[一-鿿]/;
 /** 一条只为切段用的日志：只有动作要紧，别的字段随便填。 */
 function entry(action: Action, start: Minute): LogEntry {
   const place = { floor: 12, door: 0 };
-  return { start, end: start + 1, from: place, to: place, action, outcome: { type: 'finished' }, walk: 0, noticedLifted: [] };
+  return {
+    start,
+    end: start + 1,
+    from: place,
+    to: place,
+    action,
+    outcome: { type: 'finished' },
+    walk: 0,
+    noticedLifted: [],
+    events: [],
+  };
 }
 
 /** 一串动作排成日志。 */

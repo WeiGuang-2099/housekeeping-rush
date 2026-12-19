@@ -57,11 +57,18 @@
  *    门位观察、等待和动作结束时的门位观察、电话按挂断时刻标记、打扫的分钟数（cleanMinutes）、布草、14:30 和 17:00，
  *    以及 score.ts 的计分。测试从随机可达的状态出发，用 apply 重放 oraclePlan 的全部动作，成绩必须和计划给出的
  *    完全相同。
+ *
+ * 8. 事件（阶段 2，分几步做，见 docs/TASKS.md）。有待回应的事件时先按规矩回应（properResponse），再从回应以后的状态
+ *    规划。状态里已经发生的事件留下的东西（催房时限、淋浴声和客人回来给的回来时间、做了一半的房间）模型照第 7 条
+ *    本来就认得。还没发生的事件模型现在还不知道：实际的班次现在没有事件（generate 还不掷），有事件的世界里计划
+ *    和 apply 可能对不上；第 1 条的核对保证返回的动作照样合法。打开事件以前要把事件加进模型。
  */
 
 import {
+  apply,
   cleanMinutes,
   legalActions,
+  properResponse,
   runShift,
   score,
   walkMinutes,
@@ -100,11 +107,15 @@ export interface OraclePlan {
 
 /**
  * 从 state 起做到收工的计划（文件开头第 2 到 5 条）：束搜索的结果和新手的走法里，取等效下班时间小的，一样时取束搜索的。
- * 班次已经结束，或者有待回应的事件（阶段 2 才有）时抛错。
+ * 有待回应的事件时，先按规矩回应（properResponse，幽灵永远按规矩做），再从回应以后的状态规划。班次已经结束时抛错。
  */
 export function oraclePlan(world: World, state: State): OraclePlan {
   if (state.ended !== null) throw new Error('全知：班次已经结束，没有合法动作');
-  if (state.prompt !== null) throw new Error('全知：阶段 0 没有事件，待回应的事件要到阶段 2 才规划');
+  if (state.prompts.length > 0) {
+    const respond = properResponse(state.prompts);
+    const rest = oraclePlan(world, apply(world, state, respond));
+    return { ...rest, actions: [respond, ...rest.actions] };
+  }
   const searched = searchPlan(world, state);
   const greedy = novicePlan(world, state);
   return greedy.equivalentFinish < searched.equivalentFinish ? greedy : searched;

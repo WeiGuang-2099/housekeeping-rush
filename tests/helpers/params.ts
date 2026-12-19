@@ -1,11 +1,13 @@
 /**
  * 性质测试用的一套参数 ODD_PARAMS，以及确认它和三档确实都不同的 numbersUsedByRules、numbersUsedByScore、
- * numbersUsedByNovice、numbersUsedByOracle；手写规则另用一套 RULEBOOK_PARAMS 和 numbersUsedByRulebook（见它的说明）。
+ * numbersUsedByNovice、numbersUsedByOracle、numbersUsedByGenerateEvents；手写规则另用一套 RULEBOOK_PARAMS 和
+ * numbersUsedByRulebook（见它的说明）。
  *
- * ODD_PARAMS 的楼层和房号，以及 rules 用到的每项数值（见 numbersUsedByRules）、score 用到的每项数值
+ * ODD_PARAMS 的楼层和房号，以及 rules 用到的每项数值（见 numbersUsedByRules，含事件的分钟数和份数）、score 用到的每项数值
  * （见 numbersUsedByScore）、新手用到的每项数值（见 numbersUsedByNovice）、全知用到的每项数值
- * （见 numbersUsedByOracle）都和三档不同，用来检查 rules、legalActionsForView、score、新手和全知的数值都从传入的参数读。
- * 其余各项里，下面这些沿用标准档：tier 仍是 'standard'；客人、线索、退房和请勿打扰的分布，事件、星级就是标准档的
+ * （见 numbersUsedByOracle）、掷事件（generateEvents）用到的概率和时段（见 numbersUsedByGenerateEvents）都和三档不同，
+ * 用来检查 rules、legalActionsForView、score、新手、全知和 generateEvents 的数值都从传入的参数读。
+ * 其余各项里，下面这些沿用标准档：tier 仍是 'standard'；客人、线索、退房和请勿打扰的分布，星级就是标准档的
  * 同一个对象；退房房和续住房的间数、服务间的门位也和标准档相同。开工前的时刻（-45）、目标下班时间（400）、
  * 请勿打扰房的间数（3）和贵宾时限（[250]）也换了，和三档都不同，但 rules 和 score 不读它们（score 读的贵宾时限
  * 是 World 里每间房的 vipDeadline）。要检查别的模块的数值都从参数读，先像 numbersUsedByRules 那样
@@ -21,9 +23,13 @@ import { PARAMS, type Params } from '../../src/engine/params';
  * （写死了数值，或直接引用 PARAMS），tests/rules.property.test.ts 里"数值都从 world.params 读"的性质，或者
  * tests/score.property.test.ts、tests/score.test.ts 里用 ODD_PARAMS 跑的计分就会失败；新手没从传入的 params 读，
  * tests/novice.property.test.ts 里用 ODD_PARAMS 跑的"对照新手规则"和 tests/novice.test.ts 里用 ODD_PARAMS 的用例就会失败；
- * 全知的模型没从 world.params 读，tests/oracle.property.test.ts 里用 ODD_PARAMS 重放计划、核对成绩就会对不上。
+ * 全知的模型没从 world.params 读，tests/oracle.property.test.ts 里用 ODD_PARAMS 重放计划、核对成绩就会对不上；
+ * 事件的分钟数和份数没从 world.params 读，tests/events.property.test.ts 里用 ODD_PARAMS 跑的参照模型就会对不上；
+ * generateEvents 的概率和时段没从传入的参数读，tests/generate-events.test.ts 里 ODD_PARAMS 的统计和时段检查就会失败。
  * 最晚的强制休息：任意位置到任意房间最远是 {3, 3} 到 {5, 5}，(3 + 5) × 2 + 3 = 19 分钟；最长的打扫是 40 × 1.5 = 60；
  * 回服务间 {5, 0} 最远是 {5, 5}，5 × 2 = 10 分钟。(300 - 1) + (19 + 60) + 10 + 20 = 408，仍在 480 之前结束。
+ * 算上事件：途中加送毛巾 5 分钟、做完报修 8 分钟，再回应贵重失物 12 分钟和冒充者 11 分钟，408 + 5 + 8 + 12 + 11 = 444，
+ * 也在 480 之前结束。
  */
 export const ODD_PARAMS: Params = {
   ...PARAMS.standard,
@@ -63,10 +69,27 @@ export const ODD_PARAMS: Params = {
   novice: { breakAt: 200 },
   // 全知的束宽：三档都是 24。
   oracle: { beamWidth: 10 },
+  // 事件。rules 读的分钟数和份数（numbersUsedByRules）都和三档不同，彼此也不同，也避开这套参数里别的耗时
+  // （2、3、4、7、10、20）：读错了一项，会和应当读的那项对不上。generateEvents 读的概率和时段
+  // （numbersUsedByGenerateEvents）也都和三档不同；时段都在这套参数的 17:00（480）以前。
+  events: {
+    showerNoise: { chancePerStayover: 0.08, minutes: 6, retryAfter: 25 },
+    guestReturns: { chancePerStayover: 0.1, continueChance: 0.3, comeBackAfter: 35 },
+    rushRequest: { chancePerShift: 0.6, from: 120, to: 280, minutesAllowed: 50 },
+    extraTowels: { chancePerShift: 0.4, from: 20, to: 400, minutes: 5, linen: 2 },
+    maintenance: { chancePerRoom: 0.08, minutes: 8 },
+    lostProperty: { chancePerDeparture: 0.25, minutes: 9, valuableShare: 0.4, valuableMinutes: 12 },
+    impostor: { chancePerShift: 0.5, from: 60, to: 420, minutes: 11 },
+  },
 };
 
-/** rules 用到的每一项数值，用来确认 ODD_PARAMS 和三档都不同。 */
+/**
+ * rules 用到的每一项数值，用来确认 ODD_PARAMS 和三档都不同。事件的分钟数和份数也在里面：淋浴声花几分钟、几分钟以后
+ * 才能再来，客人说请稍后再来是几分钟以后，催房给几分钟，加送毛巾花几分钟、给几份，报修几分钟，失物登记（贵重的）几分钟，
+ * 拒绝冒充者几分钟。tests/events.property.test.ts 在 ODD_PARAMS 下逐步核对事件的记录和耗时，读错了就对不上。
+ */
 export function numbersUsedByRules(params: Params): Record<string, number> {
+  const ev = params.events;
   return {
     hardStop: params.shift.hardStop,
     breakEarliest: params.shift.breakEarliest,
@@ -90,6 +113,42 @@ export function numbersUsedByRules(params: Params): Record<string, number> {
     knockRefusedMinutes: params.knockRefusedMinutes,
     waitStepMinutes: params.waitStepMinutes,
     comeBackRounding: params.comeBackRounding,
+    showerNoiseMinutes: ev.showerNoise.minutes,
+    showerNoiseRetryAfter: ev.showerNoise.retryAfter,
+    guestReturnsComeBackAfter: ev.guestReturns.comeBackAfter,
+    rushMinutesAllowed: ev.rushRequest.minutesAllowed,
+    extraTowelsMinutes: ev.extraTowels.minutes,
+    extraTowelsLinen: ev.extraTowels.linen,
+    maintenanceMinutes: ev.maintenance.minutes,
+    lostPropertyMinutes: ev.lostProperty.minutes,
+    lostPropertyValuableMinutes: ev.lostProperty.valuableMinutes,
+    impostorMinutes: ev.impostor.minutes,
+  };
+}
+
+/**
+ * 掷事件（src/engine/generate.ts 的 generateEvents）读的概率和时段，用来确认 ODD_PARAMS 和三档都不同
+ * （tests/generate-events.test.ts 在 ODD_PARAMS 下核对掷出来的时刻落在时段里）。它算客人回来的那一分钟时经由
+ * cleanMinutes 读的打扫分钟见 numbersUsedByRules。
+ */
+export function numbersUsedByGenerateEvents(params: Params): Record<string, number> {
+  const ev = params.events;
+  return {
+    showerNoiseChance: ev.showerNoise.chancePerStayover,
+    guestReturnsChance: ev.guestReturns.chancePerStayover,
+    continueChance: ev.guestReturns.continueChance,
+    rushChance: ev.rushRequest.chancePerShift,
+    rushFrom: ev.rushRequest.from,
+    rushTo: ev.rushRequest.to,
+    extraTowelsChance: ev.extraTowels.chancePerShift,
+    extraTowelsFrom: ev.extraTowels.from,
+    extraTowelsTo: ev.extraTowels.to,
+    maintenanceChance: ev.maintenance.chancePerRoom,
+    lostPropertyChance: ev.lostProperty.chancePerDeparture,
+    valuableShare: ev.lostProperty.valuableShare,
+    impostorChance: ev.impostor.chancePerShift,
+    impostorFrom: ev.impostor.from,
+    impostorTo: ev.impostor.to,
   };
 }
 

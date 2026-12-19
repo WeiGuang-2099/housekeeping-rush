@@ -5,8 +5,8 @@
  * 原因和期望的完全相同（编号、数据、键的顺序）；这个动作不在 legalActions 里；apply 抛出中文报错，写明原因里的数据
  * （房号、钟点、份数）。报错只查关键内容，不查整句，和 rules.test.ts 的约定一样；整句和改成编号之前逐字相同，
  * 是改的时候用一次性的对照核对的（见 docs/TASKS.md）。边界两侧各查一次：差一分钟就合法的，合法时按 View 判定为 null。
- * mustRespond 和 noSuchOption 要有待回应的事件：阶段 0 推不出这样的状态，View 也没有待回应的事件（observe 遇到它抛错），
- * 所以这两个用例手工拼 State，只经 apply 检查报错。
+ * mustRespond 和 noSuchOption 要有待回应的事件：这两个用例在开工时的状态上手工加一个弹出的事件（prompted），只经 apply
+ * 检查报错；"班次结束排在待回应的事件前面"也只能这样查。做完一间掷了失物的退房房、真的弹出的见 tests/events.test.ts。
  * 另有：ODD_PARAMS 下数据从传入的参数读；合法的动作按 View 判定为 null；参数的楼层和 View 的房间对不上时抛错；
  * 不修改深度冻结的 View 和动作，每次返回新建的对象；能从对外入口导入。
  *
@@ -70,18 +70,25 @@ function rested(world: World): State {
   return play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
 }
 
-/** 手工拼的待回应事件的状态：阶段 0 推不出它（理由见文件开头）。选项是 deliver 和 later。 */
+/**
+ * 手工拼的待回应事件的状态：在任意状态上加一个弹出的事件，选项是 deliver 和 later。结束了的班次推不出带着待回应事件的
+ * 状态，"班次结束排在待回应的事件前面"只能这样查；推得出的（做完一间掷了失物的退房房）见 tests/events.test.ts。
+ */
 function prompted(state: State): State {
   return {
     ...state,
-    prompt: {
-      eventIndex: 0,
-      event: { type: 'extraTowels', at: 10 },
-      options: [
-        { id: 'deliver', minutes: 2, violation: false, endsShift: false },
-        { id: 'later', minutes: 0, violation: false, endsShift: false },
-      ],
-    },
+    prompts: [
+      {
+        key: 'impostor',
+        type: 'impostor',
+        at: state.minute,
+        room: 1201,
+        options: [
+          { id: 'deliver', minutes: 2, violation: false, endsShift: false },
+          { id: 'later', minutes: 0, violation: false, endsShift: false },
+        ],
+      },
+    ],
   };
 }
 
@@ -118,10 +125,10 @@ const CASES: { [C in IllegalReasonCode]: readonly [string, () => void] } = {
       const world = controlledWorld({});
       const state = prompted(initial(world));
       expect(errorOf(() => apply(world, state, act.respond('nope')))).toContain('nope');
-      // 有的选项过了合法性检查；阶段 0 的执行部分还不处理回应，报的是另一种错。
-      const message = errorOf(() => apply(world, state, act.respond('deliver')));
-      expect(message).not.toContain('deliver');
-      expect(message).toContain('阶段 2');
+      // 有的选项过了合法性检查，回应以后花了这个选项的 2 分钟，待回应的事件清空。
+      const after = apply(world, state, act.respond('deliver'));
+      expect(after.minute).toBe(state.minute + 2);
+      expect(after.prompts).toEqual([]);
     },
   ],
   afterHardStop: [

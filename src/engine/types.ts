@@ -79,14 +79,44 @@ export interface RoomTruth {
   descriptionId: string | null;
 }
 
-/** 事件同样在生成时掷好。绑定房间的事件谁打扫谁遇到，绑定时刻的事件只落在当时在场的人身上。 */
+/** 事件的类型，七种（docs/DESIGN.md 的"事件"）。 */
+export type EventType = ScheduledEvent['type'];
+
+/** 绑定房间的四种事件：每间房至多一个，标识带房号。 */
+export type RoomEventType = 'showerNoise' | 'guestReturns' | 'maintenance' | 'lostProperty';
+
+/**
+ * 事件的标识：绑定房间的四种是类型加房号（例如 'lostProperty:1204'），每班至多一个的三种只写类型。
+ * 只含公开的内容，没有事件表的下标：一个事件发生了，标识才进 State，所以两个世界只差还没发生的事件时，
+ * 同一串动作走出来的 State 完全相同。generate 保证同一个标识至多一个。
+ */
+export type EventKey = `${RoomEventType}:${RoomId}` | 'rushRequest' | 'extraTowels' | 'impostor';
+
+/**
+ * 事件同样在生成时掷好，不受玩家动作影响（docs/DESIGN.md 的"事件"）。绑定房间的事件谁打扫那间房谁遇到；
+ * 前台催房掷定房间和时刻，到点时那间没做完才催；加送毛巾和冒充者掷定一个时刻，落在这以后第一个碰上的时机。
+ * 要玩家选的只有失物和冒充者两种，都在一步动作结束的那一刻弹出；其余五种发生了就生效。
+ */
 export type ScheduledEvent =
+  /** 续住房和请勿打扰房：敲门这一关过了（客人不在）、第一次要开门时，听到淋浴声。 */
   | { type: 'showerNoise'; room: RoomId }
-  | { type: 'guestReturns'; room: RoomId; at: Minute; outcome: 'continue' | 'comeBackLater' }
+  /**
+   * 续住房和请勿打扰房：打扫到第 afterWork 分钟（这间房累计做掉的分钟数）时客人回来，说 outcome。
+   * 0 < afterWork < 这间房的打扫总时长。
+   */
+  | { type: 'guestReturns'; room: RoomId; afterWork: Minute; outcome: 'continue' | 'comeBackLater' }
+  /**
+   * 前台催房：到 at 时 room 还没做完才催。room 是退房房，不是贵宾房，退房时刻不晚于 at。0 < at < 17:00：
+   * 开工那一刻没有在那以前开始的动作，催不到；17:00 以后不再发生事件（rules.ts 对这两种都不催）。
+   */
   | { type: 'rushRequest'; room: RoomId; at: Minute }
+  /** 加送毛巾：at 以后，步行途中第一次到一个有房间的门位（门位不是 0）时。 */
   | { type: 'extraTowels'; at: Minute }
+  /** 发现维修问题：做完这间房时。 */
   | { type: 'maintenance'; room: RoomId }
+  /** 捡到失物：做完这间退房房时弹出。valuable 是贵重物品，弹出时揭晓。 */
   | { type: 'lostProperty'; room: RoomId; valuable: boolean }
+  /** 自称客人的人请你开门：at 以后第一次做完一间房时弹出。 */
   | { type: 'impostor'; at: Minute };
 
 export interface World {
@@ -126,9 +156,9 @@ export type Action =
 export type IllegalReason =
   /** 班次已经结束，没有合法动作。 */
   | { readonly code: 'ended' }
-  /** 有待回应的事件，只能回应。阶段 0 没有事件，不会出现。 */
+  /** 有待回应的事件，只能回应。 */
   | { readonly code: 'mustRespond' }
-  /** 回应时选了待回应的事件里没有的选项。option 是提交的选项编号。阶段 0 不会出现。 */
+  /** 回应时选了待回应的事件里没有的选项。option 是提交的选项编号。 */
   | { readonly code: 'noSuchOption'; readonly option: string }
   /** 到了 17:00（hardStop），只能还车。 */
   | { readonly code: 'afterHardStop'; readonly hardStop: Minute }
@@ -180,14 +210,14 @@ export interface RoomProgress {
   doneAt: Minute | null;
   /**
    * 已经做掉的打扫分钟数。开门开始打扫时扣布草；完成时等于总时长。
-   * 17:00 截断（以及阶段 2 的打断）后保留已做的分钟数；续做耗时为总时长减它，续做时不再扣、也不再检查布草。
+   * 停在 17:00，或者客人回来说请稍后再来以后，保留已做的分钟数；续做耗时为总时长减它，续做时不再扣、也不再检查布草。
    */
   workDone: Minute;
-  /** 退房房：主管是否已标记"已退"。只由打电话设置；其他房型恒为 false。 */
+  /** 退房房：是否已标记"已退"。由打电话设置，前台催房也会顺带设置；其他房型恒为 false。 */
   flaggedDeparted: boolean;
   /**
    * 客人告知的回来时间（已向上取整）。有约束力：到达时刻早于它时，这间房不是合法的打扫目标。
-   * 只由敲门被拒写入（阶段 2 的淋浴声和"请稍后再来"也写它）；延迟退房不预填。null 表示没有这项限制。
+   * 由敲门被拒、淋浴声和客人回来说请稍后再来写入；延迟退房不预填。null 表示没有这项限制。
    */
   knownAvailableFrom: Minute | null;
   /** 是否开过门。开过门才知道脏乱档位。 */
@@ -198,35 +228,92 @@ export interface RoomProgress {
   rushDeadline: Minute | null;
 }
 
+/** 待回应事件的一个选项。 */
 export interface EventOption {
-  id: string;
-  minutes: Minute;
+  /** 回应时提交的编号，在同一个事件的选项里不重复。 */
+  readonly id: string;
+  /** 选了花多少分钟。 */
+  readonly minutes: Minute;
   /** 选了会被记违规，本班不计星。 */
-  violation: boolean;
+  readonly violation: boolean;
   /** 选了班次立即结束并判负。 */
-  endsShift: boolean;
+  readonly endsShift: boolean;
 }
 
-/** 弹出后必须先回应的事件。 */
-export interface EventPrompt {
-  /** 在 world.events 里的下标。 */
-  eventIndex: number;
-  event: ScheduledEvent;
-  options: EventOption[];
-}
+/**
+ * 弹出后必须先回应的事件：只有两种操守事件，都在一步动作结束的那一刻弹出。只含弹出时已经揭晓的内容，
+ * State 和 View 里是同一份。at 是弹出的时刻，room 是在哪间房（失物：捡到它的退房房；冒充者：刚做完、站在门口的那间）。
+ */
+export type EventPrompt =
+  | {
+      readonly key: EventKey;
+      readonly type: 'lostProperty';
+      readonly at: Minute;
+      readonly room: RoomId;
+      readonly valuable: boolean;
+      readonly options: readonly EventOption[];
+    }
+  | {
+      readonly key: EventKey;
+      readonly type: 'impostor';
+      readonly at: Minute;
+      readonly room: RoomId;
+      readonly options: readonly EventOption[];
+    };
+
+/**
+ * 日志里记的一个事件：这一步里发生的，只有发生时已经公开的细节，at 是发生（弹出）的时刻。
+ * 加送毛巾记在哪个门位、花了几分钟、实际给了几份：这一步里那个门位以后的门位，到达时刻都往后挪这么多
+ * （recall 和轨迹图靠它还原）。前台催房到点时那间已经做完、掷到了却没碰上的事件，都不记。
+ */
+export type EventRecord =
+  | { readonly type: 'showerNoise'; readonly at: Minute; readonly room: RoomId; readonly comeBackAt: Minute }
+  | {
+      readonly type: 'guestReturns';
+      readonly at: Minute;
+      readonly room: RoomId;
+      readonly outcome: 'continue' | 'comeBackLater';
+      /** 说请 30 分钟后再来时，几点以后能再来；说请继续时为 null。 */
+      readonly comeBackAt: Minute | null;
+    }
+  | { readonly type: 'rushRequest'; readonly at: Minute; readonly room: RoomId; readonly deadline: Minute }
+  | {
+      readonly type: 'extraTowels';
+      readonly at: Minute;
+      readonly place: Place;
+      readonly minutes: Minute;
+      /** 实际给出的份数：车里够就是 params 里的份数，不够就是车里剩的。 */
+      readonly linen: number;
+    }
+  | { readonly type: 'maintenance'; readonly at: Minute; readonly room: RoomId; readonly minutes: Minute }
+  /** 弹出，等回应。 */
+  | { readonly type: 'lostProperty'; readonly at: Minute; readonly room: RoomId; readonly valuable: boolean }
+  /** 弹出，等回应。 */
+  | { readonly type: 'impostor'; readonly at: Minute; readonly room: RoomId };
 
 export type Outcome =
   /** minutes：本次动作里打扫的分钟数，不含步行。 */
   | { readonly type: 'cleaned'; readonly room: RoomId; readonly minutes: Minute }
   | { readonly type: 'knockRefused'; readonly room: RoomId; readonly comeBackAt: Minute }
-  /** workDone：这间房累计已做的分钟数。阶段 2 再给 reason 加上事件原因。 */
-  | { readonly type: 'interrupted'; readonly room: RoomId; readonly workDone: Minute; readonly reason: 'hardStop' }
+  /** workDone：这间房累计已做的分钟数。停在 17:00，或者客人回来说请 30 分钟后再来。 */
+  | {
+      readonly type: 'interrupted';
+      readonly room: RoomId;
+      readonly workDone: Minute;
+      readonly reason: 'hardStop' | 'guestReturns';
+    }
+  /**
+   * 到了门口没进去，这一步在门口结束：听到淋浴声；加送毛巾以后车里的布草不够这一间第一次开门要扣的份数（linenShort），
+   * 或者已经来不及在 17:00 前敲一次门（hardStop）。后两种只在这一步里加送过毛巾时发生。敲门被拒照旧是 knockRefused。
+   */
+  | { readonly type: 'turnedBack'; readonly room: RoomId; readonly reason: 'showerNoise' | 'linenShort' | 'hardStop' }
   | { readonly type: 'restocked' }
   /** 两个列表都只列这通电话新得知的房间，按 world.rooms 的顺序。房态的截止时刻是这条日志的 end。 */
   | { readonly type: 'called'; readonly newlyDeparted: readonly RoomId[]; readonly newlyLifted: readonly RoomId[] }
   | { readonly type: 'breakTaken' }
   | { readonly type: 'waited'; readonly minutes: Minute }
-  | { readonly type: 'responded'; readonly option: string }
+  /** 回应了待回应的第一个事件 event，选了 option。 */
+  | { readonly type: 'responded'; readonly event: EventKey; readonly option: string }
   | { readonly type: 'finished' };
 
 /**
@@ -245,15 +332,24 @@ export interface LogEntry {
   /** 提交的动作按类型重建的副本：只留这个类型的字段，键的顺序固定。 */
   readonly action: Action;
   readonly outcome: Outcome;
-  /** 这条动作实际走过的分钟数。打电话和等待为 0。 */
+  /** 这条动作实际走过的分钟数，不含加送毛巾停下的分钟数。打电话、等待和回应为 0。 */
   readonly walk: Minute;
   /** 本动作中路过或停留时新得知已摘牌的请勿打扰房，按 world.rooms 的顺序。电话得知的记在 called 里，不在这里。 */
   readonly noticedLifted: readonly RoomId[];
+  /** 这一步里发生的事件，按时刻先后（同一分钟按 docs/DESIGN.md 事件表里的顺序）。和 State.fired 一一对应。 */
+  readonly events: readonly EventRecord[];
 }
 
-/** 'returned' 是 17:00 前自己收工并还车；'hardStop' 是到了 17:00 之后只能还车，还完车结束；'failed' 留给阶段 2 的判负。 */
+/**
+ * 'returned' 是 17:00 前自己收工并还车；'hardStop' 是到了 17:00 之后只能还车，还完车结束；
+ * 'failed' 是判负：自称客人的人请你开门时帮忙开了门，班次立即结束，最后一条日志是那次回应，没有成绩。
+ */
 export type ShiftEnd = 'returned' | 'hardStop' | 'failed';
 
+/**
+ * 随动作变化的进度。每个字段都是玩家已经知道的（事件用公开的内容标识，不用事件表的下标），
+ * 所以 stateOfView（observe.ts）能从 View 原样还原 State。
+ */
 export interface State {
   /** 当前时刻。班次以 'returned' 或 'hardStop' 结束时，等于还车完成的时刻，也就是最后一条日志的 end。 */
   minute: Minute;
@@ -262,9 +358,11 @@ export interface State {
   cart: number;
   breakTaken: boolean;
   rooms: RoomProgress[];
-  prompt: EventPrompt | null;
-  /** 已经触发过的事件在 world.events 里的下标。 */
-  firedEvents: number[];
+  /** 待回应的事件，按弹出的先后；不为空时只能回应第一个。只在一步动作结束的那一刻弹出。 */
+  prompts: EventPrompt[];
+  /** 已经发生的事件的标识，按发生的先后，和日志里各条的 events 一一对应。 */
+  fired: EventKey[];
+  /** 本班有没有违规（回应时选了违规的选项）。 */
   violation: boolean;
   /** 班次是否结束以及怎么结束的；进行中为 null。 */
   ended: ShiftEnd | null;
@@ -303,7 +401,7 @@ export interface RoomView {
 
 /**
  * 玩家和只看 View 的策略能看到的全部，由 observe 按白名单逐字段构造。
- * 不含种子、参数、事件表和已触发事件的下标；不和 World、params 共用对象，日志条目和 State 共用。
+ * 不含种子、参数和事件表；不和 World、params 共用对象，日志条目和待回应的事件和 State 共用。
  * 字段都是只读的；策略不能修改 View（测试和共用驱动函数 runShift 会把交给策略的 View 深度冻结）。
  */
 export interface View {
@@ -313,8 +411,10 @@ export interface View {
   readonly breakTaken: boolean;
   /** 按 world.rooms 的顺序。 */
   readonly rooms: readonly RoomView[];
-  /** 阶段 0 没有事件，恒为 null。阶段 2 换成不含隐藏结果的事件视图类型。 */
-  readonly prompt: null;
+  /** 待回应的事件，和 State 的相同（同一份对象）。 */
+  readonly prompts: readonly EventPrompt[];
+  /** 已经发生的事件的标识，和 State 的相同。 */
+  readonly fired: readonly EventKey[];
   readonly violation: boolean;
   readonly ended: ShiftEnd | null;
   /** State 的完整日志：每次 apply 一条，记着动作（按类型重建的副本）和结果。策略需要的历史从这里推。 */
@@ -367,7 +467,7 @@ export interface Score {
   walkedMinutes: Minute;
   /** 本班有没有违规（阶段 2 的操守事件）。违规的班次不计星，不加罚时。 */
   violation: boolean;
-  /** 判负。阶段 0 恒为 false：判负的班次 score 直接抛错，怎么计分到阶段 2 再定。 */
+  /** 判负。恒为 false：判负的班次没有成绩，score 直接抛错（docs/DESIGN.md 的"计分"）。 */
   failed: boolean;
 }
 
@@ -384,6 +484,8 @@ export interface Engine {
   apply(world: World, state: State, action: Action): State;
   /** 隐藏所有还没揭晓的信息。 */
   observe(world: World, state: State): View;
+  /** observe 的反面：State 的字段都是玩家知道的，从 View 原样还原。对任意可达的状态，stateOfView(observe(world, state), world.params) 等于 state。 */
+  stateOfView(view: View, params: Params): State;
   /**
    * 按 View 判定的合法动作，和 legalActions 共用同一份判定；对任意状态 legalActionsForView(observe(world, state), world.params)
    * 与 legalActions(world, state) 相同。两者的等待都只列上限那一档，1 到上限之间的整数分钟同样合法。

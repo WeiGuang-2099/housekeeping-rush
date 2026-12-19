@@ -14,7 +14,8 @@
  *    （src/policies/rulebook.ts），在 npm run sim 里各跑一遍，再定老手用哪一个。
  *
  * 3. 候选。基础策略此刻自己的动作排第一，后面是 legalActions(world, state) 里别的动作（等待只列上限那一档，
- *    和合法动作的列法一样；基础策略自己的等待分钟数不同时另算一个候选）。
+ *    和合法动作的列法一样；基础策略自己的等待分钟数不同时另算一个候选）。有待回应的事件时，违规和判负的选项不算候选：
+ *    幽灵永远按规矩做（docs/DESIGN.md 的"违规和判负"），不然不处理失物省几分钟，它就会选；判负的班次也没有成绩。
  *
  * 4. 挑法。每个候选的值：在真实世界上执行它，班次没结束就让基础策略从那里做到结束（第 5 条），取 score 的等效下班时间。
  *    挑值最小的，一样小时取排在前面的，所以基础策略自己的动作在打平时胜出。世界是确定的，基础策略无记忆、只看 View
@@ -63,13 +64,21 @@ export function clairvoyant(base: Policy): OraclePolicy {
   };
 }
 
+/** 回应事件时选的是不是按规矩的选项（既不违规也不判负）；别的动作都算。 */
+function byTheRules(action: Action, state: State): boolean {
+  if (action.type !== 'respond') return true;
+  const option = state.prompts[0]?.options.find((candidate) => candidate.id === action.option);
+  return option !== undefined && !option.violation && !option.endsShift;
+}
+
 /**
  * 这一步的全部候选和它们的值，按文件开头第 3 条的顺序：基础策略自己的动作排第一。班次已经结束时抛错。
  */
 export function clairvoyantCandidates(world: World, state: State, base: Policy): Candidate[] {
   if (state.ended !== null) throw new Error('千里眼：班次已经结束，没有合法动作');
   const own = base(observe(world, state), world.params);
-  const actions = [own, ...legalActions(world, state).filter((action) => !sameAction(action, own))];
+  const others = legalActions(world, state).filter((action) => !sameAction(action, own) && byTheRules(action, state));
+  const actions = [own, ...others];
   return actions.map((action) => {
     const next = apply(world, state, action);
     return { action, value: score(world, next.ended === null ? rollout(world, next, base) : next).equivalentFinish };

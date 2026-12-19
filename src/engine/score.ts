@@ -13,12 +13,12 @@
  *    整班不摘的，以及收工以后才摘的，不算。自己收工时，已知摘牌的请勿打扰房一定已经做完（这是收工的条件），
  *    所以这时算未完成的，只会是收工那一刻玩家还不知道已经摘牌的请勿打扰房。
  *
- * 4. 时限。贵宾房的时限（vipDeadline）在 World 里，前台催房的时限（rushDeadline）在 State 里，由阶段 2 的事件设置。
+ * 4. 时限。贵宾房的时限（vipDeadline）在 World 里，前台催房的时限（rushDeadline）在 State 里，由前台催房的事件设置。
  *    完成时刻不晚于时限算按时；晚于时限做完，或者没做完，算超时。没做完的再算一次未完成，两项叠加。
  *    一间房既是贵宾房又被催房时，两个时限各算各的。
  *
- * 5. 只给结束的班次计分。state 和 world 的房间对不上、班次还没结束、判负（阶段 2 才有，怎么计分到时再定），
- *    或者最后一条日志不是收工还车，都直接抛错，不给出一个悄悄出错的成绩。
+ * 5. 只给结束的班次计分。state 和 world 的房间对不上、班次还没结束、判负（判负没有成绩，docs/DESIGN.md 的"计分"），
+ *    或者最后一条日志不是收工还车，都直接抛错，不给出一个悄悄出错的成绩。违规的班次照常计分，Score.violation 为 true。
  *
  * 6. 纯函数。不修改 world 和 state，没有随机数，不读系统时间，同样的输入给出相同的输出。
  *    返回的 Score 每次新建，只有数字和布尔值，不和 world、state 共用对象。
@@ -91,7 +91,7 @@ function pairRooms(world: World, state: State): RoomPair[] {
 /** 结束的班次的最后一条日志，也就是收工还车那一条。班次还没结束、判负，或者最后一条日志不是收工还车，就抛错。 */
 function finishEntry(state: State): LogEntry {
   if (state.ended === null) throw new Error('score: 班次还没结束，收工还车以后才能计分');
-  if (state.ended === 'failed') throw new Error('score: 判负的班次怎么计分要到阶段 2 才定');
+  if (state.ended === 'failed') throw new Error('score: 判负的班次没有成绩');
   const last = state.log[state.log.length - 1];
   if (last === undefined || last.action.type !== 'finish' || last.outcome.type !== 'finished') {
     throw new Error('score: 班次已经结束，最后一条日志却不是收工还车');

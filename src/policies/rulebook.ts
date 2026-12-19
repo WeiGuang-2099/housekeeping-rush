@@ -13,6 +13,7 @@
  *    recall 读。
  *
  * 2. 每一步按下面的顺序决定，前面的成立就不再往下看：
+ *    (0) 有待回应的事件：按规矩回应排在第一个的（properResponse，选第一个既不违规也不判负的选项）。这时只能回应。
  *    (1) 17:00 起：收工还车。这时只能还车。
  *    (2) 14:30 起还没休息：休息。这时只能休息。
  *    (3) 上一个动作不是打电话，打电话合法，并且这通电话期望能问出的新消息（第 4 条）大于 0、不少于
@@ -58,11 +59,11 @@
  *    - 期望能问出的新消息是浮点数加起来的，和 callNews 正好相等时（例如五间各 0.2）可能因为舍入落在任一边，不另加容差；
  *      同一个 View 照样给出同一个动作。
  *    - 班次结束以后没有合法动作，调用会抛错。
- *    - 阶段 2 加了事件以后，待回应的事件要先回应，到时再补这一条。
  */
 
 import {
   legalActionsForView,
+  properResponse,
   recall,
   walkMinutes,
   type Action,
@@ -80,6 +81,8 @@ import {
 /** 手写规则。每一步怎么决定见文件开头。 */
 export const rulebook: Policy = (view, params) => {
   if (view.ended !== null) throw new Error('手写规则：班次已经结束，没有合法动作');
+  // (0) 有待回应的事件：只能回应，按规矩选（第一个既不违规也不判负的选项）。
+  if (view.prompts.length > 0) return properResponse(view.prompts);
   const legal = legalActionsForView(view, params);
 
   // (1) 17:00 起只能还车。(2) 14:30 起还没休息，只能休息。

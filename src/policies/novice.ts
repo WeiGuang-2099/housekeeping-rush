@@ -9,6 +9,7 @@
  *    数值都从 params 读：休息时刻是 params.novice.breakAt，其余的经由 legalActionsForView 和 walkMinutes 读。
  *
  * 2. 每一步按下面的顺序决定，前面的成立就不再往下看：
+ *    (0) 有待回应的事件：按规矩回应排在第一个的（properResponse：第一个既不违规也不判负的选项）。这时只能回应。
  *    (1) 17:00 起：收工还车。这时只能还车。
  *    (2) 还没休息，并且到了 params.novice.breakAt（12:30）：回服务间休息，手上有能做的房间也先休息。
  *        14:30 起还没休息时只能休息，也落在这一条里，因为 breakAt 早于 14:30（tests/params.test.ts 检查三档）。
@@ -37,11 +38,13 @@
  *      到 12:30 去休息，休息完再收工。
  *    - 收工之前，还有不知道摘牌的请勿打扰房，就按 (4)a 先打一次电话：问出摘牌就去做，问不出再收工。
  *    - 班次结束以后没有合法动作，调用新手会抛错。驱动函数不该在班次结束后调用策略。
- *    - 阶段 0 没有事件。阶段 2 加了事件以后，待回应的事件要先回应，到时再补这一条。
+ *    - 事件发生以后不另想办法：被淋浴声、客人回来挡在门外的房间有了回来时间，照第 3 条按它判断；加送毛巾以后布草不够，
+ *      照 (3) 先补货；做了一半的房间（客人说请稍后再来）续做时不扣布草，照样按最近挑。
  */
 
 import {
   legalActionsForView,
+  properResponse,
   walkMinutes,
   type Action,
   type Minute,
@@ -54,6 +57,8 @@ import {
 /** 新手幽灵。每一步怎么决定见文件开头。 */
 export const novice: Policy = (view, params) => {
   if (view.ended !== null) throw new Error('新手：班次已经结束，没有合法动作');
+  // (0) 有待回应的事件：只能回应，按规矩选。
+  if (view.prompts.length > 0) return properResponse(view.prompts);
   const legal = legalActionsForView(view, params);
 
   // (1) 17:00 起只能还车。

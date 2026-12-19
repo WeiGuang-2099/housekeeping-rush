@@ -40,6 +40,7 @@ describe('restock', () => {
       outcome: { type: 'restocked' },
       walk: 8,
       noticedLifted: [],
+      events: [],
     });
     expect(state.cart).toBe(capacity[tier]);
     expect(state.place).toEqual(S);
@@ -59,6 +60,7 @@ describe('restock', () => {
       outcome: { type: 'restocked' },
       walk: 0,
       noticedLifted: [],
+      events: [],
     });
     expect(after.cart).toBe(8);
     // 补货后的位置是服务间的副本，不与 params 共享。
@@ -84,6 +86,7 @@ describe('break', () => {
       outcome: { type: 'breakTaken' },
       walk: 8,
       noticedLifted: [],
+      events: [],
     });
     expect(state.breakTaken).toBe(true);
     expect(state.place).toEqual(S);
@@ -122,6 +125,7 @@ describe('break', () => {
       outcome: { type: 'breakTaken' },
       walk: 4,
       noticedLifted: [],
+      events: [],
     });
   });
 
@@ -191,6 +195,7 @@ describe('强制休息', () => {
       outcome: { type: 'breakTaken' },
       walk: 1,
       noticedLifted: [],
+      events: [],
     });
     expect(state.breakTaken).toBe(true);
   });
@@ -217,6 +222,7 @@ describe('wait', () => {
       outcome: { type: 'waited', minutes: 3 },
       walk: 0,
       noticedLifted: [],
+      events: [],
     });
     expect(state.minute).toBe(21);
     expect(state.place).toEqual({ floor: 12, door: 3 });
@@ -329,6 +335,7 @@ describe('finish：收工还车', () => {
       outcome: { type: 'finished' },
       walk: 8,
       noticedLifted: [],
+      events: [],
     });
     expect(state.log).toHaveLength(before + 1);
     expect(state.ended).toBe('returned');
@@ -425,6 +432,7 @@ describe('17:00 截断', () => {
       outcome: { type: 'interrupted', room: 1201, workDone: 9, reason: 'hardStop' },
       walk: 1,
       noticedLifted: [],
+      events: [],
     });
     expect(state.minute).toBe(510);
     expect(state.place).toEqual({ floor: 12, door: 1 });
@@ -497,6 +505,7 @@ describe('17:00 之后', () => {
       outcome: { type: 'finished' },
       walk: 1,
       noticedLifted: [],
+      events: [],
     });
     expect(state.ended).toBe('hardStop');
     expect(state.minute).toBe(516);

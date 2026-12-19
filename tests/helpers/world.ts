@@ -3,7 +3,7 @@
  *
  * 从 generate 生成的世界出发，按房号整个换掉任务单信息和隐藏信息
  * （kind、clue、mess、availableFrom、lateCheckout、vipDeadline、dndLiftsAt）。
- * id 和 place 仍由房号决定，events 仍为空。descriptionId 是可选的：写了就用写的，不写就是 null：受控世界换了房型、
+ * id 和 place 仍由房号决定。事件默认没有，要的话用 options.events 写明（掷好的事件，同一个标识至多一个）。descriptionId 是可选的：写了就用写的，不写就是 null：受控世界换了房型、
  * 线索和脏乱，生成时挑的描述对不上（generate 在这里不带描述目录，给的本来就是 null）；departure、stayover、dnd
  * 不给它默认值。
  *
@@ -14,7 +14,7 @@
 
 import { generate } from '../../src/engine/generate';
 import { PARAMS, type Params, type Tier } from '../../src/engine/params';
-import type { Clue, MessLevel, Minute, RoomId, RoomKind, World } from '../../src/engine/types';
+import type { Clue, MessLevel, Minute, RoomId, RoomKind, ScheduledEvent, World } from '../../src/engine/types';
 
 /** 受控世界里每间房写明的字段。 */
 export interface RoomSetup {
@@ -81,6 +81,8 @@ export interface WorldOptions {
   tier?: Tier;
   params?: Params;
   seed?: string;
+  /** 掷好的事件，默认没有。 */
+  events?: ScheduledEvent[];
 }
 
 /** 按房号写明房间的受控世界。没写到的房间是整班不摘牌的请勿打扰房（见文件开头）。 */
@@ -100,6 +102,7 @@ export function controlledWorld(rooms: Record<RoomId, RoomSetup>, options: World
       id: room.id,
       place: room.place,
     })),
+    events: options.events ?? [],
   };
 }
 

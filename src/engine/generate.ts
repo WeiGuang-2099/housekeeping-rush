@@ -37,6 +37,11 @@
  *    和它自己的随机流决定，不看别的房间，所以开门看到的描述不比脏乱档位多透露任何东西。
  *    不去重，同一班里两间标签相同的房间可能拿到同一条：按"本班已经用过的不再用"去重，开门看到的描述就会受
  *    别的、还没开门的房间的脏乱影响，等于泄露隐藏信息。目录里有空的或重复的编号时报错。
+ *
+ * 6. 事件（docs/DESIGN.md 的"事件"）由 generateEvents 掷：只看种子、params 和已经掷好的房间，各用自己的随机流，
+ *    绑定房间的四种是 `room:房号:用途`（用途是事件的类型），每班至多一个的三种是 `${seed}:类型`，所以加了事件以后
+ *    已有种子的房间逐字不变，调一种事件的概率也不影响别的事件。阶段 2 分几步做：现在 generate 还不调用它，实际的班次
+ *    没有事件，测试用它造带事件的世界；界面能显示、能回应事件以后，generate 再调用它（docs/TASKS.md 阶段 2）。
  */
 
 import { allRooms, placeOf } from './layout';
@@ -52,6 +57,7 @@ import type {
   RoomId,
   RoomKind,
   RoomTruth,
+  ScheduledEvent,
   StayClue,
   World,
 } from './types';
@@ -94,8 +100,64 @@ export function generate(seed: string, params: Params, descriptions: readonly De
   const withVips = assignVipDeadlines(ensureVipCandidates(drawn, params, vipRng), params, vipRng);
   const rooms = describeRooms(withVips, descriptions, stream);
 
-  // 事件在阶段 2 加入，用自己的随机流掷。
+  // 事件由 generateEvents 掷（见文件开头第 6 条），界面能显示、能回应事件以后再在这里调用。
   return { seed, params, rooms, events: [] };
+}
+
+/**
+ * 掷一班的事件（文件开头第 6 条）。rooms 是这个种子掷好的房间（generate 的结果里的 rooms），按它的顺序逐间掷
+ * 绑定房间的四种：续住房和请勿打扰房的淋浴声、客人中途回来，每间房的维修，退房房的失物；再掷每班至多一个的
+ * 前台催房、加送毛巾、冒充者。返回的列表就按这个顺序，同一个标识（类型加房号，每班一个的只有类型）至多一个。
+ * 前台催房先掷时刻，再在到那一刻已经退了房、不是贵宾房的退房房里等概率掷一间，一间都没有就不催。
+ * 客人回来的那一分钟在这间房的打扫时长里等概率（不含 0 和总时长），总时长不到 2 分钟就没有这个事件。
+ */
+export function generateEvents(seed: string, params: Params, rooms: readonly RoomTruth[]): ScheduledEvent[] {
+  const stream = (purpose: string): Rng => createRng(`${seed}:${purpose}`);
+  const ev = params.events;
+  const events: ScheduledEvent[] = [];
+
+  for (const room of rooms) {
+    const roomStream = (type: ScheduledEvent['type']): Rng => stream(`room:${room.id}:${type}`);
+    if (room.kind !== 'departure') {
+      if (roomStream('showerNoise').chance(ev.showerNoise.chancePerStayover)) {
+        events.push({ type: 'showerNoise', room: room.id });
+      }
+      const returns = roomStream('guestReturns');
+      const total = cleanMinutes(room.kind, room.mess, params);
+      if (returns.chance(ev.guestReturns.chancePerStayover) && total >= 2) {
+        const afterWork = returns.int(1, total - 1);
+        const outcome = returns.chance(ev.guestReturns.continueChance) ? 'continue' : 'comeBackLater';
+        events.push({ type: 'guestReturns', room: room.id, afterWork, outcome });
+      }
+    }
+    if (roomStream('maintenance').chance(ev.maintenance.chancePerRoom)) {
+      events.push({ type: 'maintenance', room: room.id });
+    }
+    if (room.kind === 'departure') {
+      const lost = roomStream('lostProperty');
+      if (lost.chance(ev.lostProperty.chancePerDeparture)) {
+        events.push({ type: 'lostProperty', room: room.id, valuable: lost.chance(ev.lostProperty.valuableShare) });
+      }
+    }
+  }
+
+  const rush = stream('rushRequest');
+  if (rush.chance(ev.rushRequest.chancePerShift)) {
+    const at = minuteIn(rush, ev.rushRequest.from, ev.rushRequest.to);
+    const candidates = rooms.filter(
+      (room) => room.kind === 'departure' && room.vipDeadline === null && room.availableFrom <= at,
+    );
+    if (candidates.length > 0) events.push({ type: 'rushRequest', room: rush.pick(candidates).id, at });
+  }
+  const towels = stream('extraTowels');
+  if (towels.chance(ev.extraTowels.chancePerShift)) {
+    events.push({ type: 'extraTowels', at: minuteIn(towels, ev.extraTowels.from, ev.extraTowels.to) });
+  }
+  const impostor = stream('impostor');
+  if (impostor.chance(ev.impostor.chancePerShift)) {
+    events.push({ type: 'impostor', at: minuteIn(impostor, ev.impostor.from, ev.impostor.to) });
+  }
+  return events;
 }
 
 /** 参数自相矛盾时直接报错，不生成一个悄悄出错的世界。 */

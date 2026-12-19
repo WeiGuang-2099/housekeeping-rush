@@ -20,15 +20,16 @@
  *
  * 策略（src/policies 下的源码，含子目录）做同样的禁用名字检查：策略也不依赖界面，能在 Node 里直接跑（硬约束 7），
  * 也不用 Math.random、系统时间和 import.meta。另外守住 docs/DESIGN.md 公平性约束的第 3 道里的静态检查：
- * 只看 View 的策略拿不到 World，可是引擎公开的 generate 能按种子重建整个世界。策略按约定从 src/engine/index.ts 导入，
- * generate 也经它转出，所以按导入的名字查，不按模块路径查：
- * - import 和 export ... from 的导入子句（关键字和 from 之间的部分）里不许出现 generate 这个名字，别名、转出也算；
+ * 只看 View 的策略拿不到 World，可是引擎公开的 generate 能按种子重建整个世界，generateEvents 能按种子掷出整班的事件。
+ * 策略按约定从 src/engine/index.ts 导入，这两个函数也经它转出，所以按导入的名字查，不按模块路径查：
+ * - import 和 export ... from 的导入子句（关键字和 from 之间的部分）里不许出现 generate、generateEvents 这两个名字，
+ *   别名、转出也算；
  * - 不许对模块整体导入（import * as、export * from、require）：整体导入以后用 engine.generate，按名字就查不到了；
  * - 不许动态导入（import(...)，含 import.meta.glob），理由同上；
  * - 不许读 .seed，['seed'] 的写法也算。
  * 解构出种子（const { seed } = world）这类写法认不出，故意不调用 generate、照着生成过程重写一遍也认不出，都靠代码审查。
  * 新手另有一条：只从引擎的对外入口导入（模块名是 '../engine'）。手写规则（rulebook.ts，老手推演用的基础策略）同样
- * 只看 View，也只从引擎的对外入口导入。全知直接拿 World，同样不导入 generate、不读种子（它用不着），只从引擎的
+ * 只看 View，也只从引擎的对外入口导入。全知直接拿 World，同样不导入这两个函数、不读种子（它用不着），只从引擎的
  * 对外入口和新手（'./novice'，新手的走法是它的候选）导入。
  */
 
@@ -134,14 +135,14 @@ const SEED_PATTERN = /(?<!\.)\.\s*seed\b|\[\s*(['"`])seed\1\s*\]/;
 
 /**
  * 只看 View 的策略不许出现的写法（见文件开头），去掉注释以后查，按上面四种的顺序，每种最多列一次：
- * 导入子句里有 generate 这个名字；对模块整体导入（导入子句里有星号，或者用了 require，含 import x = require(...)）；
+ * 导入子句里有 generate 或 generateEvents 这个名字；对模块整体导入（导入子句里有星号，或者用了 require，含 import x = require(...)）；
  * 动态导入；读 .seed。
  */
 function policyViolations(source: string): string[] {
   const code = stripComments(source);
   const clauses = importClauses(source);
   const found: string[] = [];
-  if (clauses.some((clause) => /\bgenerate\b/.test(clause))) found.push(IMPORTS_GENERATE);
+  if (clauses.some((clause) => /\bgenerate(?:Events)?\b/.test(clause))) found.push(IMPORTS_GENERATE);
   if (clauses.some((clause) => clause.includes('*')) || /\brequire\b/.test(code)) found.push(WHOLE_MODULE);
   if (DYNAMIC_PATTERN.test(code)) found.push(DYNAMIC_LOAD);
   if (SEED_PATTERN.test(code)) found.push(READS_SEED);
@@ -234,7 +235,7 @@ describe('策略源码：没有随机数和系统时间，不依赖界面，拿�
   });
 
   it.each(Object.entries(POLICY_SOURCES))(
-    '%s：不导入 generate 这个名字，不对模块整体导入，不动态导入，不读 .seed',
+    '%s：不导入 generate 和 generateEvents 这两个名字，不对模块整体导入，不动态导入，不读 .seed',
     (_path, source) => {
       expect(policyViolations(source)).toEqual([]);
     },
@@ -381,7 +382,7 @@ describe('检测函数自检', () => {
     expect(notAllowedInRecall(reach)).toEqual(reach);
   });
 
-  it('策略的检查：导入子句里的 generate 按名字查，别名、跨行、带类型修饰、从别的模块导入、转出都算；注释里的、更长的名字不算', () => {
+  it('策略的检查：导入子句里的 generate 和 generateEvents 按名字查，别名、跨行、带类型修饰、从别的模块导入、转出都算；注释里的、别的更长的名字不算', () => {
     const samples: [string, string[]][] = [
       ["import { generate } from '../engine';", [IMPORTS_GENERATE]],
       ["import { generate as makeWorld } from '../engine';", [IMPORTS_GENERATE]],
@@ -390,7 +391,10 @@ describe('检测函数自检', () => {
       ["import { generate } from '../engine/generate';", [IMPORTS_GENERATE]],
       ["import { type generate } from '../engine';", [IMPORTS_GENERATE]],
       ["export { generate } from '../engine';", [IMPORTS_GENERATE]],
+      ["import { generateEvents } from '../engine';", [IMPORTS_GENERATE]],
+      ["import { legalActionsForView, generateEvents as roll } from '../engine';", [IMPORTS_GENERATE]],
       ["import { generateRoutes } from './routes';", []],
+      ["import { generateEventsLater } from './later';", []],
       ["// import { generate } from '../engine';\n/* import { generate } from '../engine'; */", []],
       ["import { legalActionsForView, walkMinutes, type Policy } from '../engine';", []],
     ];

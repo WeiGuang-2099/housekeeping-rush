@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import { legalActionsForView as legalActionsForViewFromIndex, observe as observeFromIndex } from '../src/engine';
 import { generate } from '../src/engine/generate';
-import { observe } from '../src/engine/observe';
+import { observe, stateOfView } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
 import { initial, legalActions, legalActionsForView } from '../src/engine/rules';
 import type {
@@ -173,7 +173,8 @@ describe('开工时的 View', () => {
         breakTaken: false,
         // 按 world.rooms 的顺序；公开字段照抄任务单，其余是初值。
         rooms: world.rooms.map(freshFromTask),
-        prompt: null,
+        prompts: [],
+        fired: [],
         violation: false,
         ended: null,
         log: [],
@@ -216,7 +217,8 @@ describe('开工时的 View', () => {
         fresh(1306, 13, 3, 'dnd', 'business'),
         fresh(1307, 13, 4, 'dnd', 'business'),
       ],
-      prompt: null,
+      prompts: [],
+      fired: [],
       violation: false,
       ended: null,
       log: [],
@@ -707,22 +709,77 @@ describe('state 和 world 的房间对不上', () => {
   });
 });
 
-describe('待回应的事件', () => {
-  it('state 带着待回应的事件时 observe 抛错', () => {
-    // 这是唯一手工拼出的 State，因为 initial 加合法动作推不出它：阶段 0 没有事件，prompt 恒为 null。
-    // View.prompt 在阶段 0 的类型就是 null，待回应的事件要到阶段 2 才有不含隐藏结果的视图类型，所以 observe 必须拒绝。
-    const world = controlledWorld({ 1201: stayover() });
-    // 对照：没有待回应事件的同一个状态不抛错。
-    expect(() => observe(world, initial(world))).not.toThrow();
-    const state: State = {
-      ...initial(world),
-      prompt: {
-        eventIndex: 0,
-        event: { type: 'extraTowels', at: 10 },
-        options: [{ id: 'deliver', minutes: 2, violation: false, endsShift: false }],
+describe('事件', () => {
+  it('待回应的事件和已发生事件的标识原样进 View：数组各复制一份，待回应的事件和 State 共用同一个对象', () => {
+    // 1201 是开工前已退的退房房，掷好了失物（不是贵重物品）：打电话标记，去做，做完弹出失物。
+    const world = controlledWorld({ 1201: departure() }, { events: [{ type: 'lostProperty', room: 1201, valuable: false }] });
+    const state = play(world, initial(world), act.call(), act.service(1201));
+    expect(state.prompts).toHaveLength(1);
+    const view = observe(world, state);
+    expect(view.prompts).toStrictEqual(state.prompts);
+    expect(view.prompts).not.toBe(state.prompts);
+    expect(view.prompts[0]).toBe(state.prompts[0]);
+    expect(view.fired).toStrictEqual(['lostProperty:1201']);
+    expect(view.fired).not.toBe(state.fired);
+    // 掷好的事件表不进 View：还没发生的事件哪里都看不到。
+    const quiet = controlledWorld({ 1201: departure() }, { events: [{ type: 'maintenance', room: 1202 }] });
+    expect(JSON.stringify(observe(quiet, initial(quiet)))).not.toContain('maintenance');
+  });
+});
+
+describe('stateOfView：从 View 还原 State', () => {
+  it('开工时还原出的就是 initial，键的顺序也相同', () => {
+    for (const params of [PARAMS.standard, PARAMS.tight, PARAMS.weekend, ODD_PARAMS]) {
+      const world = generate('state-of-view', params);
+      const state = initial(world);
+      const rebuilt = stateOfView(deepFreeze(observe(world, state)), params);
+      expect(rebuilt).toStrictEqual(state);
+      expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(state));
+    }
+  });
+
+  it('开过门、做了一半、催过、弹出了事件的状态也原样还原；还原出的状态照样能接着执行', () => {
+    // 1201 续住房，做到第 5 分钟客人回来请稍后再来；1203 退房房，150 催房；1205 退房房做完弹出失物。
+    const world = controlledWorld(
+      { 1201: stayover(), 1203: departure({ mess: 'disaster' }), 1205: departure({ mess: 'tidy' }) },
+      {
+        events: [
+          { type: 'guestReturns', room: 1201, afterWork: 5, outcome: 'comeBackLater' },
+          { type: 'rushRequest', room: 1203, at: 10 },
+          { type: 'lostProperty', room: 1205, valuable: true },
+        ],
       },
-    };
-    expect(errorOf(() => observe(world, state))).toMatch(CHINESE);
+    );
+    const state = play(world, initial(world), act.service(1201), act.call(), act.service(1205));
+    expect(state.prompts).toHaveLength(1);
+    expect(progress(state, 1201).workDone).toBe(5);
+    expect(progress(state, 1203).rushDeadline).not.toBeNull();
+    const view = deepFreeze(observe(world, state));
+    const rebuilt = stateOfView(view, world.params);
+    expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(state));
+    // 数组是新的，改它们碰不到 View。
+    expect(rebuilt.prompts).not.toBe(view.prompts);
+    expect(rebuilt.fired).not.toBe(view.fired);
+    expect(rebuilt.log).not.toBe(view.log);
+    expect(JSON.stringify(play(world, rebuilt, act.respond('register')))).toBe(
+      JSON.stringify(play(world, state, act.respond('register'))),
+    );
+  });
+
+  it('参数的楼层和 View 的房间对不上时抛出中文报错', () => {
+    const standard = generate('floors', PARAMS.standard);
+    const swapped = generate('floors', SWAPPED_12);
+    const standardView = observe(standard, initial(standard));
+    const swappedView = observe(swapped, initial(swapped));
+    expect(() => stateOfView(standardView, PARAMS.standard)).not.toThrow();
+    expect(() => stateOfView(swappedView, SWAPPED_12)).not.toThrow();
+    const cases: [string, View, Params][] = [
+      ['标准档的 View 配 ODD_PARAMS（15 间对 16 间）', standardView, ODD_PARAMS],
+      ['标准档的 View 配只有 12 楼的参数（15 间对 8 间）', standardView, FLOOR_12_ONLY],
+      ['标准档的 View 配 1203、1204 对调的参数（只有下标 2、3 不同）', standardView, SWAPPED_12],
+      ['1203、1204 对调的 View 配标准档', swappedView, PARAMS.standard],
+    ];
+    for (const [label, view, params] of cases) expect(errorOf(() => stateOfView(view, params)), label).toMatch(CHINESE);
   });
 });
 

@@ -21,6 +21,9 @@
  *    核对状态；每一步两个世界上 recall 的结果完全相同。
  * 4. 自检（fc.sample 配固定种子）：三档和 ODD_PARAMS 各自的随机轨迹都走到了 SITUATIONS 列的情形（确认时刻来自电话、
  *    步行途中路过、日志最后一条结束时的门位观察，等等），第 1 条的两边（得知、没得知）都真的查到了。
+ * 前三条另在带事件的世界上跑一遍（tests/helpers/events.ts 的 eventWorld：照真实概率掷的，或者撒得密的，各一半）。加送毛巾
+ * 在步行途中停下，后面门位的到达时刻往后挪，recall 要照同样的挪法还原（recall.ts 开头第 6 条）；客人中途回来、淋浴声、
+ * 催房、报修和失物、冒充者也都会改动轨迹。自检另查带事件的世界里走到了 EVENT_SITUATIONS 列的情形。
  */
 
 import fc from 'fast-check';
@@ -31,6 +34,7 @@ import { PARAMS, type Params } from '../src/engine/params';
 import { recall } from '../src/engine/recall';
 import { apply, initial } from '../src/engine/rules';
 import type { Action, Minute, Recall, RoomId, RoomProgress, View, World } from '../src/engine/types';
+import { eventSourceArb, eventWorld } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze, lastOf, picksArb, playShift, RUNS, seedArb, tierArb, TIMEOUT } from './helpers/play';
@@ -212,6 +216,21 @@ describe('性质：反事实', () => {
   );
 });
 
+describe('性质：反事实（带事件的世界）', () => {
+  it(
+    '三档和 ODD_PARAMS：同上，加送毛巾挪后的门位观察、客人中途回来、淋浴声、催房等改动过的轨迹上也一样',
+    () => {
+      fc.assert(
+        fc.property(seedArb, fc.constantFrom(...SET_NAMES), eventSourceArb, picksArb, (seed, set, source, picks) => {
+          expectCounterfactual(eventWorld(seed, PARAM_SETS[set], source), picks);
+        }),
+        { numRuns: RUNS },
+      );
+    },
+    TIMEOUT,
+  );
+});
+
 describe('性质：每个状态', () => {
   it(
     '三档和 ODD_PARAMS：stillHung 恰好是还不知道摘牌的请勿打扰房，按顺序；lastCallAt 是最后一通电话的挂断时刻；确认时刻不早于它、不晚于现在；都只增不减',
@@ -219,6 +238,19 @@ describe('性质：每个状态', () => {
       fc.assert(
         fc.property(seedArb, fc.constantFrom(...SET_NAMES), picksArb, (seed, set, picks) => {
           expectEveryState(generate(seed, PARAM_SETS[set]), picks);
+        }),
+        { numRuns: RUNS },
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    '带事件的世界，三档和 ODD_PARAMS：同上',
+    () => {
+      fc.assert(
+        fc.property(seedArb, fc.constantFrom(...SET_NAMES), eventSourceArb, picksArb, (seed, set, source, picks) => {
+          expectEveryState(eventWorld(seed, PARAM_SETS[set], source), picks);
         }),
         { numRuns: RUNS },
       );
@@ -240,6 +272,27 @@ describe('性质：不泄露', () => {
           noiseArb,
           (seed, set, picks, prefixLength, noise) => {
             expectSameRecall(generate(seed, PARAM_SETS[set]), picks, prefixLength, noise);
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    '带事件的世界，三档和 ODD_PARAMS：同上',
+    () => {
+      fc.assert(
+        fc.property(
+          seedArb,
+          fc.constantFrom(...SET_NAMES),
+          eventSourceArb,
+          picksArb,
+          prefixArb,
+          noiseArb,
+          (seed, set, source, picks, prefixLength, noise) => {
+            expectSameRecall(eventWorld(seed, PARAM_SETS[set], source), picks, prefixLength, noise);
           },
         ),
         { numRuns: RUNS },
@@ -285,6 +338,28 @@ function situationsOf(view: View, result: Recall, params: Params): Situation[] {
   return found;
 }
 
+/** 带事件的世界的自检要走到的情形：加送毛巾以后路过的门位观察成了某间请勿打扰房的确认时刻，以及在那以后的反事实。 */
+const EVENT_SITUATIONS = ['确认时刻是加送毛巾以后路过的门位观察', '加送毛巾以后的反事实：得知', '加送毛巾以后的反事实：没得知'] as const;
+type EventSituation = (typeof EVENT_SITUATIONS)[number];
+
+/**
+ * 带事件的世界的一个状态走到了哪些情形。加送毛巾以后路过：确认时刻落在一条有加送毛巾的日志里，晚于停下的那一刻、
+ * 早于这条日志结束（结束时的那一次不算，它不受挪动影响）。
+ */
+function eventSituationsOf(view: View, result: Recall, params: Params): EventSituation[] {
+  const towelEntries = view.log.filter((entry) => entry.events.some((event) => event.type === 'extraTowels'));
+  const shifted = (minute: Minute): boolean =>
+    towelEntries.some((entry) => entry.events.some((event) => event.type === 'extraTowels' && minute > event.at && minute < entry.end));
+  const found: EventSituation[] = [];
+  const confirmed = result.stillHung.filter((item) => item.confirmedAt !== null && shifted(item.confirmedAt));
+  if (confirmed.length > 0) found.push('确认时刻是加送毛巾以后路过的门位观察');
+  const rooms = new Set(confirmed.map((item) => item.room));
+  for (const probe of probesFor(view, result, params)) {
+    if (rooms.has(probe.room)) found.push(probe.expected ? '加送毛巾以后的反事实：得知' : '加送毛巾以后的反事实：没得知');
+  }
+  return found;
+}
+
 describe('自检', () => {
   it('三档和 ODD_PARAMS 各自的随机轨迹都走到了 SITUATIONS 列的每一种情形', () => {
     const counts = new Map<string, number>();
@@ -303,6 +378,23 @@ describe('自检', () => {
     const missing = SET_NAMES.flatMap((set) => SITUATIONS.map((situation) => `${set}：${situation}`)).filter(
       (key) => (counts.get(key) ?? 0) === 0,
     );
+    expect(missing, JSON.stringify(Object.fromEntries(counts))).toEqual([]);
+  });
+
+  it('带事件的世界，三档和 ODD_PARAMS 合起来的随机轨迹走到了 EVENT_SITUATIONS 列的每一种情形', () => {
+    const counts = new Map<string, number>();
+    for (const set of SET_NAMES) {
+      for (const [seed, source, picks] of fc.sample(fc.tuple(seedArb, eventSourceArb, picksArb), { numRuns: RUNS, seed: SAMPLE_SEED })) {
+        const world = eventWorld(seed, PARAM_SETS[set], source);
+        for (const state of playShift(world, picks).states) {
+          const view = observe(world, state);
+          for (const situation of eventSituationsOf(view, recall(view, world.params), world.params)) {
+            counts.set(situation, (counts.get(situation) ?? 0) + 1);
+          }
+        }
+      }
+    }
+    const missing = EVENT_SITUATIONS.filter((situation) => (counts.get(situation) ?? 0) === 0);
     expect(missing, JSON.stringify(Object.fromEntries(counts))).toEqual([]);
   });
 });

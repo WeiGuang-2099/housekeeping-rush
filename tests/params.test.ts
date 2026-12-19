@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { SHIFT_START_OF_DAY, toClock } from '../src/engine/clock';
 import { allRooms, placeOf, walkMinutes } from '../src/engine/layout';
-import { PARAMS, tierForWeekday, type MessDistribution, type Tier } from '../src/engine/params';
+import { PARAMS, tierForWeekday, type MessDistribution, type Params, type Tier } from '../src/engine/params';
 import { cleanMinutes } from '../src/engine/rules';
-import type { MessLevel, RoomKind } from '../src/engine/types';
+import type { MessLevel, Minute, RoomKind } from '../src/engine/types';
+import { ODD_PARAMS } from './helpers/params';
 import { objectsIn } from './helpers/play';
 
 const TIERS: Tier[] = ['standard', 'tight', 'weekend'];
@@ -86,6 +87,39 @@ describe.each(TIERS)('params：%s 档', (tier) => {
     expect(params.vipDeadlines.length).toBeLessThanOrEqual(params.mix.departures);
     expect(params.cart.capacity).toBeGreaterThanOrEqual(params.rooms.departure.linen);
   });
+
+  it('事件的概率都在 0 到 1 之间；催房、加送毛巾、冒充者的时段是开工以后、17:00 以前的非空整数区间，催房的从 1 分钟起', () => {
+    const ev = params.events;
+    const chances: [string, number][] = [
+      ['showerNoise.chancePerStayover', ev.showerNoise.chancePerStayover],
+      ['guestReturns.chancePerStayover', ev.guestReturns.chancePerStayover],
+      ['guestReturns.continueChance', ev.guestReturns.continueChance],
+      ['rushRequest.chancePerShift', ev.rushRequest.chancePerShift],
+      ['extraTowels.chancePerShift', ev.extraTowels.chancePerShift],
+      ['maintenance.chancePerRoom', ev.maintenance.chancePerRoom],
+      ['lostProperty.chancePerDeparture', ev.lostProperty.chancePerDeparture],
+      ['lostProperty.valuableShare', ev.lostProperty.valuableShare],
+      ['impostor.chancePerShift', ev.impostor.chancePerShift],
+    ];
+    for (const [name, chance] of chances) {
+      expect(chance, name).toBeGreaterThanOrEqual(0);
+      expect(chance, name).toBeLessThanOrEqual(1);
+    }
+    // 时段 [from, to) 左闭右开，掷出来的是 from 到 to - 1 之间的整数分钟：to 不晚于 17:00，掷出来的时刻就都早于 17:00。
+    const windows: [string, number, number][] = [
+      ['rushRequest', ev.rushRequest.from, ev.rushRequest.to],
+      ['extraTowels', ev.extraTowels.from, ev.extraTowels.to],
+      ['impostor', ev.impostor.from, ev.impostor.to],
+    ];
+    for (const [label, from, to] of windows) {
+      expect(Number.isInteger(from) && Number.isInteger(to), label).toBe(true);
+      expect(from, label).toBeGreaterThanOrEqual(0);
+      expect(to, label).toBeGreaterThan(from);
+      expect(to, label).toBeLessThanOrEqual(params.shift.hardStop);
+    }
+    // 催房发生在开始早于那一刻、结束不早于那一刻的动作里。没有动作在 0 分钟以前开始，0 分钟催的永远不会发生。
+    expect(ev.rushRequest.from).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe.each(TIERS)('params 的时间：%s 档', (tier) => {
@@ -105,6 +139,28 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     for (const [name, minutes] of durations) {
       expect(Number.isInteger(minutes), name).toBe(true);
       expect(minutes, name).toBeGreaterThan(0);
+    }
+  });
+
+  it('事件的分钟数和份数都是正整数', () => {
+    // 淋浴声和加送毛巾一定要至少 1 分钟：已经站在门口时听到淋浴声，或者在出发的门位上就被叫住加送毛巾、接着在门口回头，
+    // 这一步只花它们的分钟数。共用驱动函数 runShift 的步数上界靠回应以外的每个动作至少 1 分钟。
+    const ev = params.events;
+    const amounts: [string, number][] = [
+      ['showerNoise.minutes', ev.showerNoise.minutes],
+      ['showerNoise.retryAfter', ev.showerNoise.retryAfter],
+      ['guestReturns.comeBackAfter', ev.guestReturns.comeBackAfter],
+      ['rushRequest.minutesAllowed', ev.rushRequest.minutesAllowed],
+      ['extraTowels.minutes', ev.extraTowels.minutes],
+      ['extraTowels.linen', ev.extraTowels.linen],
+      ['maintenance.minutes', ev.maintenance.minutes],
+      ['lostProperty.minutes', ev.lostProperty.minutes],
+      ['lostProperty.valuableMinutes', ev.lostProperty.valuableMinutes],
+      ['impostor.minutes', ev.impostor.minutes],
+    ];
+    for (const [name, value] of amounts) {
+      expect(Number.isInteger(value), name).toBe(true);
+      expect(value, name).toBeGreaterThan(0);
     }
   });
 
@@ -203,6 +259,48 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     expect(latestBreakEnd).toBe(457);
     expect(toClock(latestBreakEnd)).toBe('16:07');
   });
+
+  it('算上事件，最晚的强制休息也在 17:00 之前结束：按现有参数是 467（16:17）', () => {
+    // 457 再加：加送毛巾 2 分钟，做完报修 2 分钟，接着回应贵重失物 5 分钟和冒充者 1 分钟，457 + 2 + 2 + 5 + 1 = 467。
+    const end = latestBreakEndWithEvents(params);
+    expect(end).toBeLessThan(params.shift.hardStop);
+    expect(end).toBe(467);
+    expect(toClock(end)).toBe('16:17');
+  });
+});
+
+/**
+ * 算上事件以后，最晚的强制休息结束的时刻：14:29 开始最长的动作，做完回应弹出来的事件，再从最远处走回服务间休息。
+ * 打扫做完还要报修；淋浴声和敲门被拒都比打扫完短，客人回来只会让动作提前结束，前台催房不花时间。
+ * 加送毛巾一班至多一次，落在这个动作途中或者走回服务间的路上都一样多。做完一间房时失物（贵重的更久）和冒充者可能一起弹出，
+ * 要先回应才能去休息。
+ */
+function latestBreakEndWithEvents(params: Params): Minute {
+  const ev = params.events;
+  const service = params.layout.servicePoint;
+  const roomPlaces = allRooms(params).map((room) => placeOf(room, params));
+  const positions = [service, ...roomPlaces];
+  const farthestToRoom = Math.max(...positions.flatMap((from) => roomPlaces.map((to) => walkMinutes(from, to, params))));
+  const farthestToService = Math.max(...positions.map((from) => walkMinutes(from, service, params)));
+  const longestClean = Math.max(...KINDS.flatMap((kind) => MESS_LEVELS.map((mess) => cleanMinutes(kind, mess, params))));
+  const longestAction = Math.max(
+    farthestToRoom + longestClean + ev.maintenance.minutes,
+    farthestToRoom + params.knockRefusedMinutes,
+    farthestToRoom + ev.showerNoise.minutes,
+    farthestToService + params.cart.restockMinutes,
+    params.callMinutes,
+    params.waitStepMinutes,
+  );
+  const responses = Math.max(ev.lostProperty.minutes, ev.lostProperty.valuableMinutes) + ev.impostor.minutes;
+  const { breakLatest, breakMinutes } = params.shift;
+  return breakLatest - 1 + longestAction + ev.extraTowels.minutes + responses + farthestToService + breakMinutes;
+}
+
+describe('性质测试用的 ODD_PARAMS', () => {
+  it('算上事件，最晚的强制休息也在 17:00（480）之前结束：444（tests/helpers/params.ts 里写的数）', () => {
+    expect(latestBreakEndWithEvents(ODD_PARAMS)).toBe(444);
+    expect(latestBreakEndWithEvents(ODD_PARAMS)).toBeLessThan(ODD_PARAMS.shift.hardStop);
+  });
 });
 
 describe('难度档之间的差别', () => {
@@ -260,6 +358,8 @@ describe('PARAMS 深度冻结', () => {
       ...PARAMS.standard.layout.floors.map((plan) => plan.rooms),
       PARAMS.standard.stayClues.family.mess,
       PARAMS.standard.events.rushRequest,
+      PARAMS.tight.events.extraTowels,
+      PARAMS.weekend.events.impostor,
       PARAMS.weekend.novice,
       PARAMS.weekend.oracle,
       PARAMS.weekend.rulebook,

@@ -7,7 +7,7 @@
  *    隐藏的退房时刻、出门时刻和摘牌时刻（availableFrom、dndLiftsAt）不以任何形式出现。
  *
  * 2. 白名单。按 types.ts 里 View 和 RoomView 的字段顺序逐个字段构造，不展开 world、state 或其中的对象，
- *    没列出的字段就不会漏进来：没有 seed、params、events、firedEvents、tier。字段顺序就是 JSON 的键顺序
+ *    没列出的字段就不会漏进来：没有 seed、params、events、tier。字段顺序就是 JSON 的键顺序
  *    （老手以后会用 JSON.stringify(view) 派生随机数种子），不要调换。日志条目由 rules 构造，键的顺序同样固定
  *    （动作按类型重建），所以内容相同的 View 序列化的结果相同。View 里只放普通对象和数组。
  *
@@ -15,33 +15,35 @@
  *    没开过门的房间（包括敲门被拒的）两者都是 null。摘牌只显示玩家是否已经得知（dndLiftKnown）。
  *
  * 4. 不共用对象。每次调用都新建 View、rooms 数组和每个 RoomView；View 的 place 和每个 RoomView 的 place
- *    各复制一份，不引用 world.rooms 和 params 里的任何对象。日志数组复制一份（view.log !== state.log），
- *    日志条目和 State 共用同一批对象。日志条目本身也不引用 world 和 params 的对象（rules 写日志时
- *    位置是复制的，动作按类型重建），所以从 View 走不到 World 里的任何对象。
+ *    各复制一份，不引用 world.rooms 和 params 里的任何对象。日志数组、待回应事件的数组和已发生事件的标识数组
+ *    各复制一份（view.log !== state.log），日志条目和待回应的事件和 State 共用同一批对象。日志条目和待回应的事件
+ *    本身也不引用 world 和 params 的对象（rules 写它们时位置是复制的，动作按类型重建，选项每次新建），
+ *    所以从 View 走不到 World 里的任何对象。
  *
- * 5. 阶段 0 的 prompt。阶段 0 没有事件，View.prompt 恒为 null；state.prompt 不是 null 时直接抛错。
- *    阶段 2 换成不含隐藏结果的事件视图类型。
+ * 5. 事件。State 里关于事件的两项都是玩家已经知道的：待回应的事件只含弹出时已经揭晓的内容，已发生事件的标识是
+ *    类型加房号（types.ts 的 EventKey），不是事件表的下标。所以两项原样进 View（各复制一份数组），掷好的事件表
+ *    （world.events）不进。
  *
  * 6. 班次结束后照样隐藏。没开过门的房间，班次结束后也看不到脏乱和描述。结算页、回放和分享卡片读 World、
  *    score 和各参与者的 State；回放里"当时知道什么"，就是对那一步的状态再调一次 observe。
  *
  * 7. 纯函数。不修改 world、state，没有随机数，不读系统时间；同样的输入给出相同的输出。
  *    不导入 rules.ts（按 View 判定合法动作的 legalActionsForView 和非法动作原因的 illegalReasonForView 在 rules.ts 里）。
+ *
+ * 8. stateOfView 是 observe 的反面。State 的字段都是玩家知道的，View 里都有：开过门（messRevealed）就是脏乱档位不为
+ *    null，得知摘牌（dndLiftKnown）就是 dndLifted，其余同名。所以对任意可达的状态，
+ *    stateOfView(observe(world, state), world.params) 等于 state，键的顺序也相同。老手在采样的世界里推演用它。
  */
 
+import { allRooms } from './layout';
 import type { RoomProgress, RoomTruth, RoomView, State, View, World } from './types';
 
 /**
  * 玩家在 state 这一刻能看到的全部，构造规则见文件开头。
  * state 和 world 的房间对不上（数量不同，或同一下标上的房号不同）时抛错。
- * state 带着待回应的事件时抛错：阶段 0 不会出现，待回应事件的视图类型要到阶段 2 才有。
  */
 export function observe(world: World, state: State): View {
-  // 先查房间对得上，再查待回应的事件。
   const pairs = pairRooms(world, state);
-  if (state.prompt !== null) {
-    throw new Error('observe: state 有待回应的事件。阶段 0 没有事件，待回应事件的视图类型要到阶段 2 才有');
-  }
   // 键的顺序就是 types.ts 里 View 的字段顺序。
   return {
     minute: state.minute,
@@ -67,10 +69,47 @@ export function observe(world: World, state: State): View {
         descriptionId: progress.messRevealed ? truth.descriptionId : null,
       }),
     ),
-    prompt: null,
+    prompts: state.prompts.slice(),
+    fired: state.fired.slice(),
     violation: state.violation,
     ended: state.ended,
     log: state.log.slice(),
+  };
+}
+
+/**
+ * observe 的反面：从 View 还原 State（见文件开头第 8 条）。View 的房间和 params 的楼层（allRooms 的房号和顺序）对不上时抛错，
+ * 和 legalActionsForView 一样。不修改 view，深度冻结的 View 也能用；新建 State、rooms 数组、每个 RoomProgress 和 place，
+ * 日志、待回应事件和已发生事件的数组各复制一份，日志条目和待回应的事件和 View 共用同一批对象。
+ */
+export function stateOfView(view: View, params: World['params']): State {
+  const ids = allRooms(params);
+  if (view.rooms.length !== ids.length || view.rooms.some((room, index) => room.id !== ids[index])) {
+    throw new Error('stateOfView: View 的房间和 params 的楼层对不上');
+  }
+  // 键的顺序就是 types.ts 里 State 和 RoomProgress 的字段顺序，也就是 rules.ts 的 initial 写的顺序。
+  return {
+    minute: view.minute,
+    place: { floor: view.place.floor, door: view.place.door },
+    cart: view.cart,
+    breakTaken: view.breakTaken,
+    rooms: view.rooms.map(
+      (room): RoomProgress => ({
+        id: room.id,
+        doneAt: room.doneAt,
+        workDone: room.workDone,
+        flaggedDeparted: room.flaggedDeparted,
+        knownAvailableFrom: room.knownAvailableFrom,
+        messRevealed: room.mess !== null,
+        dndLiftKnown: room.dndLifted,
+        rushDeadline: room.rushDeadline,
+      }),
+    ),
+    prompts: view.prompts.slice(),
+    fired: view.fired.slice(),
+    violation: view.violation,
+    ended: view.ended,
+    log: view.log.slice(),
   };
 }
 
