@@ -27,7 +27,6 @@
 
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { generate } from '../src/engine/generate';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
 import { createRng } from '../src/engine/rng';
@@ -37,7 +36,7 @@ import type { Action, LogEntry, ScheduledEvent, State, World } from '../src/engi
 import { novice } from '../src/policies/novice';
 import { oracle, oraclePlan } from '../src/policies/oracle';
 import { play } from './helpers/drive';
-import { eventSourceArb, eventWorld, generateWithEvents, type EventSource } from './helpers/events';
+import { eventSourceArb, eventWorld, generateWithEvents, generateWithoutEvents, type EventSource } from './helpers/events';
 import { numbersUsedByOracle, ODD_PARAMS } from './helpers/params';
 import {
   at,
@@ -76,7 +75,7 @@ interface ShiftInput {
   picks: number[];
   /** 全知从第几步（从 0 数）接手。 */
   takeOverAt: number;
-  /** 世界里的事件怎么来：null 是不带事件（generate 现在还不掷），不然见 tests/helpers/events.ts 的 eventWorld。 */
+  /** 世界里的事件怎么来：null 是不带事件（tests/helpers/events.ts 的 generateWithoutEvents），不然见 tests/helpers/events.ts 的 eventWorld。 */
   source: EventSource | null;
 }
 
@@ -103,7 +102,7 @@ const eventShiftArb: fc.Arbitrary<ShiftInput> = fc.record({
 
 function worldOf(input: ShiftInput): World {
   const params = PARAM_SETS[input.set];
-  return input.source === null ? generate(input.seed, params) : eventWorld(input.seed, params, input.source);
+  return input.source === null ? generateWithoutEvents(input.seed, params) : eventWorld(input.seed, params, input.source);
 }
 
 /** 交给全知的和驱动函数约定的一样：world 和 state，都深度冻结。 */
@@ -211,7 +210,7 @@ describe('性质：契约，计划和规则一致', () => {
 
 describe('性质：不差于新手', () => {
   it.each([
-    ['不带事件', (seed: string, params: Params): World => generate(seed, params)],
+    ['不带事件', (seed: string, params: Params): World => generateWithoutEvents(seed, params)],
     ['照真实概率掷了事件', (seed: string, params: Params): World => generateWithEvents(seed, params)],
   ])('%s：三档和 ODD_PARAMS 各一批固定种子，整班都由全知做，平均等效下班时间不差于新手；每一局开工时的计划都不差于新手整班的成绩', (_name, make) => {
     const SEEDS = 15;
@@ -265,7 +264,7 @@ describe('自检', () => {
   it('三档和 ODD_PARAMS 各自的随机轨迹里，都有 14:30 以后还没休息、17:00 以后、布草为 0、有被拒过的房间、有被截断的房间、人不在服务间那一层的决策点', () => {
     const counts = new Map<string, number>();
     for (const input of fc.sample(shiftArb, { numRuns: 200, seed: SAMPLE_SEED })) {
-      const world = generate(input.seed, PARAM_SETS[input.set]);
+      const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
       for (const state of decisionStates(playShift(world, input.picks))) {
         for (const [name, holds] of HARD_STATES) {
           const key = `${input.set}：${name}`;

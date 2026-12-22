@@ -22,7 +22,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { runShift } from '../src/engine/drive';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
 import { apply, illegalReasonForView, legalActions } from '../src/engine/rules';
@@ -97,7 +97,7 @@ interface Shift {
 }
 
 function shiftOf(input: ShiftInput): Shift {
-  const world = generate(input.seed, PARAM_SETS[input.set]);
+  const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
   const base = BASES[input.base];
   const steps: Step[] = [];
   const chooser: Chooser = (legal, picks, step, current, state) => {
@@ -217,7 +217,7 @@ describe('性质：打乱调用顺序', () => {
       fc.assert(
         fc.property(fc.array(shiftArb, { minLength: 2, maxLength: 3 }), fc.nat(), (inputs, shuffleSeed) => {
           const points = inputs.flatMap((input) => {
-            const world = generate(input.seed, PARAM_SETS[input.set]);
+            const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
             const random = playShift(world, input.picks);
             return pointsOf(random, input.picks).map((state) => ({ world, state, base: BASES[input.base] }));
           });

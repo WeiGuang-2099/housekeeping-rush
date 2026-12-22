@@ -17,7 +17,7 @@ import {
   legalActions as legalActionsFromIndex,
   walkPath as walkPathFromIndex,
 } from '../src/engine';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { allRooms, walkPath } from '../src/engine/layout';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params, type Tier } from '../src/engine/params';
@@ -45,7 +45,7 @@ describe('initial', () => {
     // 布草车容量：标准档 8 份，紧档和周末档 6 份。
     const capacity: Record<Tier, number> = { standard: 8, tight: 6, weekend: 6 };
     for (const seed of ['initial-0', 'initial-1', 'initial-2']) {
-      const world = generate(seed, params);
+      const world = generateWithoutEvents(seed, params);
       const state = initial(world);
       // 整个 State 一起比：恰好是这十个字段，没有多余的字段（例如累计步行，步行分钟只记在每条日志的 walk 里）。
       expect(state).toStrictEqual({
@@ -69,7 +69,7 @@ describe('initial', () => {
   it.each(TIERS)('%s 档：房间进度与 world.rooms 一一对应、顺序相同，全部为初值', (tier) => {
     let departedBeforeStart = 0;
     for (const seed of ['rooms-0', 'rooms-1', 'rooms-2', 'rooms-3', 'rooms-4']) {
-      const world = generate(seed, PARAMS[tier]);
+      const world = generateWithoutEvents(seed, PARAMS[tier]);
       const state = initial(world);
       expect(state.rooms.map((room) => room.id)).toEqual(world.rooms.map((room) => room.id));
       expect(state.rooms).toStrictEqual(world.rooms.map((room) => freshProgress(room.id)));
@@ -125,7 +125,7 @@ describe('initial：自定义 params', () => {
     it(`${label}：房间数从 world.rooms 读，随机合法动作能跑完一整局`, () => {
       fc.assert(
         fc.property(fc.string(), fc.array(fc.nat(), { minLength: 1, maxLength: 40 }), (seed, picks) => {
-          const world = generate(seed, params);
+          const world = generateWithoutEvents(seed, params);
           let state = initial(world);
           expect(state.rooms.map((room) => room.id)).toEqual(allRooms(params));
           expect(state.rooms).toHaveLength(count);

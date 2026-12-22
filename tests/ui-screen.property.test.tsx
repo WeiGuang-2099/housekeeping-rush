@@ -3,7 +3,9 @@
  * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，另外只有复制链接和
  * 看结算两个回调（主界面不知道种子，也拿不到结算数据）。这里和 App 一样把这两个回调传进去，画的就是 App 画的那一屏，
  * 页头的复制按钮和班次结束后动作栏的"看结算"也在比较之内。
- * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。
+ * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。不泄露和测试语言的世界和
+ * App 开的一样带事件；画得出来和它的两个自检用 tests/helpers/events.ts 的 generateWithoutEvents 去掉事件：结果句照没有
+ * 事件的日志推，带事件的世界上的结果句和事件那一块在 tests/ui-events.property.test.tsx。
  *
  * 1. 不泄露：随机前缀结束后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（只改玩家到那时还不知道的
  *    隐藏信息，含没开门房间的描述编号，种子也换掉）。前缀的每一步，两个世界经 screenProps 画出的主界面逐字相同。
@@ -67,6 +69,7 @@ import {
 import { ActionBar } from '../src/ui/ActionBar';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { screenProps } from '../src/ui/shift';
+import { generateWithoutEvents } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { inTestLanguage } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
@@ -367,7 +370,7 @@ describe('主界面：画得出来', () => {
       let lateVips = 0;
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generate(seed, params, GENERAL_POOL);
+          const world = generateWithoutEvents(seed, params, GENERAL_POOL);
           const { states, actions } = playShift(world, picks);
           expect(lastOf(states).ended).not.toBeNull();
           for (const [index, state] of states.entries()) {
@@ -476,7 +479,7 @@ describe('主界面：在门口看到摘牌的自检', () => {
       let drawn = 0;
       const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: UI_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks] of samples) {
-        const world = generate(seed, params, GENERAL_POOL);
+        const world = generateWithoutEvents(seed, params, GENERAL_POOL);
         for (const state of playShift(world, picks).states) {
           const expected = expectedResults(observe(world, state), params);
           if (expected.length < 2 || expected.at(-1)?.kind !== 'noticed') continue;
@@ -500,7 +503,7 @@ describe('主界面：做完贵宾房和做完最后一间的自检', () => {
       const drawn = { vip: 0, doneAll: 0 };
       const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: DONE_SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks] of samples) {
-        const world = generate(seed, params, GENERAL_POOL);
+        const world = generateWithoutEvents(seed, params, GENERAL_POOL);
         for (const state of playShift(world, picks).states) {
           const expected = expectedResults(observe(world, state), params);
           const vip = expected.some((result) => result.kind === 'vipInTime');

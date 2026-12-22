@@ -87,6 +87,13 @@ function lateVipsOf(world: World, final: State): number {
   }).length;
 }
 
+/** 超时的催房房间数，按定义直接数：前台催过（有催房时限），没做完或者晚于时限做完。 */
+function lateRushesOf(final: State): number {
+  return final.rooms.filter(
+    ({ rushDeadline, doneAt }) => rushDeadline !== null && (doneAt === null || doneAt > rushDeadline),
+  ).length;
+}
+
 function mean(values: readonly number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
@@ -133,7 +140,9 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
             const got = ghostOf(shift, ghost);
             expect(got.score, label).toStrictEqual(expected);
             expect(got.lateVips, label).toBe(lateVipsOf(world, final));
+            expect(got.lateRushes, label).toBe(lateRushesOf(final));
             expect(got.unfinishedRooms, label).toBe(expected.penalties.unfinished / world.params.penalties.unfinished);
+            expect(got.events, label).toBe(final.fired.length);
           }
         }
       }
@@ -168,8 +177,10 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
           sdFinish: populationSd(finishes),
           onTargetShare: finishes.filter((finish) => finish <= targetFinish).length / finishes.length,
           lateVips: mean(runs.map((run) => run.lateVips)),
+          lateRushes: mean(runs.map((run) => run.lateRushes)),
           unfinishedRooms: mean(runs.map((run) => run.unfinishedRooms)),
           walkedMinutes: mean(runs.map((run) => run.score.walkedMinutes)),
+          events: mean(runs.map((run) => run.events)),
         };
         for (const [key, value] of Object.entries(expected)) {
           expect(stats[key as keyof typeof expected], `${result.tier} ${ghost} ${key}`).toBeCloseTo(value, 9);
@@ -182,8 +193,10 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
           `${(expected.onTargetShare * 100).toFixed(1)}%`,
           `${expected.sdFinish.toFixed(1)} 分钟`,
           `${expected.lateVips.toFixed(2)} 个`,
+          `${expected.lateRushes.toFixed(2)} 间`,
           `${expected.unfinishedRooms.toFixed(2)} 间`,
           `${expected.walkedMinutes.toFixed(1)} 分钟`,
+          `${expected.events.toFixed(2)} 个`,
           behind === null ? '-' : `${behind.toFixed(1)} 分钟`,
         ]);
       }
@@ -204,8 +217,10 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
         `不晚于 ${toClock(targetFinish)} 的比例`,
         '标准差（运气幅度）',
         '每班错过的贵宾时限',
+        '每班超时的催房',
         '每班未完成的房间',
         '每班步行',
+        '每班发生的事件',
         '平均落后全知',
       ];
       labels.forEach((label, row) => {
@@ -237,6 +252,8 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
         const final = playByHand(world, BY_HAND[ghost]);
         expect(result.score, ghost).toStrictEqual(score(world, final));
         expect(result.lateVips, ghost).toBe(lateVipsOf(world, final));
+        expect(result.lateRushes, ghost).toBe(0);
+        expect(result.events, ghost).toBe(0);
         // 都是退房房：没做完就算未完成。
         expect(result.unfinishedRooms, ghost).toBe(final.rooms.filter((room) => room.doneAt === null).length);
         expect(result.lateVips, ghost).toBe(vips.size);
@@ -326,7 +343,7 @@ function fakeScore(equivalentFinish: number, walkedMinutes = 0): Score {
 }
 
 function fakeGhost(equivalentFinish: number, lateVips = 0, unfinishedRooms = 0): GhostShift {
-  return { score: fakeScore(equivalentFinish), lateVips, unfinishedRooms };
+  return { score: fakeScore(equivalentFinish), lateVips, lateRushes: 0, unfinishedRooms, events: 0 };
 }
 
 /** 手工写的一档：每一项是 [新手的等效下班时间, 全知的等效下班时间]。 */

@@ -12,7 +12,7 @@
 
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { walkMinutes } from '../src/engine/layout';
 import { PARAMS, type Params } from '../src/engine/params';
 import { score } from '../src/engine/score';
@@ -122,7 +122,7 @@ const rushesArb: fc.Arbitrary<Rush[]> = fc.array(fc.record({ pick: fc.nat(), dea
 
 /** 按输入从开工跑到班次结束。 */
 function playToEnd(input: ShiftInput): Trace {
-  return playShift(generate(input.seed, PARAM_SETS[input.set]), input.picks, Number.POSITIVE_INFINITY, CHOOSERS[input.chooser]);
+  return playShift(generateWithoutEvents(input.seed, PARAM_SETS[input.set]), input.picks, Number.POSITIVE_INFINITY, CHOOSERS[input.chooser]);
 }
 
 /**
@@ -424,7 +424,7 @@ describe('性质：纯函数', () => {
       fc.assert(
         fc.property(shiftArb, rushesArb, (input, rushes) => {
           // 用参数的副本生成：深度冻结只冻结这个测试自己造的对象，不碰共用的 ODD_PARAMS。
-          const world = deepFreeze(generate(input.seed, structuredClone(PARAM_SETS[input.set])));
+          const world = deepFreeze(generateWithoutEvents(input.seed, structuredClone(PARAM_SETS[input.set])));
           const trace = playShift(world, input.picks, Number.POSITIVE_INFINITY, CHOOSERS[input.chooser]);
           const final = deepFreeze(withRushes(world, lastOf(trace.states), rushes));
           const worldCopy = structuredClone(world);

@@ -40,8 +40,9 @@
  *
  * 6. 事件（docs/DESIGN.md 的"事件"）由 generateEvents 掷：只看种子、params 和已经掷好的房间，各用自己的随机流，
  *    绑定房间的四种是 `room:房号:用途`（用途是事件的类型），每班至多一个的三种是 `${seed}:类型`，所以加了事件以后
- *    已有种子的房间逐字不变，调一种事件的概率也不影响别的事件。阶段 2 分几步做：现在 generate 还不调用它，实际的班次
- *    没有事件，测试用它造带事件的世界；界面能显示、能回应事件以后，generate 再调用它（docs/TASKS.md 阶段 2）。
+ *    已有种子的房间逐字不变，调一种事件的概率也不影响别的事件。generate 掷完房间（和描述）以后调用它，把掷好的事件
+ *    写进世界（阶段 2 事件一项的第三步，界面能显示、能回应事件以后才打开，docs/TASKS.md）；它单独导出，测试用它
+ *    给受控的房间掷事件。
  */
 
 import { allRooms, placeOf } from './layout';
@@ -101,7 +102,7 @@ export function generate(seed: string, params: Params, descriptions: readonly De
   const rooms = describeRooms(withVips, descriptions, stream);
 
   // 事件由 generateEvents 掷（见文件开头第 6 条），界面能显示、能回应事件以后再在这里调用。
-  return { seed, params, rooms, events: [] };
+  return { seed, params, rooms, events: generateEvents(seed, params, rooms) };
 }
 
 /**

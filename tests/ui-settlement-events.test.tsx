@@ -1,7 +1,7 @@
 /**
  * 事件进界面以后的结算（阶段 2 事件一项的第三步，docs/specs/2026-12-19-事件的界面.md 第 5 到 8 节）的单元测试：轨迹图
  * （src/ui/route.ts、RouteMap.tsx）、结算的数据和结算页（settlement.ts、SettlementScreen.tsx、shift.ts、App.tsx）、事后看的
- * 说法（format.ts），以及本机成绩、首页和复制挑战（records.ts、format.ts）遇到判负和违规。generate 还不掷事件，局面是受控
+ * 说法（format.ts），以及本机成绩、首页和复制挑战（records.ts、format.ts）遇到判负和违规。局面是受控
  * 世界里写明的事件（tests/helpers/world.ts 的 controlledWorld），由 initial 加一串合法动作推出来，途中用 expect 核对关键的
  * 时刻。预期的文字从 zh/ui.ts 的表取，钟点用 toClock 换算；规则的分钟数从 params.events 读。带事件的随机世界上的性质在
  * tests/ui-settlement-events.property.test.tsx。

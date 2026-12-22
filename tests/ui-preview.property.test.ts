@@ -3,7 +3,7 @@
  * ui-events.test.tsx。
  *
  * 世界带事件（tests/helpers/events.ts 的 eventWorld：照真实概率掷的，或者撒得密的，各占一半）；只有自检的第 4 条用
- * generate 的世界（现在不掷事件）。轨迹有两种：随机合法序列（tests/helpers/play.ts 的 playShift，碰上要回应的事件时随机
+ * generate 的世界（和 App 开的一样，照真实概率掷了事件）。轨迹有两种：随机合法序列（tests/helpers/play.ts 的 playShift，碰上要回应的事件时随机
  * 选一个选项，可能记违规或判负），以及先随机走几步、再交给新手做到收工的序列（policyChooser）。随机序列很少在 17:00 前
  * 做完所有房间，新手的轨迹补上按时收工、按需补货这些局面。
  * 每个状态上拿一批探测动作去预览：每间房的打扫，补货、打电话、休息、收工还车，1 到上限的每一种等待，

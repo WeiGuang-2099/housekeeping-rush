@@ -25,7 +25,7 @@ import { generate } from '../src/engine/generate';
 import { PARAMS, type Params } from '../src/engine/params';
 import { apply, eventKeyOf, initial } from '../src/engine/rules';
 import type { EventKey, EventType, LogEntry, RoomKind, RoomProgress, RoomTruth, ScheduledEvent, State, World } from '../src/engine/types';
-import { eventProblems, eventSourceArb, eventWorld, EVENT_TYPES } from './helpers/events';
+import { eventProblems, eventSourceArb, eventWorld, EVENT_TYPES, generateWithoutEvents } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { ODD_PARAMS } from './helpers/params';
 import { at, lastOf, picksArb, playShift, RUNS, seedArb, tierArb, TIMEOUT, type Trace } from './helpers/play';
@@ -289,7 +289,7 @@ describe('自检：hideDifferently 造的第二个世界', () => {
         seed: SAMPLE_SEED,
       });
       const mismatches = samples.flatMap(([seed, picks, prefixLength, noise], index) => {
-        const found = replayMismatch(generate(seed, ODD_PARAMS), picks, prefixLength, noise);
+        const found = replayMismatch(generateWithoutEvents(seed, ODD_PARAMS), picks, prefixLength, noise);
         return found === null ? [] : [`样本 ${index}（种子 ${JSON.stringify(seed)}，前缀 ${prefixLength} 步）：${found}`];
       });
       expect(mismatches).toEqual([]);
@@ -305,7 +305,7 @@ describe('自检：hideDifferently 造的第二个世界', () => {
         seed: SAMPLE_SEED,
       });
       const mismatches = samples.flatMap(([seed, tier, picks, prefixLength, noise], index) => {
-        const found = replayMismatch(generate(seed, PARAMS[tier]), picks, prefixLength, noise);
+        const found = replayMismatch(generateWithoutEvents(seed, PARAMS[tier]), picks, prefixLength, noise);
         return found === null ? [] : [`样本 ${index}（${tier}，种子 ${JSON.stringify(seed)}，前缀 ${prefixLength} 步）：${found}`];
       });
       expect(mismatches).toEqual([]);

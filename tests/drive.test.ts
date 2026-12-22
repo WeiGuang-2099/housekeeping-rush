@@ -20,7 +20,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { runShift, type Ghost, type ShiftRun } from '../src/engine/drive';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
 import { apply, initial, legalActions, legalActionsForView } from '../src/engine/rules';
@@ -158,7 +158,7 @@ const caseArb: fc.Arbitrary<Case> = fc.record({
 
 /** 样本的世界和起始状态：从开工起按下标随机走 takeOverAt 步。 */
 function startOf(input: Case): { world: World; start: State } {
-  const world = generate(input.seed, PARAM_SETS[input.set]);
+  const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
   return { world, start: lastOf(playShift(world, input.picks, input.takeOverAt).states) };
 }
 
@@ -204,14 +204,14 @@ describe('性质：交给幽灵什么，返回的状态和逐步 apply 的一致
 
 describe('runShift：起始状态和真正的全知', () => {
   it('不给起始状态时从 initial(world) 开工', () => {
-    const world = generate('drive-default', PARAMS.standard);
+    const world = generateWithoutEvents('drive-default', PARAMS.standard);
     const run = runShift(world, GHOSTS.novice);
     expect(run.states[0]).toStrictEqual(initial(world));
     expectReplays(world, run, at(run.states, 0));
   });
 
   it('起始状态的班次已经结束：不调用幽灵，没有动作，final 就是起始状态', () => {
-    const world = generate('drive-ended', PARAMS.standard);
+    const world = generateWithoutEvents('drive-ended', PARAMS.standard);
     const ended = runShift(world, GHOSTS.novice).final;
     for (const name of GHOST_NAMES) {
       const spy = spied(GHOSTS[name]);
@@ -227,7 +227,7 @@ describe('runShift：起始状态和真正的全知', () => {
     '真正的全知（三档和 ODD_PARAMS 各一局）：每一步收到 world 本身和这一步的状态本身，都深度冻结；动作和直接逐步调用全知的相同',
     () => {
       for (const set of SET_NAMES) {
-        const world = generate(`drive-oracle-${set}`, PARAM_SETS[set]);
+        const world = generateWithoutEvents(`drive-oracle-${set}`, PARAM_SETS[set]);
         const spy = spied({ kind: 'oracle', policy: oracle });
         const run = runShift(world, spy.ghost);
         expectHandedOver(world, run, 'oracle', spy.calls);
@@ -247,7 +247,7 @@ describe('runShift：起始状态和真正的全知', () => {
 });
 
 describe('runShift：非法动作', () => {
-  const world = generate('drive-illegal', PARAMS.standard);
+  const world = generateWithoutEvents('drive-illegal', PARAMS.standard);
   const start = initial(world);
 
   it('只看 View 的策略开工就收工（还没休息）、等 0 分钟：抛出的就是 apply 的报错', () => {
@@ -285,7 +285,7 @@ describe('runShift：非法动作', () => {
 
 describe('runShift：交给幽灵的东西深度冻结，改了就抛 TypeError', () => {
   it('只看 View 的策略改 View 本身、房间、或者日志条目（日志条目和 State 共用）', () => {
-    const world = generate('drive-freeze', PARAMS.standard);
+    const world = generateWithoutEvents('drive-freeze', PARAMS.standard);
     const mutations: ((view: Parameters<Policy>[0]) => void)[] = [
       (view) => {
         (view as { minute: number }).minute = 0;
@@ -321,7 +321,7 @@ describe('runShift：交给幽灵的东西深度冻结，改了就抛 TypeError'
     ];
     mutations.forEach((mutate, index) => {
       // 每种用一个新的世界：上一种冻结了它。
-      const world = generate(`drive-freeze-${index}`, PARAMS.standard);
+      const world = generateWithoutEvents(`drive-freeze-${index}`, PARAMS.standard);
       const policy: OraclePolicy = (w, s) => {
         mutate(w, s);
         return byMinuteOracle(w, s);
@@ -347,7 +347,7 @@ describe('runShift：步数上界是 hardStop + world.events.length + 1', () => 
   const ghost: Ghost = { kind: 'view', policy: oneMinuteAtATime };
 
   it('从开工起：等到 14:30、休息 1 分钟、等到 17:00、还车，正好 hardStop + 1 步，不抛错', () => {
-    const world = generate('drive-bound', QUICK_BREAK);
+    const world = generateWithoutEvents('drive-bound', QUICK_BREAK);
     const run = runShift(world, ghost);
     expect(run.actions).toHaveLength(hardStop + 1);
     expect(run.actions.filter((action) => action.type === 'wait')).toHaveLength(hardStop - 1);
@@ -356,13 +356,13 @@ describe('runShift：步数上界是 hardStop + world.events.length + 1', () => 
   });
 
   it('从开工前 1 分钟起（规则走不到的状态）要多走一步：走满 hardStop + 1 步就抛错，报错写明步数', () => {
-    const world = generate('drive-bound', QUICK_BREAK);
+    const world = generateWithoutEvents('drive-bound', QUICK_BREAK);
     const early: State = { ...initial(world), minute: -1 };
     expect(errorOf(() => runShift(world, ghost, early))).toMatch(`走了 ${hardStop + 1} 步，班次还没结束`);
   });
 
   it('世界里多一个事件（阶段 0 的规则不读事件），上界多一步：同样从开工前 1 分钟起，走 hardStop + 2 步做完', () => {
-    const plain = generate('drive-bound', QUICK_BREAK);
+    const plain = generateWithoutEvents('drive-bound', QUICK_BREAK);
     const world: World = { ...plain, events: [{ type: 'extraTowels', at: hardStop }] };
     const run = runShift(world, ghost, { ...initial(world), minute: -1 });
     expect(run.actions).toHaveLength(hardStop + 2);

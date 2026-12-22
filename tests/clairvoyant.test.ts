@@ -21,7 +21,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { runShift } from '../src/engine/drive';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
 import { apply, initial, legalActions, legalActionsForView } from '../src/engine/rules';
@@ -162,7 +162,7 @@ describe('候选的顺序和挑法', () => {
 
 describe('推演', () => {
   it('新手和手写规则从同一个状态推演，和 runShift 走到同一个结束的状态', () => {
-    const world = generate('clairvoyant-rollout', STANDARD);
+    const world = generateWithoutEvents('clairvoyant-rollout', STANDARD);
     const middle = play(world, initial(world), act.call(), act.wait(5), act.restock());
     for (const base of [novice, rulebook]) {
       expect(rollout(world, middle, base)).toStrictEqual(runShift(world, { kind: 'view', policy: base }, middle).final);
@@ -184,14 +184,14 @@ describe('推演', () => {
     };
 
     it('从开工起正好走满上界，不抛错', () => {
-      const world = generate('clairvoyant-bound', QUICK_BREAK);
+      const world = generateWithoutEvents('clairvoyant-bound', QUICK_BREAK);
       const final = rollout(world, initial(world), oneMinuteAtATime);
       expect(final.log).toHaveLength(hardStop + 1);
       expect(final.ended).toBe('hardStop');
     });
 
     it('从开工前 1 分钟起（规则走不到的状态）要多走一步：抛错，报错写明步数；多一个事件就多一步，不抛错', () => {
-      const world = generate('clairvoyant-bound', QUICK_BREAK);
+      const world = generateWithoutEvents('clairvoyant-bound', QUICK_BREAK);
       const early: State = { ...initial(world), minute: -1 };
       expect(errorOf(() => rollout(world, early, oneMinuteAtATime))).toMatch(`推演走了 ${hardStop + 1} 步，班次还没结束`);
       const withEvent: World = { ...world, events: [{ type: 'extraTowels', at: hardStop }] };

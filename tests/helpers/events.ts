@@ -2,8 +2,9 @@
  * 带事件的世界，以及读事件用的小工具。事件的性质测试（tests/events.property.test.ts）、掷事件的测试
  * （tests/generate-events.test.ts）、hideDifferently（tests/helpers/hidden.ts）和它的自检（tests/helpers.test.ts）共用。
  *
- * 1. 两种带事件的世界。generate 现在还不掷事件（src/engine/generate.ts 开头第 6 条），测试自己把事件加上去：
- *    - generateWithEvents：照真实的概率，用 generateEvents 掷这个种子的事件。平均每班三四个，几种事件一起来的局面少。
+ * 1. 两种带事件的世界。generate 自己就掷事件（src/engine/generate.ts 开头第 6 条）；这里另有两种：
+ *    - generateWithEvents：照真实的概率，用 generateEvents 掷这个种子的事件，和 generate 给的相同（generate 掷事件以前
+ *      写的测试用它，留着不改）。平均每班三四个，几种事件一起来的局面少。
  *    - scatterEvents：密的，每间房、每班的事件都以高得多的概率撒上（见 SCATTER），加送毛巾和冒充者的时刻有不少落在
  *      17:00 前的最后半小时或者正好 17:00，好走到"加送毛巾以后来不及敲门""恰好 17:00 做完"这些少见的局面。
  *    eventWorld 按 EventSource 二选一，eventSourceArb 是它的 fast-check 生成器，两种各占一半。
@@ -51,10 +52,19 @@ export function eventRank(type: ScheduledEvent['type']): number {
   return EVENT_TYPES.indexOf(type);
 }
 
-/** generate 生成的世界，加上 generateEvents 照真实的概率掷的事件。 */
+/** generate 生成的世界，加上 generateEvents 照真实的概率掷的事件：和 generate 给的相同（见文件开头第 1 条）。 */
 export function generateWithEvents(seed: string, params: Params, descriptions?: readonly DescriptionEntry[]): World {
   const world = generate(seed, params, descriptions);
   return { ...world, events: generateEvents(seed, params, world.rooms) };
+}
+
+/**
+ * generate 生成的世界，拿掉事件。规则、计分、observe、新手、手写规则、驱动函数和千里眼老手的老测试是照没有事件的世界
+ * 写的（随机序列碰上要回应的事件、判负的班次没有成绩、对照用的参照模型不回应），用它造世界；带事件的世界由
+ * tests/events.property.test.ts 等管着。generate 掷不掷事件，它给的都是同一个世界。
+ */
+export function generateWithoutEvents(seed: string, params: Params, descriptions?: readonly DescriptionEntry[]): World {
+  return { ...generate(seed, params, descriptions), events: [] };
 }
 
 /**

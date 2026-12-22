@@ -656,10 +656,11 @@ describe('playResultOf', () => {
 });
 
 /**
- * 钉住的几班：版本标记，和一串固定的走法（短码：s 房号打扫，r 补货，c 电话，b 休息，w 分钟等待，f 收工）和等效下班时间。
- * 前三班是新手的走法（打扫、敲门被拒、电话、补货、休息、贵宾超时）；第四班照新手走到休息，再一直等（每次 5 分钟，等待的
- * 上限）到 17:00 以后只能收工，有等待、没做完的罚时和 17:00 以后只能收工。事件到阶段 2 才生成（现在 events 都是空的），
- * 那时加一班带事件的。
+ * 钉住的几班：版本标记，和一串固定的走法（短码：s 房号打扫，r 补货，c 电话，b 休息，w 分钟等待，f 收工，x 选项回应事件）
+ * 和等效下班时间。前三班是新手的走法（打扫、敲门被拒、电话、补货、休息、贵宾超时）；第四班照新手走到休息，再一直等（每次
+ * 5 分钟，等待的上限）到 17:00 以后只能收工，有等待、没做完的罚时和 17:00 以后只能收工。这几班都带事件：e89g7k 标准档有
+ * 两次报修、失物、加送毛巾和有人请你开门（新手的走法里回应了两次），sim-0 的紧档和周末档有淋浴声（那间房去了两趟）、
+ * 报修和前台催房。
  */
 const PINS: readonly {
   readonly label: string;
@@ -673,32 +674,33 @@ const PINS: readonly {
     label: '新手的走法',
     seed: 'e89g7k',
     tier: 'standard',
-    version: '1.be076c1d',
-    moves: 's1202 s1203 s1204 s1206 s1202 s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b s1302 c r s1207 s1303 s1307 c f',
-    finish: 488,
+    version: '1.cdeb860f',
+    moves:
+      's1202 s1203 s1204 s1206 s1202 xrefuse s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b s1302 c r s1207 xregister s1303 s1307 c f',
+    finish: 498,
   },
   {
     label: '新手的走法',
     seed: 'sim-0',
     tier: 'tight',
-    version: '1.ea1541be',
-    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 r s1203 s1208 s1301 s1306 r b s1207 c s1205 s1202 r s1305 c f',
-    finish: 458,
+    version: '1.3a7a3cdd',
+    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 s1304 r s1203 s1208 s1301 s1306 r b s1207 c s1205 s1202 r s1305 c f',
+    finish: 463,
   },
   {
     label: '新手的走法',
     seed: 'sim-0',
     tier: 'weekend',
-    version: '1.403d0227',
-    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 r s1203 s1204 s1208 s1301 r s1306 b s1207 c s1205 s1202 r s1305 c f',
-    finish: 469,
+    version: '1.26948eb4',
+    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 s1304 r s1203 s1204 s1208 s1301 r s1306 b s1207 s1305 c s1202 r s1205 c f',
+    finish: 502,
   },
   {
     label: '走到休息再等到 17:00 以后',
     seed: 'e89g7k',
     tier: 'standard',
-    version: '1.be076c1d',
-    moves: `s1202 s1203 s1204 s1206 s1202 s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b ${'w5 '.repeat(44)}w3 f`,
+    version: '1.cdeb860f',
+    moves: `s1202 s1203 s1204 s1206 s1202 xrefuse s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b ${'w5 '.repeat(43)}w3 f`,
     finish: 725,
   },
 ];
@@ -706,10 +708,10 @@ const PINS: readonly {
 /** 短码换成动作。 */
 function moveOf(code: string): Action {
   const head = code.charAt(0);
-  const rest = Number(code.slice(1));
+  const rest = code.slice(1);
   switch (head) {
     case 's':
-      return { type: 'service', room: rest };
+      return { type: 'service', room: Number(rest) };
     case 'r':
       return { type: 'restock' };
     case 'c':
@@ -717,9 +719,11 @@ function moveOf(code: string): Action {
     case 'b':
       return { type: 'break' };
     case 'w':
-      return { type: 'wait', minutes: rest };
+      return { type: 'wait', minutes: Number(rest) };
     case 'f':
       return { type: 'finish' };
+    case 'x':
+      return { type: 'respond', option: rest };
     default:
       throw new Error(`测试：不认识的短码 ${code}`);
   }

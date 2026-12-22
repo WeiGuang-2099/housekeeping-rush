@@ -8,7 +8,7 @@
 
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { allRooms, walkMinutes, walkPath } from '../src/engine/layout';
 import { PARAMS } from '../src/engine/params';
 import { apply, cleanMinutes, initial, legalActions } from '../src/engine/rules';
@@ -204,7 +204,7 @@ function expectEntryFollowsRules(world: World, before: State, after: State, entr
       expect(after.cart).toBe(before.cart);
       break;
     case 'respond':
-      // 这里的世界由 generate 生成，现在还没有事件（掷事件的规则另有 tests/events.test.ts 和 tests/events.property.test.ts）。
+      // 这里的世界由 generateWithoutEvents 生成，没有事件（掷事件的规则另有 tests/events.test.ts 和 tests/events.property.test.ts）。
       throw new Error('这里的世界没有事件，不该出现 respond');
   }
 
@@ -279,8 +279,8 @@ describe('性质：确定性', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const first = lastOf(playShift(generate(seed, PARAMS[tier]), picks).states);
-          const second = lastOf(playShift(generate(seed, PARAMS[tier]), picks).states);
+          const first = lastOf(playShift(generateWithoutEvents(seed, PARAMS[tier]), picks).states);
+          const second = lastOf(playShift(generateWithoutEvents(seed, PARAMS[tier]), picks).states);
           expect(second).toStrictEqual(first);
           expect(JSON.stringify(second)).toBe(JSON.stringify(first));
         }),
@@ -297,7 +297,7 @@ describe('性质：合法性', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const world = generate(seed, PARAMS[tier]);
+          const world = generateWithoutEvents(seed, PARAMS[tier]);
           const { capacity } = world.params.cart;
           const limit = world.params.shift.hardStop + world.events.length + 1;
           let state = initial(world);
@@ -332,7 +332,7 @@ describe('性质：合法性', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           states.forEach((state, index) => {
             // 抽查：每 3 步查一次，最后的状态也查。
             if (index % 3 !== 0 && index !== states.length - 1) return;
@@ -360,7 +360,7 @@ describe('性质：合法性', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           const { breakEarliest, breakLatest, hardStop } = world.params.shift;
           const service = world.params.layout.servicePoint;
           for (const state of states) {
@@ -397,7 +397,7 @@ describe('性质：合法动作列表', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (const state of states) {
             expect(legalActions(world, state), `${state.minute} 分钟`).toStrictEqual(expectedLegalActions(world, state));
           }
@@ -423,7 +423,7 @@ describe('性质：数值都从 world.params 读', () => {
     () => {
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generate(seed, ODD_PARAMS);
+          const world = generateWithoutEvents(seed, ODD_PARAMS);
           const { states, actions } = playShift(world, picks);
           const { breakEarliest, breakMinutes } = ODD_PARAMS.shift;
 
@@ -471,7 +471,7 @@ describe('性质：休息', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states, actions } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states, actions } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           const { breakEarliest, breakLatest, breakMinutes } = world.params.shift;
           const final = lastOf(states);
           expect(['returned', 'hardStop']).toContain(final.ended);
@@ -500,7 +500,7 @@ describe('性质：单调', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (let i = 1; i < states.length; i++) {
             const before = at(states, i - 1);
             const after = at(states, i);
@@ -528,7 +528,7 @@ describe('性质：日志', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states, actions } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states, actions } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           // 每个状态恰好是那十个字段，每条日志恰好是那八个字段。
           for (const state of states) expect(Object.keys(state).sort(), `${state.minute} 分钟的状态`).toEqual(STATE_KEYS);
           actions.forEach((action, i) => {
@@ -560,7 +560,7 @@ describe('性质：日志', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (let i = 1; i < states.length; i++) {
             const after = at(states, i);
             expectEntryFollowsRules(world, at(states, i - 1), after, lastOf(after.log));
@@ -580,7 +580,7 @@ describe('性质：纯函数', () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
           // 用 params 的副本生成：深度冻结只冻结这个测试自己造的对象，不碰全局共用的 PARAMS。
-          const world = deepFreeze(generate(seed, structuredClone(PARAMS[tier])));
+          const world = deepFreeze(generateWithoutEvents(seed, structuredClone(PARAMS[tier])));
           const worldCopy = structuredClone(world);
           const inputs: { state: State; stateCopy: State; action: Action; actionCopy: Action }[] = [];
           let state = deepFreeze(initial(world));
@@ -609,7 +609,7 @@ describe('性质：纯函数', () => {
       const sameContent = (a: RoomProgress, b: RoomProgress): boolean => JSON.stringify(a) === JSON.stringify(b);
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (let i = 1; i < states.length; i++) {
             const before = at(states, i - 1);
             const after = at(states, i);
@@ -633,7 +633,7 @@ describe('性质：纯函数', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           const shared = objectsIn(world.params);
           for (const state of states) {
             for (const object of objectsIn(state)) expect(shared.has(object)).toBe(false);
@@ -650,7 +650,7 @@ describe('性质：纯函数', () => {
     () => {
       // 在 fast-check 之外准备好世界和下标序列，并先不换桩跑一遍，得到对照结果。
       const samples = fc.sample(fc.tuple(seedArb, tierArb, picksArb), { numRuns: 30, seed: 20261114 });
-      const cases = samples.map(([seed, tier, picks]) => ({ world: generate(seed, PARAMS[tier]), picks }));
+      const cases = samples.map(([seed, tier, picks]) => ({ world: generateWithoutEvents(seed, PARAMS[tier]), picks }));
       const expected = cases.map(({ world, picks }) => lastOf(playShift(world, picks).states));
 
       // 只在直接调用引擎的这段代码里换桩，用 try/finally 恢复。这段代码里不调用 expect。
@@ -696,7 +696,7 @@ describe('性质：不泄露', () => {
           fc.nat({ max: 120 }),
           fc.array(fc.nat(), { minLength: 1, maxLength: 64 }),
           (seed, tier, picks, prefixLength, noise) => {
-            const world = generate(seed, PARAMS[tier]);
+            const world = generateWithoutEvents(seed, PARAMS[tier]);
             const { states, actions } = playShift(world, picks, prefixLength);
             const end = lastOf(states);
             // 第二个世界的构造见 tests/helpers/hidden.ts：改动的范围从前缀的日志推出，推错了下面逐步比较状态就会失败。

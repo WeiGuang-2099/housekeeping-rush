@@ -1,6 +1,6 @@
 /**
- * 掷事件（src/engine/generate.ts 的 generateEvents，文件开头第 6 条）的测试。generate 现在还不调用它（实际的班次没有事件），
- * 这里直接调；房间是 generate 掷好的。
+ * 掷事件（src/engine/generate.ts 的 generateEvents，文件开头第 6 条）的测试。generate 掷完房间以后调用它；这里多半直接调，
+ * 房间是 generate 掷好的。
  *
  * 1. 确定：同一个种子、同一份 params 和房间，掷出来的完全相同；深度冻结的 params 和房间也能用，不修改它们。
  * 2. 和描述目录无关：带不带描述目录生成的房间，掷出来的事件相同（描述只改 descriptionId）。
@@ -17,7 +17,7 @@
  *    比例接近两者概率的乘积（两种事件错用了同一个子随机流时，各自的比例照样对，第 4 条也查不出，只是总一起有）。
  * 6. 边角：打扫总时长不到 2 分钟的房间没有客人回来；退房房都是贵宾房时一间候选都没有，不催；概率为 0 一个都不掷，
  *    为 1 每个能掷的都掷。
- * 7. generate 自己还不掷事件：events 恒为空。
+ * 7. generate 掷的事件就是 generateEvents 给它掷好的房间掷的，带不带描述目录都一样。
  * 8. ODD_PARAMS 里 generateEvents 读的概率和时段都和三档不同（numbersUsedByGenerateEvents），第 3 条在它下面查时段。
  */
 
@@ -121,11 +121,12 @@ describe.each(PARAM_SETS)('generateEvents：%s', (_name, params) => {
     );
   });
 
-  it('性质：generate 自己还不掷事件，events 恒为空', () => {
+  it('性质：generate 掷的事件就是 generateEvents 给它掷好的房间掷的，带不带描述目录都一样', () => {
     fc.assert(
       fc.property(seedArb, (seed) => {
-        expect(generate(seed, params).events).toEqual([]);
-        expect(generate(seed, params, CATALOG).events).toEqual([]);
+        const plain = generate(seed, params);
+        expect(plain.events).toStrictEqual(generateEvents(seed, params, plain.rooms));
+        expect(generate(seed, params, CATALOG).events).toStrictEqual(plain.events);
       }),
       { numRuns: RUNS },
     );

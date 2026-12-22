@@ -8,7 +8,7 @@
  *    steps 的时刻不倒退：每一项的开始不早于上一项的结束。
  * 3. walk 的分钟数加起来等于 score(world, 终态).walkedMinutes。
  * 4. 结的个数等于结果是 cleaned 或 interrupted 的日志条数，截断的结（到下班也没做完，unfinished）等于 interrupted 的条数，
- *    结的房号顺序和这些日志一致；叉的个数和房号顺序同 knockRefused 的日志。这里的世界都没有事件（generate 还不掷），
+ *    结的房号顺序和这些日志一致；叉的个数和房号顺序同 knockRefused 的日志。这里的世界都没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），
  *    带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
  * 5. 等待的分钟数加起来等于 waited 的分钟数之和；每个门位至多一个圆点；圆点个数等于等过的不同门位数。
  * 6. 画法（SIDES 的三边各一次）：首尾是 lanePoint(start)、lanePoint(end)；相邻两点横坐标相同或纵坐标相同；所有点都在 0 到 width、
@@ -24,10 +24,11 @@
 
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { generate, PARAMS, score, type LogEntry, type Params, type Place, type State, type World } from '../src/engine';
+import { PARAMS, score, type LogEntry, type Params, type Place, type State, type World } from '../src/engine';
 import { novice } from '../src/policies/novice';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
 import { KNOT_RADIUS, lanePoint, routeDrawing, routeOf, SIDES, type RouteStep } from '../src/ui/route';
+import { generateWithoutEvents } from './helpers/events';
 import { ODD_PARAMS } from './helpers/params';
 import { lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
 
@@ -187,7 +188,7 @@ describe('轨迹：性质', () => {
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
-          const world = generate(seed, params);
+          const world = generateWithoutEvents(seed, params);
           for (const final of finals(world, picks, takeOverAt)) {
             expect(final.ended).not.toBeNull();
             checkRoute(world, final);
@@ -240,7 +241,7 @@ describe('轨迹：自检', () => {
       const found = new Set<string>();
       const samples = fc.sample(fc.tuple(seedArb, picksArb, takeOverArb), { numRuns: RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks, takeOverAt] of samples) {
-        const world = generate(seed, params);
+        const world = generateWithoutEvents(seed, params);
         for (const final of finals(world, picks, takeOverAt)) for (const feature of featuresOf(world, final)) found.add(feature);
       }
       const expected = name === 'ODD_PARAMS' ? EVERY_FEATURE.filter((feature) => feature !== '自己收工') : EVERY_FEATURE;

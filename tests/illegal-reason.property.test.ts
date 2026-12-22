@@ -14,7 +14,7 @@
  * 3. 不泄露：前缀结束后用 hideDifferently 造只差玩家还不知道的隐藏信息、种子也不同的第二个世界，在它上面逐步重放同一前缀、
  *    核对状态；前缀的每一步，每个探测动作在两个世界里的原因（编号和数据）完全相同。
  * 4. 自检（fc.sample 配固定种子）：三档和 ODD_PARAMS 各自的随机轨迹里，探测走到了按 View 能给出的 19 个编号
- *    （mustRespond 和 noSuchOption 要有待回应的事件；这里的世界由 generate 生成，现在还没有事件，见单元测试）。
+ *    （mustRespond 和 noSuchOption 要有待回应的事件，随机轨迹里少见，见单元测试）。
  */
 
 import fc from 'fast-check';

@@ -965,7 +965,7 @@ describe('房间描述', () => {
       `<span class="ts-fact is-vip">${zhUi.taskSheet.vip('09:02', true)}</span>${done}`,
     );
     expect(vip.slice(vip.indexOf('</summary>'))).not.toContain('is-vip');
-    // 催房要到阶段 2 有了事件才有，这里直接改 View：1201 换成 32 的催房时限，一样留在 summary 里。
+    // 催房是事件，这里不另造带催房的世界，直接改 View：1201 换成 32 的催房时限，一样留在 summary 里。
     const view = observe(lateWorld, lateState);
     const rushView = {
       ...view,

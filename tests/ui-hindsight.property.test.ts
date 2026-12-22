@@ -9,7 +9,7 @@
  *
  * 1. 段和日志：段的开头正好是"一个动作一段，连着的等待合成一段"（这里另写一遍，segmentStarts 也要是它）；段接着段，第一段
  *    从 0 开始，最后一段到收工还车的结束；at、until、action、outcome（整个结果对象）取自段里第一条和最后一条日志；这里的
- *    世界没有事件（generate 还不掷），prompt 都是 null。带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
+ *    世界没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），prompt 都是 null。带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
  *    亏损：每段是不是负数的整数，不超过 max(0, 遗憾值)，加起来正好是 max(0, 遗憾值)。遗憾值另算：你的 score 减开工那份
  *    计划（oraclePlan(world, initial(world))）的成绩。
  * 2. 挑出来的（hindsight，交给它深度冻结的副本）：refusals 正好是白跑的段（敲门被拒、听到淋浴声，带原因），按时刻，亏 0
@@ -33,7 +33,6 @@ import { describe, expect, it } from 'vitest';
 import {
   apply,
   cleanMinutes,
-  generate,
   initial,
   PARAMS,
   runShift,
@@ -58,6 +57,7 @@ import {
   type Segment,
 } from '../src/ui/settlement';
 import { play } from './helpers/drive';
+import { generateWithoutEvents } from './helpers/events';
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze, lastOf, picksArb, playShift, policyChooser, seedArb, TIERS, TIMEOUT } from './helpers/play';
 import { NOVICE_GHOST, ORACLE_GHOST, scoredSettle, statesAlong } from './helpers/settlement';
@@ -172,7 +172,7 @@ describe('事后看：段和日志、亏损', () => {
     (_name, params) => {
       fc.assert(
         fc.property(gameArb, (input) => {
-          const world = generate(input.seed, params);
+          const world = generateWithoutEvents(input.seed, params);
           const final = finalOf(world, input);
           const label = `${input.seed} ${input.kind}`;
           const { log } = final;
@@ -215,7 +215,7 @@ describe('事后看：挑出来的', () => {
     (_name, params) => {
       fc.assert(
         fc.property(gameArb, (input) => {
-          const world = generate(input.seed, params);
+          const world = generateWithoutEvents(input.seed, params);
           const final = finalOf(world, input);
           const label = `${input.seed} ${input.kind}`;
           const segments = hindsightSegments(world, final);
@@ -258,7 +258,7 @@ describe('事后看：advice 和值', () => {
     (_name, params) => {
       fc.assert(
         fc.property(gameArb, (input) => {
-          const world = generate(input.seed, params);
+          const world = generateWithoutEvents(input.seed, params);
           const final = finalOf(world, input);
           const label = `${input.seed} ${input.kind}`;
           const segments = hindsightSegments(world, final);
@@ -314,7 +314,7 @@ describe('事后看：纯函数', () => {
     (_name, params) => {
       fc.assert(
         fc.property(gameArb, (input) => {
-          const world = generate(input.seed, params);
+          const world = generateWithoutEvents(input.seed, params);
           const final = finalOf(world, input);
           const before = JSON.stringify({ world, final });
           const plain = hindsightSegments(world, final);
@@ -368,7 +368,7 @@ describe('结算：全知、遗憾值和房里多乱', () => {
     (_name, params) => {
       fc.assert(
         fc.property(gameArb, (input) => {
-          const world = generate(input.seed, params);
+          const world = generateWithoutEvents(input.seed, params);
           const final = finalOf(world, input);
           const label = `${input.seed} ${input.kind}`;
           const result = scoredSettle(world, final);
@@ -418,7 +418,7 @@ describe('事后看：自检', () => {
       };
       const samples = fc.sample(fc.tuple(seedArb, picksArb, takeOverArb), { numRuns: SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks, takeOverAt] of samples) {
-        const world = generate(seed, params);
+        const world = generateWithoutEvents(seed, params);
         for (const kind of KINDS) {
           const final = finalOf(world, { seed, picks, takeOverAt, kind });
           const segments = hindsightSegments(world, final);
@@ -459,7 +459,7 @@ describe('事后看：自检', () => {
       for (const [, params] of PARAM_SETS) {
         const seeds = fc.sample(seedArb, { numRuns: AHEAD_RUNS, seed: SAMPLE_SEED });
         for (const seed of seeds) {
-          const world = generate(seed, params);
+          const world = generateWithoutEvents(seed, params);
           const final = runShift(world, ORACLE_GHOST).final;
           if (regretOf(world, final) >= 0) continue;
           ahead++;

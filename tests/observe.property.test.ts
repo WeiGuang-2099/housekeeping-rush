@@ -10,7 +10,7 @@
 
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { observe } from '../src/engine/observe';
 import { PARAMS } from '../src/engine/params';
 import { apply, initial, legalActions, legalActionsForView } from '../src/engine/rules';
@@ -132,7 +132,7 @@ describe('性质：对照', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          expectSameLegalActions(generate(seed, PARAMS[tier]), picks);
+          expectSameLegalActions(generateWithoutEvents(seed, PARAMS[tier]), picks);
         }),
         { numRuns: RUNS },
       );
@@ -145,7 +145,7 @@ describe('性质：对照', () => {
     () => {
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          expectSameLegalActions(generate(seed, ODD_PARAMS), picks);
+          expectSameLegalActions(generateWithoutEvents(seed, ODD_PARAMS), picks);
         }),
         { numRuns: RUNS },
       );
@@ -160,7 +160,7 @@ describe('性质：不泄露', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, prefixArb, noiseArb, (seed, tier, picks, prefixLength, noise) => {
-          expectSameViews(generate(seed, PARAMS[tier]), picks, prefixLength, noise);
+          expectSameViews(generateWithoutEvents(seed, PARAMS[tier]), picks, prefixLength, noise);
         }),
         { numRuns: RUNS },
       );
@@ -173,7 +173,7 @@ describe('性质：不泄露', () => {
     () => {
       fc.assert(
         fc.property(seedArb, picksArb, prefixArb, noiseArb, (seed, picks, prefixLength, noise) => {
-          expectSameViews(generate(seed, ODD_PARAMS), picks, prefixLength, noise);
+          expectSameViews(generateWithoutEvents(seed, ODD_PARAMS), picks, prefixLength, noise);
         }),
         { numRuns: RUNS },
       );
@@ -188,7 +188,7 @@ describe('性质：逐字段', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          expectFieldsFromSources(generate(seed, PARAMS[tier]), picks);
+          expectFieldsFromSources(generateWithoutEvents(seed, PARAMS[tier]), picks);
         }),
         { numRuns: RUNS },
       );
@@ -201,7 +201,7 @@ describe('性质：逐字段', () => {
     () => {
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          expectFieldsFromSources(generate(seed, ODD_PARAMS), picks);
+          expectFieldsFromSources(generateWithoutEvents(seed, ODD_PARAMS), picks);
         }),
         { numRuns: RUNS },
       );
@@ -217,7 +217,7 @@ describe('性质：纯函数', () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
           // 用 params 的副本生成：深度冻结只冻结这个测试自己造的对象，不碰全局共用的 PARAMS。
-          const world = generate(seed, structuredClone(PARAMS[tier]));
+          const world = generateWithoutEvents(seed, structuredClone(PARAMS[tier]));
           const worldCopy = structuredClone(world);
           deepFreeze(world);
           const { states } = playShift(world, picks);
@@ -248,7 +248,7 @@ describe('性质：纯函数', () => {
     () => {
       // 在 fast-check 之外准备好世界和每一步的状态，并先不换桩算一遍 View，得到对照结果。
       const samples = fc.sample(fc.tuple(seedArb, tierArb, picksArb), { numRuns: RUNS, seed: 20261114 });
-      const traces = samples.map(([seed, tier, picks]) => playShift(generate(seed, PARAMS[tier]), picks));
+      const traces = samples.map(([seed, tier, picks]) => playShift(generateWithoutEvents(seed, PARAMS[tier]), picks));
       const expected = traces.map(({ world, states }) => states.map((state) => observe(world, state)));
 
       // 只在调用 observe 的这段代码里换桩，用 try/finally 恢复。这段代码里不调用 expect。
@@ -288,7 +288,7 @@ describe('性质：不共用对象', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const world = generate(seed, PARAMS[tier]);
+          const world = generateWithoutEvents(seed, PARAMS[tier]);
           const worldObjects = objectsIn(world);
           const { states } = playShift(world, picks);
           // 各步的 View 共用 State 的日志条目，收进同一个集合，每个对象只走一次。
@@ -314,7 +314,7 @@ describe('性质：普通数据', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (const state of states) {
             const view = observe(world, state);
             expect(structuredClone(view), `${state.minute} 分钟`).toStrictEqual(view);
@@ -333,7 +333,7 @@ describe('性质：键', () => {
     () => {
       fc.assert(
         fc.property(seedArb, tierArb, picksArb, (seed, tier, picks) => {
-          const { world, states } = playShift(generate(seed, PARAMS[tier]), picks);
+          const { world, states } = playShift(generateWithoutEvents(seed, PARAMS[tier]), picks);
           for (const state of states) {
             const view = observe(world, state);
             expect(Object.keys(view), `${state.minute} 分钟的 View`).toEqual(VIEW_KEYS);

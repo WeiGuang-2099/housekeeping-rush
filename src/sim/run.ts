@@ -9,8 +9,9 @@
  * 3. 每一局。generate(种子, PARAMS[档]) 得到世界，选的幽灵各用共用驱动函数 runShift 从开工做到班次结束
  *    （只看 View 的策略每一步只拿到 observe 的结果和 world.params，全知和千里眼老手拿 world 和 state，
  *    见 src/engine/drive.ts），再用 score 计分。
- * 4. 诊断用的间数：错过时限的贵宾房（晚于时限做完或者没做完）和未完成的房间。按每间罚 1 分钟再用 score 算一遍，
- *    罚时的合计就是间数，口径和 score 完全相同，不在这里另写一份。
+ * 4. 诊断用的间数：错过时限的贵宾房（晚于时限做完或者没做完）、超时的催房房间（同样）和未完成的房间。按每间罚
+ *    1 分钟再用 score 算一遍，罚时的合计就是间数，口径和 score 完全相同，不在这里另写一份。另数这一班发生了几个事件
+ *    （state.fired 的个数：到点没催的催房、没去的房间上的事件不算），调事件的概率时看。
  * 5. 这里只返回结果，不打印、不计时、不读命令行参数，那些在 scripts/sim.mjs 里。这里的代码不用 Node 的 API，
  *    在浏览器里也能跑。没有随机数，不读系统时间：同样的选项给出同样的结果。
  */
@@ -81,8 +82,12 @@ export interface GhostShift {
   readonly score: Score;
   /** 错过时限的贵宾房间数：晚于时限做完，或者没做完。 */
   readonly lateVips: number;
+  /** 超时的催房房间数：前台催过，晚于催房时限做完，或者没做完。 */
+  readonly lateRushes: number;
   /** 未完成的房间数，score 的口径（见 src/engine/score.ts 开头第 3 条）。 */
   readonly unfinishedRooms: number;
+  /** 这一班发生的事件个数（state.fired 的长度）。 */
+  readonly events: number;
 }
 
 /** 一局：一个种子在一档里，选的每个幽灵各做一班。没选的幽灵没有这个键。 */
@@ -147,14 +152,18 @@ function checkOptions(options: SimOptions): { tiers: readonly Tier[]; seeds: str
 /** 一局里的一个幽灵：从开工做到班次结束，计分，再数出诊断用的间数（文件开头第 3、4 条）。 */
 export function runGhost(world: World, ghost: SimGhost): GhostShift {
   const { final } = runShift(world, GHOSTS[ghost]);
-  return { score: score(world, final), ...countRooms(world, final) };
+  return { score: score(world, final), ...countRooms(world, final), events: final.fired.length };
 }
 
 /** 每间罚 1 分钟：用它计分，每项罚时的合计就是间数。 */
 const UNIT_PENALTIES: Params['penalties'] = { vipLate: 1, rushLate: 1, unfinished: 1 };
 
-/** 错过时限的贵宾房间数和未完成的房间数，按每间罚 1 分钟用 score 再算一遍（见文件开头第 4 条）。 */
-function countRooms(world: World, final: State): { lateVips: number; unfinishedRooms: number } {
+/** 错过时限的贵宾房、超时的催房房间和未完成的房间各几间，按每间罚 1 分钟用 score 再算一遍（见文件开头第 4 条）。 */
+function countRooms(world: World, final: State): { lateVips: number; lateRushes: number; unfinishedRooms: number } {
   const counted = score({ ...world, params: { ...world.params, penalties: UNIT_PENALTIES } }, final);
-  return { lateVips: counted.penalties.vipLate, unfinishedRooms: counted.penalties.unfinished };
+  return {
+    lateVips: counted.penalties.vipLate,
+    lateRushes: counted.penalties.rushLate,
+    unfinishedRooms: counted.penalties.unfinished,
+  };
 }

@@ -28,7 +28,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { runShift, type ShiftRun } from '../src/engine/drive';
-import { generate } from '../src/engine/generate';
+import { generateWithoutEvents } from './helpers/events';
 import { walkMinutes } from '../src/engine/layout';
 import { observe } from '../src/engine/observe';
 import { PARAMS, type Params } from '../src/engine/params';
@@ -97,7 +97,7 @@ interface Shift {
 }
 
 function shiftOf(input: ShiftInput): Shift {
-  const world = generate(input.seed, PARAM_SETS[input.set]);
+  const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
   return {
     world,
     random: playShift(world, input.picks),
@@ -256,7 +256,7 @@ describe('性质：行为不泄露', () => {
     () => {
       fc.assert(
         fc.property(shiftArb, noiseArb, (input, noise) => {
-          const world = generate(input.seed, PARAM_SETS[input.set]);
+          const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
           const chooser = policyChooser(novice, input.takeOverAt);
           const a = playShift(world, input.picks, Number.POSITIVE_INFINITY, chooser);
           const other = hideDifferently(world, lastOf(a.states), noise);
@@ -276,7 +276,7 @@ describe('性质：行为不泄露', () => {
     () => {
       fc.assert(
         fc.property(shiftArb, noiseArb, (input, noise) => {
-          const world = generate(input.seed, PARAM_SETS[input.set]);
+          const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
           const a = driveNovice(world, input);
           const other = hideDifferently(world, a.final, noise);
           expect(other.seed).not.toBe(world.seed);
@@ -377,7 +377,7 @@ describe('自检', () => {
   it('三档和 ODD_PARAMS 各自的随机轨迹里，都有 14:30 以后还没休息、17:00 以后（班次还没结束）、布草为 0、人不在服务间那一层的决策点', () => {
     const counts = new Map<string, number>();
     for (const input of fc.sample(shiftArb, { numRuns: SAMPLES, seed: SAMPLE_SEED })) {
-      const world = generate(input.seed, PARAM_SETS[input.set]);
+      const world = generateWithoutEvents(input.seed, PARAM_SETS[input.set]);
       for (const state of decisionStates(playShift(world, input.picks))) {
         for (const [name, holds] of HARD_STATES) {
           const key = `${input.set}：${name}`;
@@ -423,7 +423,7 @@ describe('自检', () => {
     for (const [name, drive] of drivers) {
       const diverging = (policyFor: (world: World) => Policy): number =>
         samples.filter(([set, seed, noise]) => {
-          const world = generate(seed, PARAM_SETS[set]);
+          const world = generateWithoutEvents(seed, PARAM_SETS[set]);
           const a = drive(world, policyFor(world));
           const other = hideDifferently(world, a.final, noise);
           const b = drive(other, policyFor(other));

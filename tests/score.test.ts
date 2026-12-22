@@ -392,9 +392,9 @@ describe('只给结束的班次计分', () => {
     expect(() => score(world, state)).not.toThrow();
   });
 
-  it('判负的班次抛错：阶段 0 没有判负，怎么计分到阶段 2 再定', () => {
+  it('判负的班次抛错：判负没有成绩', () => {
     const { world, state } = twoDeparturesReturned({ 1201: {}, 1203: {} });
-    // 阶段 2 的判负是回应事件以后班次立即结束，最后一条日志不是收工还车。报错要说判负，而不是说日志不对。
+    // 判负是回应事件以后班次立即结束，最后一条日志不是收工还车。报错要说判负，而不是说日志不对。
     expect(errorOf(() => score(world, { ...state, ended: 'failed', log: state.log.slice(0, -1) }))).toMatch(/判负/);
     // 最后一条还是收工还车，也一样。
     expect(errorOf(() => score(world, { ...state, ended: 'failed' }))).toMatch(/判负/);

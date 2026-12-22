@@ -20,7 +20,7 @@
  *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）；有还挂着的房间
  *    （第 2 条的 hungAtQuit 不总是空的）。
  *
- * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。这里的世界都没有事件（generate 还不掷），结算都有成绩
+ * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。这里的世界都没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），结算都有成绩
  * （asScored、scoredSettle 收窄）；带事件的世界上（违规、判负）的性质在 tests/ui-settlement-events.property.test.tsx。
  */
 
@@ -29,7 +29,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
-import { generate, PARAMS, runShift, score, type Ghost, type Params, type State, type World } from '../src/engine';
+import { PARAMS, runShift, score, type Ghost, type Params, type State, type World } from '../src/engine';
 import { novice } from '../src/policies/novice';
 import { oracle } from '../src/policies/oracle';
 import { verdictText } from '../src/ui/format';
@@ -38,6 +38,7 @@ import { PENALTY_KINDS, settle, verdictOf, type ScoreCard, type VerdictCode } fr
 import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { settlementProps } from '../src/ui/shift';
 import { errorOf } from './helpers/drive';
+import { generateWithoutEvents } from './helpers/events';
 import { ODD_PARAMS } from './helpers/params';
 import { lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
 import { asScored, NOVICE_GHOST, scoredSettle } from './helpers/settlement';
@@ -119,7 +120,7 @@ describe('结算：班次结束以后才有', () => {
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generate(seed, params);
+          const world = generateWithoutEvents(seed, params);
           const { states } = playShift(world, picks);
           for (const state of states.slice(0, -1)) {
             expect(state.ended).toBeNull();
@@ -140,7 +141,7 @@ describe('结算：和 score 一致，新手的那一半不取决于你怎么玩
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
-          const world = generate(seed, params);
+          const world = generateWithoutEvents(seed, params);
           const noviceFinal = runShift(world, NOVICE_GHOST).final;
           const reference = score(world, noviceFinal);
           const halves = new Set<string>();
@@ -172,7 +173,7 @@ describe('结算页：画得出来', () => {
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
-          const world = generate(seed, params, GENERAL_POOL);
+          const world = generateWithoutEvents(seed, params, GENERAL_POOL);
           for (const [name, final] of cheapFinals(world, picks, takeOverAt)) {
             const data = settlementProps({ world, state: final, selected: null, page: 'settlement', picking: false });
             const settlement = asScored(data.settlement);
@@ -222,7 +223,7 @@ describe('结算：自检', () => {
       let hung = 0;
       const samples = fc.sample(fc.tuple(seedArb, picksArb, takeOverArb), { numRuns: SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks, takeOverAt] of samples) {
-        const world = generate(seed, PARAMS[tier]);
+        const world = generateWithoutEvents(seed, PARAMS[tier]);
         for (const [, final] of fourFinals(world, picks, takeOverAt)) {
           const result = scoredSettle(world, final);
           verdicts.add(verdictOf(result.lead).code);

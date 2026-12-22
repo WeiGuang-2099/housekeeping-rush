@@ -6,7 +6,7 @@
  *    四舍五入到分钟。
  * 2. 每档、每个跑了的幽灵：平均等效下班时间；等效下班时间不晚于目标下班时间（params.shift.targetFinish，16:00，恰好 16:00
  *    也算）的局数比例；等效下班时间的总体标准差（除以局数），也就是同一个幽灵在不同种子之间的运气幅度；
- *    调参看的诊断，都是每班平均：错过的贵宾时限、未完成的房间、步行分钟。跑了全知时，每个别的幽灵还有平均落后全知的
+ *    调参看的诊断，都是每班平均：错过的贵宾时限、超时的催房、未完成的房间、步行分钟、发生的事件。跑了全知时，每个别的幽灵还有平均落后全知的
  *    分钟数（每一局这个幽灵减全知，取平均）；千里眼老手的这个数就是算力的价格（src/sim/clairvoyant.ts 开头第 2 条）。
  * 3. 新手落后全知：每一局新手减全知的等效下班时间，取平均。全知不如新手的局数也列出来：全知是束搜索的近似，
  *    不保证每一局都不比新手差。千里眼老手和它的基础策略都跑了时，列出千里眼老手比基础策略晚的局数：照策略改进的道理
@@ -59,10 +59,14 @@ export interface GhostStats {
   readonly onTargetShare: number;
   /** 每班平均错过的贵宾时限个数。 */
   readonly lateVips: number;
+  /** 每班平均超时的催房房间数。 */
+  readonly lateRushes: number;
   /** 每班平均未完成的房间数。 */
   readonly unfinishedRooms: number;
   /** 每班平均步行分钟。 */
   readonly walkedMinutes: number;
+  /** 每班平均发生的事件个数。 */
+  readonly events: number;
 }
 
 /** 一档的统计。 */
@@ -182,8 +186,10 @@ function tierSection(summary: TierSummary): string[] {
     row(`不晚于 ${toClock(summary.targetFinish)} 的比例`, stat((stats) => `${fixed(stats.onTargetShare * 100, 1)}%`)),
     row('标准差（运气幅度）', stat((stats) => `${fixed(stats.sdFinish, 1)} 分钟`)),
     row('每班错过的贵宾时限', stat((stats) => `${fixed(stats.lateVips, 2)} 个`)),
+    row('每班超时的催房', stat((stats) => `${fixed(stats.lateRushes, 2)} 间`)),
     row('每班未完成的房间', stat((stats) => `${fixed(stats.unfinishedRooms, 2)} 间`)),
     row('每班步行', stat((stats) => `${fixed(stats.walkedMinutes, 1)} 分钟`)),
+    row('每班发生的事件', stat((stats) => `${fixed(stats.events, 2)} 个`)),
   ];
   if (ran.includes('oracle') && ran.length > 1) {
     lines.push(
@@ -300,8 +306,9 @@ function definitions(summaries: readonly TierSummary[]): string[] {
     lines.push('- 平均落后全知：每一局这个幽灵减全知的等效下班时间，取平均。');
   }
   lines.push(
-    '- 错过的贵宾时限是晚于时限做完或者没做完的贵宾房间数；未完成的房间按 score 的口径，被 17:00 截断的算，' +
-      '收工时已经摘牌却没做的请勿打扰房也算（不管知不知道摘牌）；步行是全班走路的分钟数。三项都是每班平均。',
+    '- 错过的贵宾时限是晚于时限做完或者没做完的贵宾房间数；超时的催房同样数前台催过的房间；未完成的房间按 score 的口径，' +
+      '被 17:00 截断的算，收工时已经摘牌却没做的请勿打扰房也算（不管知不知道摘牌）；步行是全班走路的分钟数；' +
+      '发生的事件是这一班真的发生了的事件个数（到点时已经做完、没有催的催房不算）。五项都是每班平均。',
   );
   if (judged) {
     lines.push(
@@ -334,8 +341,10 @@ function statsOf(runs: readonly GhostShift[], targetFinish: Minute): GhostStats 
     sdFinish: Math.sqrt(mean(finishes.map((value) => (value - meanFinish) ** 2))),
     onTargetShare: finishes.filter((value) => value <= targetFinish).length / finishes.length,
     lateVips: mean(runs.map((run) => run.lateVips)),
+    lateRushes: mean(runs.map((run) => run.lateRushes)),
     unfinishedRooms: mean(runs.map((run) => run.unfinishedRooms)),
     walkedMinutes: mean(runs.map((run) => run.score.walkedMinutes)),
+    events: mean(runs.map((run) => run.events)),
   };
 }
 

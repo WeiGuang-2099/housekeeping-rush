@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   allRooms,
   generate,
+  generateEvents,
   PARAMS,
   placeOf,
   type Clue,
@@ -69,7 +70,8 @@ function expectValidWorld(world: World, params: Params): void {
     if (room.vipDeadline !== null) expect(isOnTimeDeparture(room), `贵宾房 ${room.id}`).toBe(true);
   }
 
-  expect(world.events).toEqual([]);
+  // 事件由 generateEvents 给掷好的房间掷（合法性和统计见 tests/generate-events.test.ts）。
+  expect(world.events).toStrictEqual(generateEvents(world.seed, params, rooms));
 }
 
 function expectValidDeparture(room: RoomTruth, params: Params): void {
