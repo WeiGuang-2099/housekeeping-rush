@@ -16,7 +16,7 @@
  *
  * "全知：事件"一组的受控世界还写明掷好的事件（controlledWorld 的 events），全知事先都知道（src/policies/oracle.ts 开头第 8 条）。
  * 事件的分钟数（标准档）：淋浴声 1 分钟、20 分钟以后才能再来；客人说请稍后再来，30 分钟以后才能再来；前台催房的时限是催的时刻
- * 加 45 分钟；加送毛巾停 2 分钟、给 1 份布草；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。
+ * 加 75 分钟（几个催房的用例换成 45 分钟，见 RUSH45）；加送毛巾停 2 分钟、给 1 份布草；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。
  * 每个用例都用 apply 照做计划，成绩必须和计划给出的相同；还要确认计划来自束搜索：模型推演错了、算出来的成绩偏大时，
  * 新手的走法会顶替它（oracle.ts 开头第 5 条），错就被盖住了。
  */
@@ -478,6 +478,16 @@ describe('全知：新手的走法也是候选，束宽从 params 读', () => {
   });
 });
 
+/**
+ * 前台催房的几个用例照 45 分钟的时限排好了局面：时限正好卡在两种先后的做完时刻之间，或者正好落在做完的那一刻。时限是
+ * 参数（标准档原来是 45 分钟，2026-12-20 改成 75），模型不看它是多少，所以这几个用例用时限换回 45 的标准档；标准档
+ * 现在的时限由带事件的性质测试（tests/oracle.property.test.ts）跑到。
+ */
+const RUSH45: Params = {
+  ...PARAMS.standard,
+  events: { ...PARAMS.standard.events, rushRequest: { ...PARAMS.standard.events.rushRequest, minutesAllowed: 45 } },
+};
+
 describe('全知：事件', () => {
   /**
    * 搜出计划，确认它来自束搜索，再用 apply 照做（apply 会校验每个动作合法），成绩必须和计划给出的相同（见文件开头）。
@@ -763,7 +773,7 @@ describe('全知：事件', () => {
     // 再做 1203（186 到 216），收工走 2 分钟加 5 分钟，223，没有罚时。先做 1203（154 到 184），1205 要 185 到 215，罚 20 分钟。
     const world = controlledWorld(
       { 1203: departure(), 1205: departure() },
-      { events: [{ type: 'rushRequest', room: 1205, at: 160 }] },
+      { params: RUSH45, events: [{ type: 'rushRequest', room: 1205, at: 160 }] },
     );
     const state = play(world, afterBreak(world), act.call());
     const { plan, final, entries } = searched(world, state);
@@ -776,7 +786,7 @@ describe('全知：事件', () => {
   });
 
   it('束宽 1 时每层只留估值最小的一个：估值算上被催的那间会超时、做完时回应失物的分钟数，才挑得对先后', () => {
-    const narrow: Params = { ...PARAMS.standard, oracle: { beamWidth: 1 } };
+    const narrow: Params = { ...RUSH45, oracle: { beamWidth: 1 } };
     // 催房：同上一个用例。先做近的 1203 的话 1205 超时，243（新手也这样走）；估值算上超时，才先做 1205，223。
     const rushed = controlledWorld(
       { 1203: departure(), 1205: departure() },
@@ -799,7 +809,7 @@ describe('全知：事件', () => {
     // 标成已退，时限 205。走 2 分钟到 1205，168 到 198 做完，收工走 3 分钟加 5 分钟，206。先打电话的话是 208。
     const world = controlledWorld(
       { 1201: stayover(), 1205: departure() },
-      { events: [{ type: 'rushRequest', room: 1205, at: 160 }] },
+      { params: RUSH45, events: [{ type: 'rushRequest', room: 1205, at: 160 }] },
     );
     const { plan, entries } = searched(world, afterBreak(world));
     expect(plan.actions).toStrictEqual([act.service(1201), act.service(1205), act.finish()]);
@@ -810,7 +820,7 @@ describe('全知：事件', () => {
     // 催的时刻正好是做完 1201 的 166：落在这一步的结束那一刻也算催了，同样不用打电话，时限 211，206。
     const atEnd = controlledWorld(
       { 1201: stayover(), 1205: departure() },
-      { events: [{ type: 'rushRequest', room: 1205, at: 166 }] },
+      { params: RUSH45, events: [{ type: 'rushRequest', room: 1205, at: 166 }] },
     );
     const edge = searched(atEnd, afterBreak(atEnd));
     expect(edge.plan.actions).toStrictEqual([act.service(1201), act.service(1205), act.finish()]);
@@ -823,7 +833,7 @@ describe('全知：事件', () => {
     // 收工走 2 分钟加 5 分钟，209，再加催房超时的罚时。不做的话未完成和催房超时都要罚，更晚。
     const world = controlledWorld(
       { 1203: departure({ mess: 'disaster' }) },
-      { events: [{ type: 'rushRequest', room: 1203, at: 155 }] },
+      { params: RUSH45, events: [{ type: 'rushRequest', room: 1203, at: 155 }] },
     );
     const { plan, final, entries } = searched(world, play(world, afterBreak(world), act.call()));
     const { rushLate } = world.params.penalties;
@@ -835,7 +845,7 @@ describe('全知：事件', () => {
     // 催的时刻挪到 157：时限 202，202 正好做完，不罚，209。
     const onTime = controlledWorld(
       { 1203: departure({ mess: 'disaster' }) },
-      { events: [{ type: 'rushRequest', room: 1203, at: 157 }] },
+      { params: RUSH45, events: [{ type: 'rushRequest', room: 1203, at: 157 }] },
     );
     const exact = searched(onTime, play(onTime, afterBreak(onTime), act.call()));
     expect(recordsOf(exact.entries)).toStrictEqual([{ type: 'rushRequest', at: 157, room: 1203, deadline: 202 }]);
@@ -843,20 +853,21 @@ describe('全知：事件', () => {
   });
 
   it('前台催房：到收工也没做完的那间一定被催过，催房超时和未完成都罚', () => {
-    // 152 打完电话以后原地等到 479，1203（30 分钟）已经来不及在 17:00 前做完，不去。等待里 490 前台催 1203（时限 535），
+    // 152 打完电话以后原地等到 479，1203（30 分钟）已经来不及在 17:00 前做完，不去。等待里 490 前台催 1203（时限 565），
     // 17:00 在服务间还车，515，加未完成和催房超时的罚时。
     const world = controlledWorld({ 1203: departure() }, { events: [{ type: 'rushRequest', room: 1203, at: 490 }] });
     const { plan, final, entries } = searched(world, waitUntil(world, play(world, afterBreak(world), act.call()), 479));
     const { rushLate, unfinished } = world.params.penalties;
     expect(typesOf(plan)).not.toContain('service');
-    expect(recordsOf(entries)).toStrictEqual([{ type: 'rushRequest', at: 490, room: 1203, deadline: 535 }]);
+    const deadline = 490 + world.params.events.rushRequest.minutesAllowed;
+    expect(recordsOf(entries)).toStrictEqual([{ type: 'rushRequest', at: 490, room: 1203, deadline }]);
     expect(score(world, final)).toMatchObject({ finishMinute: 515, penalties: { vipLate: 0, rushLate, unfinished } });
     expect(plan.equivalentFinish).toBe(515 + rushLate + unfinished);
   });
 
   it('前台催房掷在 17:00 两侧：509 照催，收工时没做完罚催房超时；恰好 17:00 不再催，只罚未完成', () => {
     // 同上，等到 490，来不及做 1203，原地等到 17:00 在服务间还车，515。最后一次等待是 505 到 510：掷在 509 的照催
-    // （时限 554），掷在 510 的不催（17:00 起不再发生事件）。全知的模型也要算对，不然新手的走法（去做 1203、17:00
+    // （时限 584），掷在 510 的不催（17:00 起不再发生事件）。全知的模型也要算对，不然新手的走法（去做 1203、17:00
     // 被截断、走回去还车，517）会顶替它，searched 查得出来。
     for (const [at, fired] of [
       [509, ['rushRequest']],

@@ -215,7 +215,8 @@ const STANDARD: Params = {
   events: {
     showerNoise: { chancePerStayover: 0.05, minutes: 1, retryAfter: 20 },
     guestReturns: { chancePerStayover: 0.05 /* 待调 */, continueChance: 0.5 /* 待调 */, comeBackAfter: 30 },
-    rushRequest: { chancePerShift: 0.7 /* 待调 */, from: 150, to: 300, minutesAllowed: 45 },
+    // 催房的时限原来是 45 分钟：玩家要到那一步做完才看到催房，常常一知道就赶不上，2026-12-20 改成 75（docs/DESIGN.md 的"事件"）。
+    rushRequest: { chancePerShift: 0.7 /* 待调 */, from: 150, to: 300, minutesAllowed: 75 },
     // 加送毛巾和冒充者的时段都是 09:00 到 16:00（2026-12-15 定的初值）。
     extraTowels: { chancePerShift: 0.5 /* 待调 */, from: 30, to: 450, minutes: 2, linen: 1 },
     maintenance: { chancePerRoom: 0.05, minutes: 2 },

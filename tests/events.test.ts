@@ -4,7 +4,7 @@
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，同层每个门位 1 分钟。
  * 打扫分钟（普通脏乱）：退房房 30，续住房和请勿打扰房 15。敲门被拒 1 分钟，回来时间按 15 分钟向上取整。
- * 事件的分钟数从 params.events 读：淋浴声 1 分钟、20 分钟以后再来；客人回来说请稍后再来是 30 分钟以后；催房时限 45 分钟；
+ * 事件的分钟数从 params.events 读：淋浴声 1 分钟、20 分钟以后再来；客人回来说请稍后再来是 30 分钟以后；催房时限 75 分钟；
  * 加送毛巾 2 分钟、1 份；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。
  * 时刻从 08:30 起算：120 是 10:30，150 是 11:00，510 是 17:00。没写到的房间是整班不摘牌的请勿打扰房（受控世界的约定）。
  */
@@ -184,7 +184,7 @@ describe('客人中途回来', () => {
 });
 
 describe('前台催房', () => {
-  it('到点时那间还没做完：加时限（到点加 45 分钟），顺带标成已退；记在到点落进去的那一步里', () => {
+  it('到点时那间还没做完：加时限（到点加 minutesAllowed 分钟），顺带标成已退；记在到点落进去的那一步里', () => {
     const world = eventWorld({ 1201: departure() }, [{ type: 'rushRequest', room: 1201, at: 150 }]);
     const before = waitUntil(world, initial(world), 145);
     expect(before.fired).toEqual([]);
@@ -268,10 +268,10 @@ describe('前台催房', () => {
 
   it('催了没赶上：计分算催房超时', () => {
     const world = eventWorld({ 1201: departure() }, [{ type: 'rushRequest', room: 1201, at: 150 }]);
-    // 150 催（时限 195），在服务间休息到 180，等到 200 再去，231 做完，超时。
+    // 150 催（时限 225），在服务间休息到 180，等到 200 再去，231 做完，超时。
     let state = play(world, waitUntil(world, initial(world), 150), act.break());
     state = play(world, waitUntil(world, state, 200), act.service(1201), act.finish());
-    expect(progress(state, 1201).doneAt).toBeGreaterThan(195);
+    expect(progress(state, 1201).doneAt).toBeGreaterThan(150 + EV.rushRequest.minutesAllowed);
     expect(score(world, state).penalties.rushLate).toBe(STANDARD.penalties.rushLate);
   });
 });
