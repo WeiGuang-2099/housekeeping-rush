@@ -1,7 +1,7 @@
 /**
  * 共用驱动函数 runShift：让一个幽灵从某个状态一直做到班次结束。批量模拟器（src/sim）、界面里的幽灵和全知内部新手的
- * 走法都用它；阶段 2 的老手推演用不用它，到时再定（docs/TASKS.md）。它是 docs/DESIGN.md 公平性约束第 3 道的一部分：
- * 交给只看 View 的策略什么，只在这一处写。
+ * 走法都用它；老手推演不用它（一步步 apply 太慢，推演在数字模型里走，src/policies/rollout.ts）。它是 docs/DESIGN.md
+ * 公平性约束第 3 道的一部分：交给只看 View 的策略什么，只在这一处写。
  *
  * 1. 交给幽灵什么。幽灵用带 kind 的联合类型区分。只看 View 的策略（kind 为 'view'，新手和老手）每一步只拿到
  *    observe(world, state) 的结果和 world.params，拿不到 world、state、合法动作和种子；全知（kind 为 'oracle'）

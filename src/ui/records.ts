@@ -14,7 +14,7 @@
  *    最久没玩的（排在最后的）。一班只有一条：种子和档都相同的就是同一班，不管版本。
  * 4. 版本标记（recordVersion）：规则的修订号 RULES_REVISION，加上这一班世界的指纹（fingerprint：32 位 FNV-1a 哈希，
  *    写成 8 位十六进制）。指纹的原文由 shift.ts 的 recordKey 拼（它持有 World）：不带描述目录生成的世界，加上去掉
- *    OFF_RECORD 那几项以后的参数（recordParams）。所以生成和参数改了，标记自动跟着换；描述目录、新手、全知和手写规则的数值、星级的
+ *    OFF_RECORD 那几项以后的参数（recordParams）。所以生成和参数改了，标记自动跟着换；描述目录、几个幽灵自己的数值、星级的
  *    界线改了不换（规则不读它们，你的成绩不受影响）。规则（引擎里决定动作合不合法、花多少分钟、怎么计分的代码：rules.ts、
  *    score.ts、layout.ts 的步行这些）改了、同样的走法得到不同的成绩时，要手动把 RULES_REVISION 加一：
  *    tests/ui-records.test.ts 钉住了几班固定走法的成绩，规则改得影响到它们时失败提醒，影响不到的规则改动要自己记得加一。
@@ -54,10 +54,10 @@ export const MAX_RECORDS = 200;
 /** 规则的修订号，版本标记的前一半（文件开头第 4 条）。规则改了、同样的走法得到不同的成绩时加一。 */
 export const RULES_REVISION = 1;
 /**
- * 不进版本标记的参数：只给新手、全知、手写规则（老手推演用的基础策略）和星级用，规则和计分不读，改了不影响你的成绩
+ * 不进版本标记的参数：只给新手、全知、手写规则（老手推演用的基础策略）、老手和星级用，规则和计分不读，改了不影响你的成绩
  * （文件开头第 4 条）。
  */
-export const OFF_RECORD = ['novice', 'oracle', 'rulebook', 'stars'] as const satisfies readonly (keyof Params)[];
+export const OFF_RECORD = ['novice', 'oracle', 'rulebook', 'veteran', 'stars'] as const satisfies readonly (keyof Params)[];
 
 /** 有成绩的一次（文件开头第 1 条）。 */
 export interface ScoredPlay {

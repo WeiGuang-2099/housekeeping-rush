@@ -7,8 +7,8 @@
  *    隐藏的退房时刻、出门时刻和摘牌时刻（availableFrom、dndLiftsAt）不以任何形式出现。
  *
  * 2. 白名单。按 types.ts 里 View 和 RoomView 的字段顺序逐个字段构造，不展开 world、state 或其中的对象，
- *    没列出的字段就不会漏进来：没有 seed、params、events、tier。字段顺序就是 JSON 的键顺序
- *    （老手以后会用 JSON.stringify(view) 派生随机数种子），不要调换。日志条目由 rules 构造，键的顺序同样固定
+ *    没列出的字段就不会漏进来：没有 seed、params、events、tier。字段顺序就是 JSON 的键顺序，不要调换
+ *    （测试连键的顺序一起比）。日志条目由 rules 构造，键的顺序同样固定
  *    （动作按类型重建），所以内容相同的 View 序列化的结果相同。View 里只放普通对象和数组。
  *
  * 3. 揭晓口径。开过门（messRevealed）的房间显示脏乱档位和房间描述的编号，包括被 17:00 截断的房间；
@@ -32,7 +32,8 @@
  *
  * 8. stateOfView 是 observe 的反面。State 的字段都是玩家知道的，View 里都有：开过门（messRevealed）就是脏乱档位不为
  *    null，得知摘牌（dndLiftKnown）就是 dndLifted，其余同名。所以对任意可达的状态，
- *    stateOfView(observe(world, state), world.params) 等于 state，键的顺序也相同。老手在采样的世界里推演用它。
+ *    stateOfView(observe(world, state), world.params) 等于 state，键的顺序也相同。老手推演的数字模型（rollout.ts）
+ *    不用它，核对那个模型的测试用：从 View 还原 State，再用 apply 一步步走完来比。
  */
 
 import { allRooms } from './layout';

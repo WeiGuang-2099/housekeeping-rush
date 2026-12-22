@@ -1,6 +1,6 @@
 /**
  * observe 测试共用的常量：View、RoomView 和位置的键，按 src/engine/types.ts 里的字段顺序。
- * 这个顺序也是 JSON.stringify(view) 的键顺序（以后老手会用它派生随机数种子），所以测试连顺序一起比较。
+ * 这个顺序也是 JSON.stringify(view) 的键顺序，测试连顺序一起比较。
  * 另有 withDescriptions：给世界的每间房一个不同的描述编号，observe 的性质测试和 tests/helpers.test.ts 共用。
  */
 

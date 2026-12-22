@@ -15,7 +15,9 @@
  *    全知至少 30 分钟，这一档才算过；三档都过才算过关。报告按档判断过没过，最后给总结论（judgeGate）：三档都跑了、
  *    每档都是 1000 个种子、新手和全知都跑了时才下结论，否则写明缺什么，按这次的数说一句，只作参考。
  *    关口还要求测试全部通过，那一条不归模拟器判断，报告里提醒用 npm test 另查。
- * 5. 纯函数，不读系统时间：同样的结果给出同样的文本。
+ * 5. 指标（TARGETS，docs/DESIGN.md 的"平衡与评测"）：跑了老手时，每一档写完成度（老手不晚于 16:00 的比例）、基础深度（新手
+ *    落后老手）、不知情的代价（老手落后全知）和决策含金量，各自的目标，达没达到。缺哪个幽灵，那一项就不写。
+ * 6. 纯函数，不读系统时间：同样的结果给出同样的文本。
  */
 
 import { toClock, type Minute, type Tier } from '../engine';
@@ -23,6 +25,7 @@ import {
   CLAIRVOYANT_BASES,
   SIM_GHOSTS,
   SIM_TIERS,
+  TELLING_MINUTES,
   type ClairvoyantGhost,
   type GhostShift,
   type ShiftResult,
@@ -36,12 +39,21 @@ import {
  */
 export const GATE = { tiers: SIM_TIERS, seeds: 1000, gapMinutes: 30 } as const;
 
+/** 四个指标的目标范围，两端都算达到（文件开头第 5 条）。比例是 0 到 1，别的是分钟。 */
+export const TARGETS = {
+  onTarget: { from: 0.7, to: 0.9 },
+  depth: { from: 25, to: Number.POSITIVE_INFINITY },
+  notKnowing: { from: 8, to: 20 },
+  telling: { from: 1 / 3, to: 1 },
+} as const;
+
 const TIER_NAMES: Readonly<Record<Tier, string>> = { standard: '标准档', tight: '紧档', weekend: '周末档' };
 
 /** 报告里各个幽灵的名字。 */
 export const GHOST_NAMES: Readonly<Record<SimGhost, string>> = {
   novice: '新手',
   rulebook: '手写规则',
+  veteran: '老手',
   clairvoyantNovice: '千里眼（新手）',
   clairvoyantRulebook: '千里眼（手写规则）',
   oracle: '全知',
@@ -90,6 +102,10 @@ export interface TierSummary {
   readonly oracleWorse: number | null;
   /** 千里眼老手和它的基础策略都跑了时，千里眼老手的等效下班时间比基础策略晚的局数。 */
   readonly clairvoyantWorse: Readonly<Partial<Record<ClairvoyantGhost, number>>>;
+  /** 新手落后老手的平均分钟数；没跑新手或老手时为 null。 */
+  readonly depth: number | null;
+  /** 全部局里老手的决定，有含金量的占几成，0 到 1；没跑老手，或者一个决定都没有时为 null。 */
+  readonly tellingShare: number | null;
 }
 
 /** 每档的统计，按 results 的顺序。有一档一局都没有，或者有一局缺了跑了的幽灵的结果时抛错。 */
@@ -125,6 +141,14 @@ export function summarize(results: readonly TierResult[]): TierSummary[] {
       clairvoyantWorse[ghost] = finishesOf(ghost).filter((finish, index) => finish > at(baseFinishes, index)).length;
     }
     const gap = behindOracle.novice ?? null;
+    let depth: number | null = null;
+    if (ran.includes('novice') && ran.includes('veteran')) {
+      const veteranFinishes = finishesOf('veteran');
+      depth = mean(finishesOf('novice').map((finish, index) => finish - at(veteranFinishes, index)));
+    }
+    const decisions = ran.includes('veteran') ? shifts.flatMap((shift) => ghostOf(shift, 'veteran').decisions ?? []) : [];
+    const total = decisions.reduce((sum, { total }) => sum + total, 0);
+    const telling = decisions.reduce((sum, { telling }) => sum + telling, 0);
     return {
       tier,
       shifts: shifts.length,
@@ -136,6 +160,8 @@ export function summarize(results: readonly TierResult[]): TierSummary[] {
       passesGate: gap !== null && gap >= GATE.gapMinutes,
       oracleWorse,
       clairvoyantWorse,
+      depth,
+      tellingShare: total === 0 ? null : telling / total,
     };
   });
 }
@@ -213,7 +239,32 @@ function tierSection(summary: TierSummary): string[] {
     return count === undefined ? [] : [`${GHOST_NAMES[ghost]}${count} 局`];
   });
   if (worse.length > 0) lines.push('', `千里眼老手不如自己的基础策略的局数：${worse.join('，')}。`);
+  const targets = targetLines(summary);
+  if (targets.length > 0) lines.push('', ...targets);
   return lines;
+}
+
+/** 四个指标各一行（文件开头第 5 条）；缺了要用的幽灵的那几个不写。 */
+function targetLines(summary: TierSummary): string[] {
+  const minutes = (value: number): string => `${fixed(value, 1)} 分钟`;
+  const percent = (value: number): string => `${fixed(value * 100, 1)}%`;
+  const line = (
+    name: string,
+    value: number | null | undefined,
+    { from, to }: { readonly from: number; readonly to: number },
+    show: (value: number) => string,
+  ): string[] => {
+    if (value === null || value === undefined) return [];
+    const goal =
+      to === Number.POSITIVE_INFINITY || to === 1 ? `至少 ${show(from)}` : ` ${show(from).replace(' 分钟', '')} 到 ${show(to)}`;
+    return [`- ${name}：${show(value)}，目标${goal}，${value >= from && value <= to ? '达到' : '没达到'}。`];
+  };
+  return [
+    ...line('完成度', summary.ghosts.veteran?.onTargetShare, TARGETS.onTarget, percent),
+    ...line('基础深度', summary.depth, TARGETS.depth, minutes),
+    ...line('不知情的代价', summary.behindOracle.veteran, TARGETS.notKnowing, minutes),
+    ...line('决策含金量', summary.tellingShare, TARGETS.telling, percent),
+  ];
 }
 
 /** 关口的总结论（文件开头第 4 条）。 */
@@ -317,6 +368,13 @@ function definitions(summaries: readonly TierSummary[]): string[] {
   }
   if (ran.has('rulebook')) {
     lines.push('- 手写规则：老手推演用的基础策略，只看 View（src/policies/rulebook.ts）。');
+  }
+  if (ran.has('veteran')) {
+    lines.push(
+      '- 老手：只看 View，每一步抽一批和已知信息对得上的世界，把每个合法动作各推演到下班（src/policies/veteran.ts）。' +
+        `完成度是老手不晚于 ${targets} 的比例；基础深度是每一局新手减老手，取平均；不知情的代价是每一局老手减全知，取平均；` +
+        `决策含金量是有两个以上候选的决定里，最好的候选比第二好的平均早 ${TELLING_MINUTES} 分钟以上的占几成。目标见 docs/DESIGN.md 的"平衡与评测"。`,
+    );
   }
   if (CLAIRVOYANT_GHOSTS.some((ghost) => ran.has(ghost))) {
     lines.push(

@@ -2,14 +2,14 @@
  * 批量模拟器（src/sim）的测试。命令行 scripts/sim.mjs 只读参数、计时和打印，不在这里测。千里眼老手本身的测试在
  * tests/clairvoyant.test.ts 和 tests/clairvoyant.property.test.ts。
  *
- * 1. 冒烟：三档各跑几个种子，五个幽灵都跑。每一局另外不经驱动函数、直接用 apply 逐步做一遍（新手和手写规则每一步拿
+ * 1. 冒烟：三档各跑几个种子，六个幽灵都跑。每一局另外不经驱动函数、直接用 apply 逐步做一遍（新手、手写规则和老手每一步拿
  *    深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的 world 和 state），score 和模拟器给的完全相同；
- *    错过时限的贵宾房和未完成的房间另按定义数一遍。报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数；
- *    千里眼老手不比自己的基础策略差。进度回调按局数调用。
+ *    错过时限的贵宾房和未完成的房间另按定义数一遍，老手的决定也另数一遍。报告的统计等于按口径从逐局成绩直接算出的数，
+ *    报告文本里写的也是这些数；千里眼老手不比自己的基础策略差。进度回调按局数调用。
  * 2. 不选幽灵时只跑新手和全知；选的幽灵按 SIM_GHOSTS 的顺序排，每一局只有选了的幽灵。同样的选项跑两次，结果和报告文本
  *    完全相同；种子是 sim-0 起的一串，各档相同。
  * 3. 口径的边界（手工写的逐局成绩）：恰好在目标下班时间算不晚于；标准差是总体标准差；差距恰好是关口算过，差一点不算；
- *    全知比新手晚的局数；平均落后全知那一行；千里眼老手比基础策略晚的局数。
+ *    全知比新手晚的局数；平均落后全知那一行；千里眼老手比基础策略晚的局数；四个指标恰好在目标的边上算达到，缺了幽灵就不写。
  * 4. 关口的总结论（手工写的逐局成绩）：三档各 1000 个种子、三档都过才算过关；有一档没过就没过关；少跑一档、种子数
  *    不是 1000、或者没跑新手或全知时不下结论，写明缺什么。
  * 5. 选项不合法时抛错。
@@ -28,6 +28,7 @@ import type { Action, Score, State, World } from '../src/engine/types';
 import { novice } from '../src/policies/novice';
 import { oracle } from '../src/policies/oracle';
 import { rulebook } from '../src/policies/rulebook';
+import { veteran, veteranChoices } from '../src/policies/veteran';
 import {
   CLAIRVOYANT_BASES,
   clairvoyant,
@@ -42,6 +43,8 @@ import {
   SIM_TIERS,
   simSeeds,
   summarize,
+  TARGETS,
+  TELLING_MINUTES,
   type GhostShift,
   type ShiftResult,
   type SimGhost,
@@ -61,12 +64,13 @@ function playByHand(world: World, decide: (world: World, state: State) => Action
 }
 
 /**
- * 每个幽灵各自直接做一班：新手和手写规则拿深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的
+ * 每个幽灵各自直接做一班：新手、手写规则和老手拿深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的
  * world 和 state。
  */
 const BY_HAND: Readonly<Record<SimGhost, (world: World, state: State) => Action>> = {
   novice: (world, state) => novice(deepFreeze(observe(world, state)), world.params),
   rulebook: (world, state) => rulebook(deepFreeze(observe(world, state)), world.params),
+  veteran: (world, state) => veteran(deepFreeze(observe(world, state)), world.params),
   clairvoyantNovice: (world, state) => clairvoyant(novice)(deepFreeze(world), deepFreeze(state)),
   clairvoyantRulebook: (world, state) => clairvoyant(rulebook)(deepFreeze(world), deepFreeze(state)),
   oracle: (world, state) => oracle(deepFreeze(world), deepFreeze(state)),
@@ -94,6 +98,26 @@ function lateRushesOf(final: State): number {
   ).length;
 }
 
+/** 老手一班的决定，按定义直接数：有两个以上候选的步数，和其中最好的比第二好的平均早 TELLING_MINUTES 分钟以上的步数。 */
+function decisionsOf(world: World): GhostShift['decisions'] {
+  let [total, telling] = [0, 0];
+  playByHand(world, (_, state) => {
+    const view = observe(world, state);
+    if (view.prompts.length === 0) {
+      const means = veteranChoices(view, world.params)
+        .filter(({ finishes }) => finishes.length > 0)
+        .map(({ finishes }) => mean(finishes));
+      if (means.length > 1) {
+        total += 1;
+        const best = Math.min(...means);
+        if (means.filter((value) => value < best + TELLING_MINUTES).length === 1) telling += 1;
+      }
+    }
+    return veteran(view, world.params);
+  });
+  return { total, telling };
+}
+
 function mean(values: readonly number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
@@ -104,7 +128,7 @@ function populationSd(values: readonly number[]): number {
   return Math.sqrt(mean(values.map((value) => (value - average) ** 2)));
 }
 
-describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
+describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
   // 跑一次，几个用例共用。
   const progress: [number, number][] = [];
   const results = runSim({
@@ -114,7 +138,7 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
     onProgress: (done, total) => progress.push([done, total]),
   });
 
-  it('结构：按选的档排，参数就是 PARAMS 里那一档，种子是 sim-0 起的一串、各档相同；每局五个幽灵都有；每做完一局报一次进度', () => {
+  it('结构：按选的档排，参数就是 PARAMS 里那一档，种子是 sim-0 起的一串、各档相同；每局六个幽灵都有；每做完一局报一次进度', () => {
     expect(results.map((result) => result.tier)).toEqual([...SIM_TIERS]);
     for (const result of results) {
       expect(result.params).toBe(PARAMS[result.tier]);
@@ -143,6 +167,7 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
             expect(got.lateRushes, label).toBe(lateRushesOf(final));
             expect(got.unfinishedRooms, label).toBe(expected.penalties.unfinished / world.params.penalties.unfinished);
             expect(got.events, label).toBe(final.fired.length);
+            expect(got.decisions, label).toEqual(ghost === 'veteran' ? decisionsOf(world) : null);
           }
         }
       }
@@ -211,7 +236,14 @@ describe('冒烟：三档各跑几个种子，五个幽灵都跑', () => {
         finishesOf(base).forEach((finish, i) => expect(at(own, i), `${result.tier} ${ghost}`).toBeLessThanOrEqual(finish));
       }
 
-      // 这一档的表格：每一行的五格，按 SIM_GHOSTS 的顺序。
+      // 老手的指标：基础深度，和全部局的决定合起来算的含金量。
+      expect(summary.depth).toBeCloseTo(mean(finishesOf('novice').map((finish, i) => finish - at(finishesOf('veteran'), i))), 9);
+      const decided = result.shifts.map((shift) => ghostOf(shift, 'veteran').decisions ?? { total: 0, telling: 0 });
+      const [total, telling] = [mean(decided.map((d) => d.total)), mean(decided.map((d) => d.telling))];
+      expect(summary.tellingShare).toBeCloseTo(telling / total, 9);
+      expect(total).toBeGreaterThan(10);
+
+      // 这一档的表格：每一行的六格，按 SIM_GHOSTS 的顺序。
       const labels = [
         '平均等效下班时间',
         `不晚于 ${toClock(targetFinish)} 的比例`,
@@ -343,7 +375,7 @@ function fakeScore(equivalentFinish: number, walkedMinutes = 0): Score {
 }
 
 function fakeGhost(equivalentFinish: number, lateVips = 0, unfinishedRooms = 0): GhostShift {
-  return { score: fakeScore(equivalentFinish), lateVips, lateRushes: 0, unfinishedRooms, events: 0 };
+  return { score: fakeScore(equivalentFinish), lateVips, lateRushes: 0, unfinishedRooms, events: 0, decisions: null };
 }
 
 /** 手工写的一档：每一项是 [新手的等效下班时间, 全知的等效下班时间]。 */
@@ -465,6 +497,46 @@ describe('口径的边界', () => {
     expect(formatReport([alone])).toContain('约等于算力的价格。');
   });
 
+  it('四个指标：恰好在目标的边上算达到，差一点就没达到；没跑老手一项也不写，缺了新手或全知就不写用到它的那一项', () => {
+    /** 十局里有 onTime 局老手恰好 16:00，别的晚 1 分钟；新手比老手晚 depth 分钟，全知早 behind 分钟；决定共 30 个，有含金量的 telling 个。 */
+    const tierWith = (onTime: number, depth: number, behind: number, telling: number, ran: readonly SimGhost[]): TierResult => ({
+      tier: 'standard',
+      params: PARAMS.standard,
+      ghosts: ran,
+      shifts: Array.from({ length: 10 }, (_, index): ShiftResult => {
+        const finish = index < onTime ? target : target + 1;
+        const all: Partial<Record<SimGhost, GhostShift>> = {
+          novice: fakeGhost(finish + depth),
+          veteran: { ...fakeGhost(finish), decisions: index === 0 ? { total: 21, telling } : { total: 1, telling: 0 } },
+          oracle: fakeGhost(finish - behind),
+        };
+        return { seed: `sim-${index}`, ghosts: Object.fromEntries(ran.map((ghost) => [ghost, all[ghost]])) };
+      }),
+    });
+    const everyone: readonly SimGhost[] = ['novice', 'veteran', 'oracle'];
+    const goals = (result: TierResult): string[] =>
+      formatReport([result])
+        .split('\n')
+        .filter((line) => /^- (完成度|基础深度|不知情的代价|决策含金量)：/.test(line));
+    expect([TARGETS.onTarget, TARGETS.depth.from, TARGETS.notKnowing, TARGETS.telling.from]).toEqual([
+      { from: 0.7, to: 0.9 },
+      25,
+      { from: 8, to: 20 },
+      1 / 3,
+    ]);
+    expect(goals(tierWith(7, 25, 8, 10, everyone))).toEqual([
+      '- 完成度：70.0%，目标 70.0% 到 90.0%，达到。',
+      '- 基础深度：25.0 分钟，目标至少 25.0 分钟，达到。',
+      '- 不知情的代价：8.0 分钟，目标 8.0 到 20.0 分钟，达到。',
+      '- 决策含金量：33.3%，目标至少 33.3%，达到。',
+    ]);
+    expect(goals(tierWith(9, 25, 20, 10, everyone)).filter((line) => line.endsWith('，达到。'))).toHaveLength(4);
+    expect(goals(tierWith(10, 24, 21, 9, everyone)).filter((line) => line.endsWith('没达到。'))).toHaveLength(4);
+    expect(goals(tierWith(6, 24, 7, 9, everyone)).filter((line) => line.endsWith('没达到。'))).toHaveLength(4);
+    expect(goals(tierWith(7, 25, 8, 10, ['novice', 'oracle']))).toEqual([]);
+    expect(goals(tierWith(7, 25, 8, 10, ['veteran'])).map((line) => line.slice(2, 5))).toEqual(['完成度', '决策含']);
+  });
+
   it('有一档一局都没有时抛错；有一局缺了跑了的幽灵的结果时抛错', () => {
     expect(() => summarize([fakeTier('standard', [])])).toThrow('一局都没有');
     const broken: TierResult = { ...fakeTier('standard', [[target, target]]), ghosts: ['novice', 'rulebook', 'oracle'] };
@@ -576,8 +648,8 @@ describe('选项不合法时抛错', () => {
 
   it('幽灵是空的、不认识、重复', () => {
     expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: [] })).toThrow('至少要选一个幽灵');
-    expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: ['veteran' as SimGhost] })).toThrow(
-      '没有 veteran 这个幽灵',
+    expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: ['butler' as SimGhost] })).toThrow(
+      '没有 butler 这个幽灵',
     );
     expect(() => runSim({ tiers: ['standard'], seeds: 1, ghosts: ['novice', 'oracle', 'novice'] })).toThrow(
       '幽灵重复了',

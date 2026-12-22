@@ -1,7 +1,7 @@
 /**
  * 性质测试用的一套参数 ODD_PARAMS，以及确认它和三档确实都不同的 numbersUsedByRules、numbersUsedByScore、
- * numbersUsedByNovice、numbersUsedByOracle、numbersUsedByGenerateEvents；手写规则另用一套 RULEBOOK_PARAMS 和
- * numbersUsedByRulebook（见它的说明）。
+ * numbersUsedByNovice、numbersUsedByOracle、numbersUsedByGenerateEvents；手写规则和老手另用一套 RULEBOOK_PARAMS，以及
+ * numbersUsedByRulebook、numbersUsedByVeteran（见它们的说明）。
  *
  * ODD_PARAMS 的楼层和房号，以及 rules 用到的每项数值（见 numbersUsedByRules，含事件的分钟数和份数）、score 用到的每项数值
  * （见 numbersUsedByScore）、新手用到的每项数值（见 numbersUsedByNovice）、全知用到的每项数值
@@ -69,6 +69,8 @@ export const ODD_PARAMS: Params = {
   novice: { breakAt: 200 },
   // 全知的束宽：三档都是 24。
   oracle: { beamWidth: 10 },
+  // 老手抽的世界数，和偏离手写规则的门槛：三档都是 60 和 1。
+  veteran: { scenarios: 12, deviateErrors: 1.5 },
   // 事件。rules 读的分钟数和份数（numbersUsedByRules）都和三档不同，彼此也不同，也避开这套参数里别的耗时
   // （2、3、4、7、10、20）：读错了一项，会和应当读的那项对不上。generateEvents 读的概率和时段
   // （numbersUsedByGenerateEvents）也都和三档不同；时段都在这套参数的 17:00（480）以前。
@@ -220,7 +222,7 @@ export function numbersUsedByOracle(params: Params): Record<string, number> {
 }
 
 /**
- * 手写规则（src/policies/rulebook.ts）的测试用的一套参数：在 ODD_PARAMS 的基础上，把手写规则读的公开分布（每种续住线索
+ * 手写规则（src/policies/rulebook.ts）、推演和老手的测试用的一套参数：在 ODD_PARAMS 的基础上，把手写规则读的公开分布（每种续住线索
  * 开工时客人在房里的概率和出门的时间窗，客人整体推迟和加成，退房的开工前、早、晚三段和延迟退房的时刻，请勿打扰的摘牌）
  * 和它自己的两个数也换掉，numbersUsedByRulebook 列的每一项都和三档不同。ODD_PARAMS 本身沿用标准档的分布
  * （tests/ui-outline.test.ts 要它们是同一个对象），所以另起一套。各项仍然自洽：退房四段的 share 加起来是 1，时间窗都是
@@ -284,5 +286,19 @@ export function numbersUsedByRulebook(params: Params): Record<string, number> {
     departureLinen: params.rooms.departure.linen,
     stayoverLinen: params.rooms.stayover.linen,
     servicePointFloor: params.layout.servicePoint.floor,
+  };
+}
+
+/**
+ * 推演（src/policies/rollout.ts）和老手（src/policies/veteran.ts）读的每一项数值，用来确认 RULEBOOK_PARAMS 和三档都不同。
+ * 推演把规则、计分和手写规则都照抄成数字，所以就是那三份合起来（同名的键是同一项参数），再加老手自己的两个数。
+ */
+export function numbersUsedByVeteran(params: Params): Record<string, number> {
+  return {
+    ...numbersUsedByRules(params),
+    ...numbersUsedByScore(params),
+    ...numbersUsedByRulebook(params),
+    scenarios: params.veteran.scenarios,
+    deviateErrors: params.veteran.deviateErrors,
   };
 }

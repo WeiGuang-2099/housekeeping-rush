@@ -87,12 +87,12 @@ function played(book: RecordBook, plays: readonly (readonly [RecordKey, PlayResu
 }
 
 describe('常数', () => {
-  it('键名带项目名；格式版本 2（事件进界面时从 1 改的）；最多记 200 班；规则的修订号仍是 1；不进版本标记的是新手、全知、手写规则和星级的数值', () => {
+  it('键名带项目名；格式版本 2（事件进界面时从 1 改的）；最多记 200 班；规则的修订号仍是 1；不进版本标记的是新手、全知、手写规则、老手和星级的数值', () => {
     expect(RECORDS_KEY).toBe('housekeeping-rush.records');
     expect(RECORDS_FORMAT).toBe(2);
     expect(MAX_RECORDS).toBe(200);
     expect(RULES_REVISION).toBe(1);
-    expect(OFF_RECORD).toEqual(['novice', 'oracle', 'rulebook', 'stars']);
+    expect(OFF_RECORD).toEqual(['novice', 'oracle', 'rulebook', 'veteran', 'stars']);
     expect(EMPTY_BOOK).toEqual({ format: 2, shifts: [] });
   });
 });
@@ -178,6 +178,7 @@ describe('版本标记', () => {
       'novice',
       'oracle',
       'rulebook',
+      'veteran',
     ];
     const message =
       '参数加了或去掉了一项。只给新手、老手、全知或星级用、规则和计分都不读的，放进 src/ui/records.ts 的 OFF_RECORD' +

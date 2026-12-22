@@ -1,6 +1,8 @@
 /**
  * 引擎源码的静态检查，守住 CLAUDE.md 的两条硬约束：
- * 引擎里没有随机数，也不读系统时间（随机性只在 generate 里，用带种子的 rng.ts）；
+ * 引擎里没有随机数，也不读系统时间。随机性只有两处用，都经带种子的 rng.ts，逐项的抽法是同一份 draws.ts：generate 掷世界，
+ * 用这一班的种子派生的随机流；老手的采样（src/policies/sampling.ts）抽"可能的世界"，用自己的随机流，由 View 里的任务单
+ * 派生，和这一班的种子无关；
  * 引擎不依赖界面，不导入 React，不用浏览器 API，能在 Node 里直接跑，也不用 import.meta：import.meta.glob、
  * import.meta.env 是 Vite 专有的，在 Node 里直接跑会出错，import.meta.glob 还能导入任何模块，绕开下面的依赖方向检查。
  * 另外查一条依赖方向：observe.ts 只导入 types.ts 和 layout.ts，不导入 rules.ts（observe 只做投影，
@@ -29,7 +31,8 @@
  * - 不许读 .seed，['seed'] 的写法也算。
  * 解构出种子（const { seed } = world）这类写法认不出，故意不调用 generate、照着生成过程重写一遍也认不出，都靠代码审查。
  * 新手另有一条：只从引擎的对外入口导入（模块名是 '../engine'）。手写规则（rulebook.ts，老手推演用的基础策略）同样
- * 只看 View，也只从引擎的对外入口导入。全知直接拿 World，同样不导入这两个函数、不读种子（它用不着），只从引擎的
+ * 只看 View，也只从引擎的对外入口导入。老手用的采样（sampling.ts）和推演（rollout.ts）也是，老手自己（veteran.ts）只从
+ * 引擎的对外入口、这两个文件和手写规则导入。全知直接拿 World，同样不导入这两个函数、不读种子（它用不着），只从引擎的
  * 对外入口和新手（'./novice'，新手的走法是它的候选）导入。
  */
 
@@ -207,27 +210,25 @@ describe('引擎源码：依赖方向', () => {
 });
 
 describe('策略源码：没有随机数和系统时间，不依赖界面，拿不到真实世界', () => {
-  it('读到了策略的源码，至少有 novice.ts、oracle.ts 和 rulebook.ts；去掉注释以后代码还在：三个文件导出各自的策略，导入子句也找得到', () => {
-    // 一个文件都没读到，或者去注释误删了代码时，下面逐个文件的检查会空过，所以先确认。
-    expect(Object.keys(POLICY_SOURCES).map(fileName)).toEqual(
-      expect.arrayContaining(['novice.ts', 'oracle.ts', 'rulebook.ts']),
-    );
+  it('读到了策略的源码，下面列出的六个文件都在；去掉注释以后代码还在：各自的导出还在，导入子句也找得到', () => {
+    // 一个文件都没读到，或者去注释误删了代码时，下面逐个文件的检查会空过，所以先确认。没读到的文件 sourceOf 会抛错。
     for (const [path, source] of Object.entries(POLICY_SOURCES)) expect(source.length, path).toBeGreaterThan(0);
-    const novice = sourceOf('novice.ts', POLICY_SOURCES);
-    expect(stripComments(novice)).toMatch(/export const novice\b/);
-    const clauses = importClauses(novice);
-    expect(clauses).toHaveLength(1);
-    expect(clauses.join()).toContain('legalActionsForView');
-    const oracle = sourceOf('oracle.ts', POLICY_SOURCES);
-    expect(stripComments(oracle)).toMatch(/export const oracle\b/);
-    const oracleClauses = importClauses(oracle);
-    expect(oracleClauses).toHaveLength(2);
-    expect(oracleClauses.join()).toContain('legalActions');
-    const rulebook = sourceOf('rulebook.ts', POLICY_SOURCES);
-    expect(stripComments(rulebook)).toMatch(/export const rulebook\b/);
-    const rulebookClauses = importClauses(rulebook);
-    expect(rulebookClauses).toHaveLength(1);
-    expect(rulebookClauses.join()).toContain('legalActionsForView');
+    // 文件名、导出的写法、导入子句有几条、子句里该有的一个名字。
+    const files: [string, RegExp, number, string][] = [
+      ['novice.ts', /export const novice\b/, 1, 'legalActionsForView'],
+      ['oracle.ts', /export const oracle\b/, 2, 'legalActions'],
+      ['rulebook.ts', /export const rulebook\b/, 1, 'legalActionsForView'],
+      ['sampling.ts', /export function sampleWorld\b/, 1, 'createSeekableRng'],
+      ['rollout.ts', /export class Rollout\b/, 1, 'cleanMinutes'],
+      ['veteran.ts', /export const veteran\b/, 4, 'legalActionsForView'],
+    ];
+    for (const [file, exported, clauseCount, name] of files) {
+      const source = sourceOf(file, POLICY_SOURCES);
+      expect(stripComments(source), file).toMatch(exported);
+      const clauses = importClauses(source);
+      expect(clauses, file).toHaveLength(clauseCount);
+      expect(clauses.join(), file).toContain(name);
+    }
   });
 
   it.each(Object.entries(POLICY_SOURCES))('%s：去掉注释以后不出现禁用的名字（含 import.meta），也不导入 react', (_path, source) => {
@@ -251,6 +252,20 @@ describe('策略源码：没有随机数和系统时间，不依赖界面，拿�
 
   it('rulebook.ts 只从引擎的对外入口 src/engine/index.ts 导入', () => {
     expect(importedModules(sourceOf('rulebook.ts', POLICY_SOURCES))).toEqual(['../engine']);
+  });
+
+  it('sampling.ts 和 rollout.ts 只从引擎的对外入口 src/engine/index.ts 导入', () => {
+    expect(importedModules(sourceOf('sampling.ts', POLICY_SOURCES))).toEqual(['../engine']);
+    expect(importedModules(sourceOf('rollout.ts', POLICY_SOURCES))).toEqual(['../engine']);
+  });
+
+  it('veteran.ts 只从引擎的对外入口 src/engine/index.ts、推演、手写规则和采样导入', () => {
+    expect(importedModules(sourceOf('veteran.ts', POLICY_SOURCES))).toEqual([
+      '../engine',
+      './rollout',
+      './rulebook',
+      './sampling',
+    ]);
   });
 });
 

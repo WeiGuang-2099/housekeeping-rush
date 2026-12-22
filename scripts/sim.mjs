@@ -9,7 +9,7 @@
  *   npm run sim -- --seeds 100          每档 100 个种子
  *   npm run sim -- --tier tight         只跑紧档；可以写几次，也可以用逗号隔开，例如 --tier standard,weekend
  *   npm run sim -- --ghost all          跑全部幽灵（含阶段 2 的评测工具千里眼老手，慢得多）；也可以列出名字，
- *                                       例如 --ghost novice,rulebook,clairvoyantRulebook,oracle；默认只跑新手和全知
+ *                                       例如 --ghost novice,veteran,oracle；默认只跑新手和全知
  *
  * 评测表打印到标准输出，进度和耗时打印到标准错误。要把评测表存成文件，用 node scripts/sim.mjs > 文件名
  * （npm run 会在标准输出前面多打两行命令）。参数不对时打印用法，退出码为 1。
@@ -23,7 +23,7 @@ const USAGE = [
   '用法：npm run sim -- [--seeds 数量] [--tier 档] [--ghost 幽灵]',
   '  --seeds  每档跑多少个种子，默认 1000',
   '  --tier   跑哪几档：standard、tight、weekend；可以写几次，也可以用逗号隔开；默认三档都跑',
-  '  --ghost  跑哪几个幽灵：novice、rulebook、clairvoyantNovice、clairvoyantRulebook、oracle，或者单独写 all（全部）；',
+  '  --ghost  跑哪几个幽灵：novice、rulebook、veteran、clairvoyantNovice、clairvoyantRulebook、oracle，或者单独写 all（全部）；',
   '           可以写几次，也可以用逗号隔开；默认 novice 和 oracle',
 ].join('\n');
 

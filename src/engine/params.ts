@@ -144,6 +144,13 @@ export interface Params {
    * 要大于 0。maxRisk：到门口时客人还在房里的概率高于它的房间，别的房间能做时不去，在 0 到 1 之间。三档共用一个对象。
    */
   rulebook: { callNews: number; maxRisk: number };
+
+  /**
+   * 老手（src/policies/veteran.ts）用的数值，同样不是规则。scenarios：每一步抽多少个"可能的世界"来推演，越多越稳，也越慢。
+   * deviateErrors：偏离手写规则的门槛，别的动作平均要早出这么多个标准误以上才换。三档共用一个对象。
+   */
+  veteran: { scenarios: number; deviateErrors: number };
+
 }
 
 const STANDARD: Params = {
@@ -236,6 +243,10 @@ const STANDARD: Params = {
 
   // 三档共用。两个数在阶段 2 的评测工具里试过（docs/TASKS.md 阶段 2 的"评测工具"），换成相近的值，千里眼老手的成绩差不多。
   rulebook: { callNews: 1, maxRisk: 0.5 },
+
+  // 三档共用。
+  veteran: { scenarios: 60, deviateErrors: 1 },
+
 };
 
 /** 周四周五档：布草车减到 6 份。 */

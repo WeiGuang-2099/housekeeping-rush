@@ -85,6 +85,21 @@ export interface WorldOptions {
   events?: ScheduledEvent[];
 }
 
+/**
+ * 一层楼、只有 rooms 这几间房的小酒店，给受控世界的 params 用：每两间一个门位，和服务间在同一层。没有贵宾时限，别的规则照
+ * 标准档，要改的写在 extra 里。房间都写明了，就没有请勿打扰房引出来的电话，几点做完可以手算。
+ */
+export function hotel(rooms: RoomId[], extra: Partial<Params> = {}): Params {
+  const { standard } = PARAMS;
+  return {
+    ...standard,
+    layout: { ...standard.layout, floors: [{ floor: standard.layout.servicePoint.floor, rooms }] },
+    mix: { departures: rooms.length, stayovers: 0, dnd: 0 },
+    vipDeadlines: [],
+    ...extra,
+  };
+}
+
 /** 按房号写明房间的受控世界。没写到的房间是整班不摘牌的请勿打扰房（见文件开头）。 */
 export function controlledWorld(rooms: Record<RoomId, RoomSetup>, options: WorldOptions = {}): World {
   const params = options.params ?? PARAMS[options.tier ?? 'standard'];

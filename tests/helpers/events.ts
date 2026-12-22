@@ -8,6 +8,8 @@
  *    - scatterEvents：密的，每间房、每班的事件都以高得多的概率撒上（见 SCATTER），加送毛巾和冒充者的时刻有不少落在
  *      17:00 前的最后半小时或者正好 17:00，好走到"加送毛巾以后来不及敲门""恰好 17:00 做完"这些少见的局面。
  *    eventWorld 按 EventSource 二选一，eventSourceArb 是它的 fast-check 生成器，两种各占一半。
+ *    另有 denseEvents：一套参数，只把七种事件的概率换成 SCATTER 的，时段不变。照它掷出来的事件也密，时刻却都在公开的时段里，
+ *    采样（src/policies/sampling.ts）的测试用它：撒的时刻可能在时段以外，采样抽不出来。
  *
  * 2. 撒的事件和掷的一样合法（eventProblems 检查，见 types.ts 里 ScheduledEvent 的注释）：同一个标识至多一个；淋浴声和
  *    客人回来只在续住房和请勿打扰房，客人回来的那一分钟在 0 和打扫总时长之间（不含两端）；失物只在退房房；催房的房间是
@@ -80,6 +82,23 @@ export const SCATTER = {
   extraTowels: 0.85,
   impostor: 0.75,
 } as const;
+
+/** 只把七种事件的概率换成 SCATTER 的一套参数，时段、分钟数和别的都不变（文件开头第 1 条）。 */
+export function denseEvents(params: Params): Params {
+  const { events } = params;
+  return {
+    ...params,
+    events: {
+      showerNoise: { ...events.showerNoise, chancePerStayover: SCATTER.showerNoise },
+      guestReturns: { ...events.guestReturns, chancePerStayover: SCATTER.guestReturns },
+      rushRequest: { ...events.rushRequest, chancePerShift: SCATTER.rushRequest },
+      extraTowels: { ...events.extraTowels, chancePerShift: SCATTER.extraTowels },
+      maintenance: { ...events.maintenance, chancePerRoom: SCATTER.maintenance },
+      lostProperty: { ...events.lostProperty, chancePerDeparture: SCATTER.lostProperty },
+      impostor: { ...events.impostor, chancePerShift: SCATTER.impostor },
+    },
+  };
+}
 
 /** 17:00 前的最后这么多分钟，加送毛巾和冒充者的时刻有四成落在这里面。 */
 const LATE_SPAN = 25;
