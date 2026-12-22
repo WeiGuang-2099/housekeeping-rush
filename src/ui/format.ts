@@ -1,8 +1,9 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * 动作栏里上一个动作的结果、CopyLink.tsx 复制链接和复制挑战的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看
- * 和房里多乱，route.ts 的三边、对手、显示切换和三种记号），本机成绩（records.ts：结算页"你的记录"、首页的上次成绩）和
- * 复制挑战的那段话，按编号从语言包取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。
+ * 动作栏里上一个动作的结果、要回应的事件（说明和选项）、CopyLink.tsx 复制链接和复制挑战的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看
+ * 和房里多乱，判负的原因和违规那一句，route.ts 的三边、对手、显示切换、三种记号和章），本机成绩（records.ts：结算页
+ * "你的记录"、首页的上次成绩，含判负和违规）和复制挑战的那段话，按编号从语言包取文案，时刻用 clock.ts 换成钟点，
+ * 分钟数从 params 读。
  * 不是组件，不调用 useText，文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都
  * 列全编号，漏写一个就过不了类型检查。
  */
@@ -12,36 +13,59 @@ import {
   recall,
   toClock,
   type Action,
+  type EventOption,
   type IllegalReason,
   type Minute,
   type Params,
   type Recall,
+  type RoomId,
   type RoomKind,
   type Tier,
   type View,
 } from '../engine';
 import type { CopyKind, CopyNote } from './CopyLink';
 import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
-import { previewAction, type ActionPlan, type DeadlineCheck } from './preview';
+import { previewAction, type ActionPlan, type DeadlineCheck, type RespondPlan } from './preview';
 import {
   justCalled,
   justDoneAll,
+  justEvent,
+  justGuestBack,
   justNoticed,
   justOpened,
   justRefused,
+  justResponded,
   justRestocked,
   justRested,
+  justResumed,
+  justShower,
+  justTurnedBack,
   justVipInTime,
+  linenOf,
+  responseRole,
   resultKinds,
   splitHung,
+  type PendingPrompt,
   type ResultKind,
   type RoomFact,
   type RoomInfo,
   type RoomTag,
 } from './rooms';
-import type { BestPlay, HomeRecord, PlayOutcome, PlayResult } from './records';
-import type { CrossMark, KnotMark, Rival, RouteShown, Side, WaitMark } from './route';
-import { verdictOf, type MessLuck, type PenaltyKind, type Refusal, type ScoreCard, type Segment, type Verdict } from './settlement';
+import { countsForBest, type BestPlay, type HomeRecord, type PlayOutcome, type PlayResult } from './records';
+import type { CrossCause, CrossMark, KnotMark, Rival, RouteShown, RouteStamp, Side, WaitMark } from './route';
+import {
+  choiceIn,
+  verdictOf,
+  type Failure,
+  type MessLuck,
+  type PenaltyKind,
+  type PromptFact,
+  type Refusal,
+  type ScoreCard,
+  type Segment,
+  type Verdict,
+  type Violation,
+} from './settlement';
 
 /** 一条已知信息的文字，任务单和平面图的提示文字共用。 */
 export function factText(fact: RoomFact, t: UiText): string {
@@ -58,7 +82,7 @@ export function factText(fact: RoomFact, t: UiText): string {
     case 'notDeparted':
       return text.notDeparted;
     case 'comeBack':
-      return text.comeBack(toClock(fact.at));
+      return text.comeBack[fact.cause](toClock(fact.at));
     case 'notKnocked':
       return text.notKnocked;
     case 'stillHung':
@@ -73,6 +97,12 @@ export function factText(fact: RoomFact, t: UiText): string {
       return text.workDone(fact.minutes, fact.total);
     case 'done':
       return text.done(toClock(fact.at));
+    case 'maintenance':
+      return text.maintenance;
+    case 'lostRegistered':
+      return text.lostRegistered;
+    case 'lostIgnored':
+      return text.lostIgnored;
   }
 }
 
@@ -129,17 +159,22 @@ export interface ResultLine {
 }
 
 /**
- * 动作栏没选动作时写在提示位置上的几句：上一个动作的结果，只看最后一条日志（rooms.ts 文件开头第 6、7 条），哪几句、
- * 按什么先后照 rooms.ts 的 resultKinds：
- * 1. 动作本身的结果，最多一句：开门打扫了一间有描述的房间写开门看到（openedText，没有描述就不写）；敲门被拒写客人说
- *    几点以后再来；打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点补完、车里几份；
- *    休息写几点休息完。等待、收工还车没有这一句。
- * 2. 刚做完一间贵宾房、赶上了时限（justVipInTime），写比时限早几分钟。
- * 3. 刚做完最后一间能做的房间（justDoneAll），写都做完了；剩下的请勿打扰房分两样列出来，还不知道摘牌的和今天不会摘牌了的
+ * 动作栏没选动作时写在提示位置上的几句：上一个动作的结果，只看最后一条日志（rooms.ts 文件开头第 6、7、9 条），哪几句、
+ * 按什么先后照 rooms.ts 的 resultKinds（文件开头第 10 条）：
+ * 1. 这一步自己的那一句：第一次开门打扫了一间有描述的房间写开门看到（openedText，没有描述就不写），打扫到一半客人回来
+ *    请你稍后再来的再接一句几点回来、做到第几分钟、几点以后再来；回来接着做的写几点做完（做到 17:00 停下的写还没做完）；
+ *    敲门被拒写客人说几点以后再来；到门口听到淋浴声写几点到、几点以后再来；加送毛巾以后没进门写布草不够（要几份、车里
+ *    几份）或者来不及在 17:00 前敲门；打给主管写这次新报的已退房间和已摘牌的请勿打扰房，什么都没报也写一句；补完货写几点
+ *    补完、车里几份；休息写几点休息完；回应写几点登记完失物（贵重的连同报给主管）、不管失物记了违规、几点请对方用自己的
+ *    房卡开门了。等待、收工还车没有这一句。
+ * 2. 这一步里发生的事件，按时刻先后（日志里就是这个顺序）各一句：几点在哪个门口被叫住加送毛巾（停了几分钟、车里少了几份，没有就写没给）、
+ *    客人回来说请继续、前台催房（几点前做完）、报修（花了几分钟）。分钟数、份数和时限都取自日志里的记录。
+ * 3. 刚做完一间贵宾房、赶上了时限（justVipInTime），写比时限早几分钟。
+ * 4. 刚做完最后一间能做的房间（justDoneAll），写都做完了；剩下的请勿打扰房分两样列出来，还不知道摘牌的和今天不会摘牌了的
  *    （和收工预览一样按 splitHung 分），后面接收工的样子（backText）。
- * 4. 这一步在门口看到摘了牌的请勿打扰房（justNoticed），有就写一句；哪种动作都可能有。看到的房间摘了牌、还没做，
- *    就还有能做的房间，所以第 3、4 句不会一起出现，最多三句。
- * 开工时（没有日志）是空的。班次结束以后动作栏只写几点还完车（ActionBar.tsx），不用这里的结果。
+ * 5. 这一步在门口看到摘了牌的请勿打扰房（justNoticed），有就写一句；哪种动作都可能有。
+ * 句数不定（平常一两句），每一句的种类都不同。开工时（没有日志）是空的。班次结束以后动作栏只写班次怎么结束的
+ * （ActionBar.tsx），不用这里的结果。
  */
 export function resultLines(view: View, params: Params, t: UiText): ResultLine[] {
   const memory = recall(view, params);
@@ -186,6 +221,68 @@ function resultText(kind: ResultKind, view: View, params: Params, memory: Recall
     case 'noticed': {
       const noticed = justNoticed(view);
       return noticed.length === 0 ? null : t.preview.noticed(noticed);
+    }
+    case 'resumed': {
+      const resumed = justResumed(view);
+      if (resumed === null) return null;
+      return resumed.doneAt === null
+        ? t.events.resumedCut(resumed.room, toClock(params.shift.hardStop))
+        : t.events.resumed(resumed.room, toClock(resumed.doneAt));
+    }
+    case 'guestBack': {
+      const back = justGuestBack(view);
+      return back === null ? null : t.events.guestBack(back.room, toClock(back.at), back.workDone, toClock(back.comeBackAt));
+    }
+    case 'shower': {
+      const shower = justShower(view);
+      return shower === null ? null : t.events.shower(shower.room, toClock(shower.at), toClock(shower.comeBackAt));
+    }
+    case 'linenShort': {
+      const turned = justTurnedBack(view);
+      const room = view.rooms.find((candidate) => candidate.id === turned?.room);
+      return room === undefined ? null : t.events.linenShort(room.id, linenOf(room.kind, params), view.cart);
+    }
+    case 'tooLate': {
+      const turned = justTurnedBack(view);
+      return turned === null ? null : t.events.tooLate(turned.room, toClock(params.shift.hardStop));
+    }
+    case 'registered': {
+      const response = justResponded(view, params);
+      if (response === null) return null;
+      const clock = toClock(response.end);
+      return response.role === 'report' ? t.events.reported(clock) : t.events.registered(clock);
+    }
+    case 'ignored':
+      return justResponded(view, params) === null ? null : t.events.ignored;
+    case 'refusedImpostor': {
+      const response = justResponded(view, params);
+      return response === null ? null : t.events.refusedImpostor(toClock(response.end));
+    }
+    case 'towels': {
+      const towels = justEvent(view, 'extraTowels');
+      if (towels === undefined) return null;
+      const { floor, door } = towels.place;
+      const rooms = view.rooms.filter((room) => room.place.floor === floor && room.place.door === door).map((room) => room.id);
+      return t.events.towels(toClock(towels.at), rooms, towels.minutes, towels.linen);
+    }
+    case 'guestStays': {
+      const record = justEvent(view, 'guestReturns');
+      return record === undefined ? null : t.events.guestStays(record.room, toClock(record.at));
+    }
+    case 'rush': {
+      const rush = justEvent(view, 'rushRequest');
+      if (rush === undefined) return null;
+      const deadline = toClock(rush.deadline);
+      // 催的时候正在做这一间、这一步做完了：写已经做完了，不叫人去做（2026-12-20 审查）。
+      const doneAt = view.rooms.find((room) => room.id === rush.room)?.doneAt ?? null;
+      if (doneAt !== null) return t.events.rushDone(rush.room, deadline, toClock(doneAt), doneAt <= rush.deadline);
+      // 这一步结束时已经过了时限（时限比一步短时才有）：写已经超时了。
+      if (rush.deadline <= view.minute) return t.events.rushPassed(rush.room, deadline);
+      return t.events.rush(rush.room, deadline);
+    }
+    case 'maintenance': {
+      const repair = justEvent(view, 'maintenance');
+      return repair === undefined ? null : t.events.maintenance(repair.room, repair.minutes);
     }
   }
 }
@@ -269,7 +366,10 @@ export function cannotText(reason: IllegalReason, view: View, params: Params, t:
   return illegalText(reason, t);
 }
 
-/** 预览的标题：要做的是什么动作。 */
+/**
+ * 预览的标题：要做的是什么动作。回应只有选项的编号，不知道是哪件事的哪种做法，写一个通用的说法；合法的回应由动作栏
+ * 换成选项按钮上的字（previewTitle）。
+ */
 export function actionTitle(action: Action, t: UiText): string {
   const text = t.preview;
   switch (action.type) {
@@ -286,9 +386,74 @@ export function actionTitle(action: Action, t: UiText): string {
     case 'finish':
       return text.finish;
     case 'respond':
-      // 阶段 0 没有事件，界面上没有回应的控件。
-      throw new Error('预览：回应事件要到阶段 2 才有');
+      return t.events.respondTitle;
   }
+}
+
+/** 动作栏里预览的标题：合法的回应写选项按钮上的字（做法和分钟数），别的同 actionTitle。 */
+export function previewTitle(action: Action, plan: ActionPlan | null, t: UiText): string {
+  return plan?.type === 'respond' ? optionText(plan.prompt, plan.option, t) : actionTitle(action, t);
+}
+
+/** 要回应的事件的说明（两三句）：几点做完哪间房，是什么事，按规矩该怎么做。 */
+export function promptText(prompt: PendingPrompt, view: View, t: UiText): string {
+  // 写做完那间房的时刻：同一步里报修了的话，弹出的时刻比做完晚报修的那几分钟，写弹出的时刻就和上面"几点做完"那一句对不上
+  // （2026-12-20 审查）。两种事件都是做完 prompt.room 时弹出的。
+  const doneAt = view.rooms.find((room) => room.id === prompt.room)?.doneAt ?? prompt.at;
+  const clock = toClock(doneAt);
+  switch (prompt.type) {
+    case 'lostProperty':
+      return prompt.valuable ? t.events.valuableLostProperty(prompt.room, clock) : t.events.lostProperty(prompt.room, clock);
+    case 'impostor':
+      return t.events.impostor(prompt.room, clock);
+  }
+}
+
+/**
+ * 选项按钮上的字：做法（rooms.ts 的 responseRole，按选项的标记分）和分钟数（选项的 minutes，不写死）。帮人开门判负，
+ * 不写分钟数。
+ */
+export function optionText(prompt: PendingPrompt, option: EventOption, t: UiText): string {
+  const text = t.events;
+  switch (responseRole(prompt, option)) {
+    case 'register':
+      return text.register(option.minutes);
+    case 'report':
+      return text.report(option.minutes);
+    case 'ignore':
+      return text.ignore(option.minutes);
+    case 'refuse':
+      return text.refuse(option.minutes);
+    case 'open':
+      return text.open;
+  }
+}
+
+/**
+ * 选了一个选项以后预览的几句（planLines 的回应那一支）：判负的只写判负（班次立即结束，没有成绩）；别的先写几点做完
+ * （登记完；贵重的报完，这通电话只报失物、不问房态；说完），0 分钟的不管它不写钟点；违规的再写记违规。
+ */
+function respondLines(plan: RespondPlan, t: UiText): string[] {
+  const text = t.events;
+  if (plan.option.endsShift) return [text.failPlan];
+  const clock = toClock(plan.end);
+  const lines: string[] = [];
+  switch (responseRole(plan.prompt, plan.option)) {
+    case 'register':
+      lines.push(text.registerPlan(clock));
+      break;
+    case 'report':
+      lines.push(text.reportPlan(clock));
+      break;
+    case 'refuse':
+      lines.push(text.refusePlan(clock));
+      break;
+    case 'ignore':
+    case 'open':
+      break;
+  }
+  if (plan.option.violation) lines.push(text.violationPlan);
+  return lines;
 }
 
 /** 一条时限判断的文字。 */
@@ -313,7 +478,8 @@ function deadlineText(check: DeadlineCheck, t: UiText): string {
  * 休息说的是同一个钟点）、几点开始到几点、休息的规矩；收工还车是步行、几点还完车、
  * 强制下班（17:00 起）、还不知道摘牌的请勿打扰房（名单是 recall 的 stillHung，按 rooms.ts 的 splitHung 分成两句，
  * 有的才写：还说不准会不会摘牌的，罚时是 params.penalties.unfinished；今天不会摘牌了的，不算没做完）；
- * 打电话是几点挂断；等待是等几分钟、到几点。
+ * 打电话是几点挂断；等待是等几分钟、到几点；回应见 respondLines（判负、违规由动作栏用醒目的样子写）。
+ * 都按不出意外算（preview.ts 开头第 1 条）：路上被叫住、听到淋浴声、客人回来、报修、弹出要回应的事件，预览里都没有。
  */
 export function planLines(plan: ActionPlan, view: View, params: Params, t: UiText): string[] {
   const text = t.preview;
@@ -354,6 +520,8 @@ export function planLines(plan: ActionPlan, view: View, params: Params, t: UiTex
       if (hung.forGood.length > 0) lines.push(text.finishForGood(hung.forGood));
       return lines;
     }
+    case 'respond':
+      return respondLines(plan, t);
   }
 }
 
@@ -391,29 +559,51 @@ export interface ChallengeFacts {
   readonly play: number | null;
 }
 
-/** 复制挑战的那段话（docs/DESIGN.md 技术架构的"本机成绩"）：和新手、全知比的两个半句同结算页，链接放在最后。 */
+/**
+ * 复制挑战的那段话（docs/DESIGN.md 技术架构的"本机成绩"）：和新手、全知比的两个半句同结算页，记了违规的在成绩后面写明，
+ * 链接放在最后；判负的只写判负了（没有成绩可比）。
+ */
 export function challengeText(facts: ChallengeFacts, href: string, t: UiText): string {
   const { result } = facts;
+  const tier = t.tier[facts.tier];
+  const play = facts.play ?? 1;
+  if (result.kind === 'failed') return t.challenge.failedText(tier, play, href);
   return t.challenge.text(
-    t.tier[facts.tier],
+    tier,
     toClock(result.finish),
+    result.violation,
     verdictText(verdictOf(result.lead), t),
     regretText(result.regret, t),
-    facts.play ?? 1,
+    play,
     href,
   );
 }
 
+/** 一次成绩的说法（接在"算数的是第一次，""第一次""上次"后面）：等效下班时间几点，记了违规的写明；判负了。 */
+export function playText(result: PlayResult, t: UiText): string {
+  if (result.kind === 'failed') return t.records.playFailed;
+  const finish = toClock(result.finish);
+  return result.violation ? t.records.playViolation(finish) : t.records.playScored(finish);
+}
+
 /**
- * 结算页"你的记录"那一块的几句（records.ts 的 PlayOutcome）：第一次玩完写这次算数（以前有别的版本的记录时换成改过以后
- * 第一次，那时的成绩不拿来比；stale 只和第一次一起出现）；第几次写练习、算数的第一次，再和这一次以前最好的一次比。
- * 最后那一句小字另由 recordNote 给。
+ * 结算页"你的记录"那一块的几句（records.ts 的 PlayOutcome）。第一次玩完写这次算数（以前有别的版本的记录时换成改过以后
+ * 第一次，那时的成绩不拿来比；stale 只和第一次一起出现），第一次就判负的换成这一班的第一次算判负。第几次写练习、算数的
+ * 第一次怎么样（playText）。再写这一次：判负了；记了违规，不算最好的一次；都不是就和这一次以前最好的一次比，以前一次都
+ * 不算最好的（都判负或者违规）时说这一次是最好的。最后那一句小字另由 recordNote 给。
  */
 export function recordLines(outcome: PlayOutcome, t: UiText): string[] {
   const text = t.records;
-  if (outcome.play === 1) return [outcome.stale ? text.staleFirst : text.firstPlay];
-  const lines = [text.practice(outcome.play, toClock(outcome.first.finish))];
-  if (outcome.previousBest !== null) lines.push(bestText(outcome.result.finish, outcome.previousBest, t));
+  const { result } = outcome;
+  if (outcome.play === 1) {
+    if (result.kind === 'failed') return [outcome.stale ? text.staleFirstFailed : text.firstFailed];
+    const first = outcome.stale ? text.staleFirst : text.firstPlay;
+    return result.violation ? [first, text.thisViolation] : [first];
+  }
+  const lines = [text.practice(outcome.play, playText(outcome.first, t))];
+  if (result.kind === 'failed') lines.push(text.thisFailed);
+  else if (!countsForBest(result)) lines.push(text.thisViolation);
+  else lines.push(outcome.previousBest === null ? text.firstBest : bestText(result.finish, outcome.previousBest, t));
   return lines;
 }
 
@@ -431,20 +621,26 @@ function bestText(finish: Minute, best: BestPlay, t: UiText): string {
   return text.belowBest(clock, best.play, finish - best.finish);
 }
 
-/** 首页的上次成绩写成一句（records.ts 的 HomeRecord）：这一班你玩过几次，只在旧版本玩过，或者上次玩完的那一班。 */
+/**
+ * 首页的上次成绩写成一句（records.ts 的 HomeRecord）：这一班你玩过几次（第一次怎么样，最好的一次几点，没有最好的一次时
+ * 照实说），只在旧版本玩过，或者上次玩完的那一班（判负的只写判负了）。
+ */
 export function homeRecordText(record: HomeRecord, t: UiText): string {
   switch (record.kind) {
     case 'shift':
-      return t.records.homeShift(record.plays, toClock(record.first.finish), toClock(record.best.finish));
+      return t.records.homeShift(
+        record.plays,
+        playText(record.first, t),
+        record.best === null ? null : toClock(record.best.finish),
+      );
     case 'stale':
       return t.records.homeStale;
-    case 'last':
-      return t.records.homeLast(
-        t.tier[record.tier],
-        toClock(record.last.finish),
-        verdictText(verdictOf(record.last.lead), t),
-        regretText(record.last.regret, t),
-      );
+    case 'last': {
+      const { last } = record;
+      const tier = t.tier[record.tier];
+      if (last.kind === 'failed') return t.records.homeLastFailed(tier);
+      return t.records.homeLast(tier, playText(last, t), verdictText(verdictOf(last.lead), t), regretText(last.regret, t));
+    }
   }
 }
 
@@ -511,16 +707,15 @@ export function momentText(moment: Segment, params: Params, t: UiText): string {
 
 /**
  * 你这一步做了什么，按段里第一个动作写（语言包的 did 那一组）：打扫按结果分做完、做到 17:00 停下（钟点是
- * params.shift.hardStop）、敲门被拒；连着几次等待合成的一段写等到几点（until）。
+ * params.shift.hardStop）、做到一半客人回来、敲门被拒、到了门口没进去（听到淋浴声、布草不够、来不及敲门）；连着几次等待
+ * 合成的一段写等到几点（until）；回应按事件和选的是哪一种（segment.prompt，settlement.ts 的 PromptFact）。
  */
 export function didText(segment: Segment, params: Params, t: UiText): string {
   const did = t.settlement.did;
   const { action } = segment;
   switch (action.type) {
     case 'service':
-      if (segment.outcome === 'interrupted') return did.interrupted(action.room, toClock(params.shift.hardStop));
-      if (segment.outcome === 'knockRefused') return did.knocked(action.room);
-      return did.cleaned(action.room);
+      return serviceText(action.room, segment, params, t);
     case 'restock':
       return did.restock;
     case 'call':
@@ -532,24 +727,69 @@ export function didText(segment: Segment, params: Params, t: UiText): string {
     case 'finish':
       return did.finish;
     case 'respond':
-      return did.respond;
+      return respondText(promptOf(segment), action.option, t);
+  }
+}
+
+/**
+ * 去打扫 room 的那一段做了什么，按结果（segment.outcome）：做完；做到一半停下，17:00 或者客人回来；敲门被拒；到了门口
+ * 没进去的三种原因。打扫的结果只有这几种，别的结果是别的动作的，碰上就抛错。
+ */
+function serviceText(room: RoomId, segment: Segment, params: Params, t: UiText): string {
+  const did = t.settlement.did;
+  const { outcome } = segment;
+  const hardStop = toClock(params.shift.hardStop);
+  if (outcome.type === 'cleaned') return did.cleaned(room);
+  if (outcome.type === 'interrupted') {
+    return outcome.reason === 'guestReturns' ? did.guestBack(room) : did.interrupted(room, hardStop);
+  }
+  if (outcome.type === 'knockRefused') return did.knocked(room);
+  if (outcome.type !== 'turnedBack') throw new Error(`事后看：打扫 ${room} 的结果不会是 ${outcome.type}`);
+  switch (outcome.reason) {
+    case 'showerNoise':
+      return did.shower(room);
+    case 'linenShort':
+      return did.linenShort(room);
+    case 'hardStop':
+      return did.tooLate(room, hardStop);
+  }
+}
+
+/** 回应的那一段开头待回应的事件；没有就抛错（有待回应的事件才能回应，settlement.ts 开头第 6 条）。 */
+function promptOf(segment: Segment): PromptFact {
+  if (segment.prompt === null) throw new Error('事后看：回应的那一段没有待回应的事件');
+  return segment.prompt;
+}
+
+/** 你回应 prompt 时选 option 的说法：失物装袋登记（贵重的还打电话报失）、不管；有人请你开门，请对方用自己的房卡、帮对方开门。 */
+function respondText(prompt: PromptFact, option: string, t: UiText): string {
+  const did = t.settlement.did;
+  const proper = choiceIn(prompt, option) === 'proper';
+  switch (prompt.event) {
+    case 'lostProperty':
+      return proper ? did.lostRegister(prompt.room, prompt.valuable) : did.lostIgnore(prompt.room);
+    case 'impostor':
+      return proper ? did.impostorRefuse(prompt.room) : did.impostorOpen(prompt.room);
   }
 }
 
 /**
  * 事后看列出的一步的第二行：全知在这一步开头那时的打算（settlement.ts 的 Advice）。advice.at 就是这一步开始的时刻时
- * 写"那时会"，晚于它（计划开头先等几次）时写"等到几点再"。打算不是打扫（补货、打电话、休息）时，再写它接着去做的
- * 那一间（advice.next）；打算本身是打扫就不重复房号。
+ * 写"那时会"，晚于它（计划开头先等几次）时写"等到几点再"。打算不是打扫（补货、打电话、休息、回应事件）时，再写它接着
+ * 去做的那一间（advice.next）；打算本身是打扫就不重复房号。
  */
 export function adviceText(moment: Segment, t: UiText): string {
   const { action, at, next } = moment.advice;
-  const plan = wouldText(action, t);
+  const plan = wouldText(action, moment, t);
   const then = action.type === 'service' ? null : next;
   return at > moment.at ? t.settlement.adviceLater(toClock(at), plan, then) : t.settlement.adviceNow(plan, then);
 }
 
-/** 全知打算做的事（语言包的 would 那一组）。全知的打算是它计划里第一个不是等待的动作（settlement.ts），是等待就抛错。 */
-function wouldText(action: Action, t: UiText): string {
+/**
+ * 全知打算做的事（语言包的 would 那一组）。全知的打算是它计划里第一个不是等待的动作（settlement.ts），是等待就抛错；
+ * 打算是回应时，回应的是这一段开头待回应的事件（moment.prompt），全知总是按规矩做，不是按规矩的选项就抛错。
+ */
+function wouldText(action: Action, moment: Segment, t: UiText): string {
   const would = t.settlement.would;
   switch (action.type) {
     case 'service':
@@ -562,20 +802,40 @@ function wouldText(action: Action, t: UiText): string {
       return would.break;
     case 'finish':
       return would.finish;
-    case 'respond':
-      return would.respond;
+    case 'respond': {
+      const prompt = promptOf(moment);
+      if (choiceIn(prompt, action.option) !== 'proper') throw new Error('事后看：全知的打算不会是违规或者判负的回应');
+      return prompt.event === 'lostProperty' ? would.lostRegister(prompt.valuable) : would.impostorRefuse;
+    }
     case 'wait':
       throw new Error('事后看：全知的打算不会是等待');
   }
 }
 
 /**
- * 敲门被拒单列的那一句：每一次写几点、敲的哪间、亏几分钟（亏 0 分钟怎么说由语言包定），按传进来的顺序（settlement.ts
- * 已按时刻排好）连成一句。一次都没被拒时为 null。
+ * 单列的白跑那一句（settlement.ts 的 Refusal：敲门被拒、听到淋浴声）：每一次写几点、去的哪间、亏几分钟（亏 0 分钟怎么说
+ * 由语言包定），按传进来的顺序（settlement.ts 已按时刻排好）连成一句；里面有听到淋浴声的，说法从"敲门被拒"换成"白跑"。
+ * 一次都没有时为 null。
  */
 export function refusalsText(refusals: readonly Refusal[], t: UiText): string | null {
   if (refusals.length === 0) return null;
-  return t.settlement.refusals(refusals.map((refusal) => t.settlement.refusal(toClock(refusal.at), refusal.room, refusal.loss)));
+  const text = t.settlement;
+  const items = refusals.map(({ at, room, loss, cause }) =>
+    cause === 'showerNoise' ? text.showerTrip(toClock(at), room, loss) : text.refusal(toClock(at), room, loss),
+  );
+  return text.refusals(items, refusals.some((refusal) => refusal.cause === 'showerNoise'));
+}
+
+/** 违规的班次在结论下面那一句（settlement.ts 的 violations，按时刻）：每一次几点、哪间房、省了几分钟；没违规为 null。 */
+export function violationsText(violations: readonly Violation[], t: UiText): string | null {
+  if (violations.length === 0) return null;
+  const text = t.settlement;
+  return text.violations(violations.map(({ at, room, event, saved }) => text.violation[event](toClock(at), room, saved)));
+}
+
+/** 判负的班次在结论下面那一句（settlement.ts 的 Failure）：几点、在哪间房做完出门时帮人开了门，班次就此结束。 */
+export function failureText(failure: Failure, t: UiText): string {
+  return t.settlement.failure(toClock(failure.at), failure.room);
 }
 
 /**
@@ -616,16 +876,43 @@ export function forcedNote(card: ScoreCard, params: Params, t: UiText): string |
   return card.forced ? t.settlement.forced(toClock(params.shift.hardStop)) : null;
 }
 
-/** 打扫的结的提示文字：做到 17:00 停下的用 cutTitle，其余用 knotTitle；到门口和结束的时刻换成钟点。 */
+/**
+ * 打扫的结的提示文字（route.ts 的 KnotMark）：做完的用 knotTitle，回来接着做完的用 resumedTitle，到下班也没做完的用
+ * unfinishedTitle；到门口和做完（停下）的时刻换成钟点。
+ */
 export function knotTitle(knot: KnotMark, side: Side, t: UiText): string {
   const who = sideName(side, t);
-  const title = knot.cut ? t.settlement.cutTitle : t.settlement.knotTitle;
-  return title(who, knot.room, toClock(knot.start), toClock(knot.end));
+  const from = toClock(knot.start);
+  const to = toClock(knot.end);
+  if (knot.ending === 'unfinished') return t.settlement.unfinishedTitle(who, knot.room, from, to, knot.resumed);
+  return (knot.resumed ? t.settlement.resumedTitle : t.settlement.knotTitle)(who, knot.room, from, to);
 }
 
-/** 敲门被拒的叉的提示文字：谁、几点到门口、哪间房。 */
-export function crossTitle(cross: CrossMark, side: Side, t: UiText): string {
-  return t.settlement.crossTitle(sideName(side, t), cross.room, toClock(cross.at));
+/** 白跑的叉的提示文字（route.ts 的 CrossMark）：谁、几点到门口、哪间房，按原因各一句；来不及敲门的写 17:00（params）。 */
+export function crossTitle(cross: CrossMark, side: Side, params: Params, t: UiText): string {
+  const who = sideName(side, t);
+  const clock = toClock(cross.at);
+  const titles = t.settlement.crossTitle;
+  switch (cross.cause) {
+    case 'knockRefused':
+      return titles.knockRefused(who, cross.room, clock);
+    case 'showerNoise':
+      return titles.showerNoise(who, cross.room, clock);
+    case 'linenShort':
+      return titles.linenShort(who, cross.room, clock);
+    case 'hardStop':
+      return titles.hardStop(who, cross.room, clock, toClock(params.shift.hardStop));
+  }
+}
+
+/** 白跑的原因在图例里的说法：敲门被拒、听到淋浴声、布草不够、来不及敲门。 */
+export function crossCauseText(cause: CrossCause, t: UiText): string {
+  return t.settlement.crossCause[cause];
+}
+
+/** 轨迹图一角的章：违规、判负。 */
+export function stampText(stamp: RouteStamp, t: UiText): string {
+  return t.settlement.stamp[stamp];
 }
 
 /** 等待圆点的提示文字：谁在这个门位一共等了多少分钟。 */
@@ -771,15 +1058,21 @@ export function clueLines(
   }
 }
 
-/** "怎么玩"最后那几行规矩，按语言包里的顺序：打扫、布草、走路、服务间、成绩、操作。 */
+/**
+ * "怎么玩"最后那几行规矩，按语言包里的顺序：打扫、布草、走路、服务间、意外（发生了才知道，要你选的两种抢快的记违规、
+ * 判负）、成绩（三类罚时）、预览（按不出意外算）、操作。
+ */
 export function guideNotes(params: Params, t: UiText): readonly { readonly term: string; readonly text: string }[] {
   const text = t.guide;
+  const { vipLate, rushLate, unfinished } = params.penalties;
   return [
     { term: text.cleaning.term, text: text.cleaning.text() },
     { term: text.linen.term, text: text.linen.text(params.cart.capacity, params.cart.restockMinutes) },
     { term: text.walking.term, text: text.walking.text(params.layout.liftMinutes) },
     { term: text.servicePoint.term, text: text.servicePoint.text(params.layout.servicePoint.floor) },
-    { term: text.score.term, text: text.score.text(params.penalties.vipLate, params.penalties.unfinished) },
+    { term: text.events.term, text: text.events.text() },
+    { term: text.score.term, text: text.score.text(vipLate, rushLate, unfinished) },
+    { term: text.previews.term, text: text.previews.text() },
     { term: text.controls.term, text: text.controls.text() },
   ];
 }

@@ -193,11 +193,15 @@ describe('首页', () => {
   it('上次成绩：没有记录（null）不画；有就在表头下面、开场前面写一句，下面一句成绩只存在这个浏览器里；别的部分逐字不变', () => {
     const plain = homeHtml(PARAMS.standard, true);
     expect(plain).not.toContain('home-record');
+    const first = { kind: 'scored', finish: 480, lead: 0, regret: 50, violation: false } as const;
     const cases: readonly HomeRecord[] = [
-      { kind: 'shift', plays: 1, first: { finish: 480, lead: 0, regret: 50 }, best: { finish: 480, lead: 0, regret: 50, play: 1 } },
-      { kind: 'shift', plays: 3, first: { finish: 480, lead: 0, regret: 50 }, best: { finish: 455, lead: 25, regret: 25, play: 3 } },
-      { kind: 'last', tier: 'weekend', last: { finish: 455, lead: -5, regret: 0 } },
+      { kind: 'shift', plays: 1, first, best: { finish: 480, lead: 0, regret: 50, play: 1 } },
+      { kind: 'shift', plays: 3, first, best: { finish: 455, lead: 25, regret: 25, play: 3 } },
+      { kind: 'last', tier: 'weekend', last: { kind: 'scored', finish: 455, lead: -5, regret: 0, violation: false } },
       { kind: 'stale' },
+      // 事件进界面以后：第一次判负、没有最好的一次，上次判负了（文字的几种在 tests/ui-settlement-events.test.tsx）。
+      { kind: 'shift', plays: 2, first: { kind: 'failed' }, best: null },
+      { kind: 'last', tier: 'tight', last: { kind: 'failed' } },
     ];
     for (const record of cases) {
       const html = homeHtml(PARAMS.standard, true, record);
@@ -501,20 +505,20 @@ describe('怎么玩（Guide）', () => {
       '<p class="guide-same">[guide.sameClues]</p>',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
-    const record: HomeRecord = { kind: 'last', tier: 'tight', last: { finish: 455, lead: 12, regret: 30 } };
+    const record: HomeRecord = { kind: 'last', tier: 'tight', last: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false } };
     const home = renderToStaticMarkup(
       inTestLanguage(<HomeScreen params={PARAMS.weekend} picking record={record} onPick={ignore} onStart={ignore} />),
     );
     expect(chineseIn(home)).toEqual([]);
     expect(home).toContain(
-      '<p class="home-record-line">[records.homeLast [tier.tight] 16:05 [settlement.ahead 12] [settlement.regretBehind 30]]</p><p class="home-record-note">[records.local]</p>',
+      '<p class="home-record-line">[records.homeLast [tier.tight] [records.playScored 16:05] [settlement.ahead 12] [settlement.regretBehind 30]]</p><p class="home-record-note">[records.local]</p>',
     );
     expect(home).toContain('<dt>[clue.family]</dt><dd>[guide.stayClue 100 09:45 12:00 [guide.messLean.messy]]</dd>');
   });
 
-  it.each(PARAM_SETS)('%s：须知六行，照 guideNotes 的顺序：打扫、布草、走路、服务间、成绩、操作；是表的最后一行', (_name, params) => {
+  it.each(PARAM_SETS)('%s：须知八行，照 guideNotes 的顺序：打扫、布草、走路、服务间、意外、成绩、预览、操作；是表的最后一行', (_name, params) => {
     const notes = guideNotes(params, zhUi);
-    expect(notes.map((note) => note.term)).toEqual(['打扫', '布草', '走路', '服务间', '成绩', '操作']);
+    expect(notes.map((note) => note.term)).toEqual(['打扫', '布草', '走路', '服务间', '意外', '成绩', '预览', '操作']);
     const html = guideHtml(params);
     expect(
       html.endsWith(
@@ -525,17 +529,27 @@ describe('怎么玩（Guide）', () => {
     ).toBe(true);
   });
 
-  it('其余的规矩：数字从参数读（ODD_PARAMS 车上 7 份、补货 4 分钟、电梯 3 分钟、服务间在 5 楼、罚 35 和 50 分钟）', () => {
+  it('其余的规矩：数字从参数读（ODD_PARAMS 车上 7 份、补货 4 分钟、电梯 3 分钟、服务间在 5 楼、罚 35、25 和 50 分钟）', () => {
     const texts = guideNotes(ODD_PARAMS, zhUi).map((note) => note.text);
     expect(texts).toEqual([
       zhUi.guide.cleaning.text(),
       zhUi.guide.linen.text(7, 4),
       zhUi.guide.walking.text(3),
       zhUi.guide.servicePoint.text(5),
-      zhUi.guide.score.text(35, 50),
+      zhUi.guide.events.text(),
+      zhUi.guide.score.text(35, 25, 50),
+      zhUi.guide.previews.text(),
       zhUi.guide.controls.text(),
     ]);
     expect(texts[1]).toBe('车上最多 7 份，不够了回服务间补，一次 4 分钟。');
     expect(texts[3]).toBe('在 5 楼电梯旁，补货、休息、还车都在这里。没休息过不能收工。');
+    expect(texts[5]).toBe('还完车的时刻加罚时，越早越好：贵宾房超时每间罚 35 分钟，前台催房超时每间罚 25 分钟，收工时没做完的每间罚 50 分钟。');
+  });
+
+  it('意外和预览两行：事件发生了才知道，要你选的两种（不管失物记违规，帮人开门判负）；预览按不出意外算', () => {
+    expect(zhUi.guide.events.text()).toBe(
+      '班次里会有意外，发生了才知道。捡到失物、有人请你开门，要你选怎么做：按规矩做慢一点；不管失物记违规，帮人开门判负。',
+    );
+    expect(zhUi.guide.previews.text()).toBe('预览按不出意外算；出了意外，动作栏会写明。');
   });
 });

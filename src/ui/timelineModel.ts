@@ -8,18 +8,22 @@
  *    都从 params 读；另有每个整点一个不带字的小刻度（整点按 clock.ts 的开工时刻推）。
  * 4. 休息。还没休息时，浅色带从 10:30 画到轴的右端，表示从这时起可以开始休息（按到达服务间的时刻算，没有上界）；
  *    14:30 处画一条线：还没休息的话，从这里起只能休息。休息过了就不画这两样，改画实际休息的那一段：
- *    从休息那条日志的开始加步行（到达服务间的时刻）到它结束。
+ *    从到达服务间的时刻（休息那条日志的开始加步行，再加路上被叫住加送毛巾停下的分钟数）到它结束。
  * 5. 小旗：每间房的贵宾时限、催房时限各一面，标着房号；记下做没做完，和是否已经赶不上（口径同 rooms.ts 的 isOverdue）。
- *    旗上的字可能挤在一起，所以分行（lane）：按时刻从早到晚一面一面放，放进编号最小的、和这一行已有的旗相差至少
- *    LABEL_SPAN 分钟的那一行，都放不下就另起一行。
- * 6. 小点：客人告知过回来时间、还没做完的房间，在回来时间处各一个，按 view.rooms 的顺序。
+ *    旗上的字可能挤在一起，所以分行（lane，0 是离轴最近的一行）：贵宾的旗在下面几行，催房的旗在它们上面另起的几行，
+ *    两种各自按时刻从早到晚一面一面放，放进编号最小的、和这一行已有的旗相差至少 LABEL_SPAN 分钟的那一行，都放不下就
+ *    另起一行。贵宾时限开工就印在任务单上，下面几行整班不变；催房是事件，班次中途才有，这一档掷得出催房（params 里催房的
+ *    chancePerShift 大于 0，公开的规则，不泄露什么）就从开工起给它留一行（2026-12-19 事件的界面第 3 条）：旗出来时
+ *    时间轴不变高、页面不跳，贵宾的旗也不挪行。
+ * 6. 小点：有回来时间、还没做完的房间，在回来时间处各一个，按 view.rooms 的顺序，带上回来时间的原因（rooms.ts 的
+ *    comeBackCause：敲门被拒、听到淋浴声、客人回来），提示文字按原因写。
  * 7. 刻度下面的说明（字由 Timeline.tsx 从语言包取）：还没休息时 10:30、14:30 各一句；16:00、17:00 各一句（窄屏上不写，
  *    index.css）；休息过了，在实际休息那一段的中点写一句。休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时，16:00 的说明
  *    不写（targetNote 为 false），免得两句叠在一起：最晚的强制休息到 16:07 才结束，中点离 16:00 只有几分钟。
  */
 
-import { SHIFT_START_OF_DAY, type Minute, type Params, type RoomId, type View } from '../engine';
-import { isOverdue } from './rooms';
+import { SHIFT_START_OF_DAY, type LogEntry, type Minute, type Params, type RoomId, type View } from '../engine';
+import { comeBackCause, isOverdue, type ComeBackCause } from './rooms';
 
 /**
  * 同一行里两面旗至少隔这么多分钟，旗上的字才不重叠。这是画面布局的长度，不是玩法数值，所以不放 params。
@@ -80,9 +84,16 @@ export interface TimelineModel {
   /** 16:00 下面写不写说明：休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时不写（见文件开头第 7 条）。 */
   readonly targetNote: boolean;
   readonly flags: readonly TimelineFlag[];
-  /** 旗字一共占几行，没有旗时为 0。 */
+  /** 旗字一共占几行（含给催房留的那一行，见文件开头第 5 条），没有旗、也不留行时为 0。 */
   readonly lanes: number;
-  readonly comeBacks: readonly { readonly room: RoomId; readonly at: Minute }[];
+  readonly comeBacks: readonly TimelineComeBack[];
+}
+
+/** 一个回来时间的小点：哪间房、几点以后才能进、为什么（见文件开头第 6 条）。 */
+export interface TimelineComeBack {
+  readonly room: RoomId;
+  readonly at: Minute;
+  readonly cause: ComeBackCause;
 }
 
 /**
@@ -93,8 +104,8 @@ export function timelineModel(view: View, params: Params, until: Minute | null =
   const { shift } = params;
   const end = Math.max(shift.hardStop, view.minute, until ?? view.minute);
   const breakEntry = view.log.find((entry) => entry.outcome.type === 'breakTaken');
-  const breakTaken = breakEntry === undefined ? null : { from: breakEntry.start + breakEntry.walk, to: breakEntry.end };
-  const { flags, lanes } = placeFlags(view);
+  const breakTaken = breakEntry === undefined ? null : { from: arrivalOf(breakEntry), to: breakEntry.end };
+  const { flags, lanes } = placeFlags(view, params.events.rushRequest.chancePerShift > 0);
   return {
     end,
     now: view.minute,
@@ -112,10 +123,18 @@ export function timelineModel(view: View, params: Params, until: Minute | null =
     targetNote: breakTaken === null || Math.abs(middleOf(breakTaken) - shift.targetFinish) >= NOTE_SPAN,
     flags,
     lanes,
-    comeBacks: view.rooms.flatMap((room) =>
-      room.doneAt === null && room.knownAvailableFrom !== null ? [{ room: room.id, at: room.knownAvailableFrom }] : [],
+    comeBacks: view.rooms.flatMap((room): TimelineComeBack[] =>
+      room.doneAt === null && room.knownAvailableFrom !== null
+        ? [{ room: room.id, at: room.knownAvailableFrom, cause: comeBackCause(view, room.id) }]
+        : [],
     ),
   };
+}
+
+/** 一条走路的日志到达终点的时刻：开始加步行，再加路上被叫住加送毛巾停下的分钟数（日志的 walk 不含它）。 */
+export function arrivalOf(entry: LogEntry): Minute {
+  const towels = entry.events.find((record) => record.type === 'extraTowels');
+  return entry.start + entry.walk + (towels?.type === 'extraTowels' ? towels.minutes : 0);
 }
 
 /** 一段时间的中点：休息那一段的说明写在这里。 */
@@ -137,29 +156,36 @@ export function hourTicks(end: Minute): Minute[] {
   return hours;
 }
 
-/** 每面小旗和它的行，见文件开头第 5 条。时刻相同的按 view.rooms 的顺序，同一间房先贵宾后催房。 */
-function placeFlags(view: View): { flags: TimelineFlag[]; lanes: number } {
-  const unplaced = view.rooms.flatMap((room) => {
-    const deadlines: { kind: 'vip' | 'rush'; at: Minute }[] = [];
-    if (room.vipDeadline !== null) deadlines.push({ kind: 'vip', at: room.vipDeadline });
-    if (room.rushDeadline !== null) deadlines.push({ kind: 'rush', at: room.rushDeadline });
-    return deadlines.map(({ kind, at }) => ({
-      room: room.id,
-      kind,
-      at,
-      done: room.doneAt !== null,
-      overdue: isOverdue(room, at, view.minute),
-    }));
+/**
+ * 每面小旗和它的行，见文件开头第 5 条：贵宾的旗从第 0 行排起，催房的旗排在贵宾的那几行上面；reserveRush 为真时催房至少
+ * 占一行（这一档掷得出催房，从开工起留着）。旗按时刻排，时刻相同的按 view.rooms 的顺序。
+ */
+function placeFlags(view: View, reserveRush: boolean): { flags: TimelineFlag[]; lanes: number } {
+  const vip = stackFlags(unplacedFlags(view, 'vip'), 0);
+  const rush = stackFlags(unplacedFlags(view, 'rush'), vip.lanes);
+  const rushLanes = Math.max(rush.lanes, reserveRush ? 1 : 0);
+  return { flags: [...vip.flags, ...rush.flags], lanes: vip.lanes + rushLanes };
+}
+
+/** 一种时限的旗，还没分行，按时刻排（时刻相同的按 view.rooms 的顺序）。 */
+function unplacedFlags(view: View, kind: 'vip' | 'rush'): Omit<TimelineFlag, 'lane'>[] {
+  const flags = view.rooms.flatMap((room) => {
+    const at = kind === 'vip' ? room.vipDeadline : room.rushDeadline;
+    return at === null ? [] : [{ room: room.id, kind, at, done: room.doneAt !== null, overdue: isOverdue(room, at, view.minute) }];
   });
   // 稳定排序：时刻相同的保持上面的顺序。
-  unplaced.sort((a, b) => a.at - b.at);
+  return flags.sort((a, b) => a.at - b.at);
+}
+
+/** 把一种旗分行（见文件开头第 5 条），行号从 first 起；返回分好行的旗和用了几行。 */
+function stackFlags(unplaced: readonly Omit<TimelineFlag, 'lane'>[], first: number): { flags: TimelineFlag[]; lanes: number } {
   // 每一行最后放进去的那面旗的时刻。按时刻从早到晚放，只要和每行最后一面比。
   const laneEnds: Minute[] = [];
   const flags = unplaced.map((flag): TimelineFlag => {
     let lane = laneEnds.findIndex((last) => flag.at - last >= LABEL_SPAN);
     if (lane === -1) lane = laneEnds.length;
     laneEnds[lane] = flag.at;
-    return { ...flag, lane };
+    return { ...flag, lane: first + lane };
   });
   return { flags, lanes: laneEnds.length };
 }

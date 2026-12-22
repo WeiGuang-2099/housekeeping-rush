@@ -49,7 +49,7 @@ import type { PlayOutcome } from '../src/ui/records';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
 import { RouteMap } from '../src/ui/RouteMap';
-import { hindsight, settle, type Hindsight, type KeyMoment, type Settlement } from '../src/ui/settlement';
+import { hindsight, settle, type Hindsight, type KeyMoment, type PromptFact, type Settlement } from '../src/ui/settlement';
 import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { shiftReducer, startShift } from '../src/ui/shift';
@@ -75,6 +75,7 @@ import {
   forcedGame,
   leadGame,
   refusedGame,
+  scoredSettle,
   type Game,
 } from './helpers/settlement';
 import { chineseIn, stripComments } from './helpers/source';
@@ -457,7 +458,7 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     const markers = [
       '[title]',
       '[tier.standard]',
-      `<p class="shift-goal">[goal ${world.params.penalties.vipLate} ${world.params.penalties.unfinished}]</p>`,
+      `<p class="shift-goal">[goal ${world.params.penalties.vipLate} ${world.params.penalties.rushLate} ${world.params.penalties.unfinished}]</p>`,
       '>[timeline.breakLatest]<',
       '>[timeline.targetFinish]<',
       '>[timeline.hardStop]<',
@@ -528,8 +529,8 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
   /** 练习的一次：和以前最好的一次比早了，没存进去。 */
   const PRACTICE: PlayOutcome = {
     play: 3,
-    result: { finish: 455, lead: 12, regret: 30 },
-    first: { finish: 480, lead: 0, regret: 50 },
+    result: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false },
+    first: { kind: 'scored', finish: 480, lead: 0, regret: 50, violation: false },
     previousBest: { finish: 461, lead: 6, regret: 36, play: 2 },
     stale: false,
     saved: false,
@@ -562,40 +563,79 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
 
   /** 用测试语言画一个局面的结算页：事后看还没算好、算好了各一份。 */
   function settlementPages(game: Game): readonly [string, string] {
-    const settlement = settle(game.world, game.state);
+    const settlement = scoredSettle(game.world, game.state);
     return [screenIn(settlement, game, null), screenIn(settlement, game, hindsight(game.world, game.state))];
   }
 
-  /** 写好的事后看：每种动作（打扫的三种结果、补货、电话、休息、等待、收工、回应事件）、两种打算，加上敲门被拒。 */
+  /** 待回应的事件：1207 的贵重失物（选项照 rules.ts 的 eventPrompt）。 */
+  const LOST: PromptFact = {
+    event: 'lostProperty',
+    room: 1207,
+    valuable: true,
+    choices: [
+      { option: 'register', choice: 'proper' },
+      { option: 'ignore', choice: 'violation' },
+    ],
+  };
+  /** 待回应的事件：做完 1207 出门时自称客人的人。 */
+  const IMPOSTOR: PromptFact = {
+    event: 'impostor',
+    room: 1207,
+    valuable: false,
+    choices: [
+      { option: 'refuse', choice: 'proper' },
+      { option: 'open', choice: 'fails' },
+    ],
+  };
+
+  /**
+   * 写好的事后看：每种动作（打扫的七种结果、补货、电话、休息、等待、收工、回应事件的四种）、几种打算（含回应事件的两种），
+   * 加上白跑（敲门被拒、听到淋浴声）。
+   */
   function everyStep(): Hindsight {
     const step = (at: number, action: KeyMoment['action'], outcome: KeyMoment['outcome'], adviceAt: number): KeyMoment => ({
       at,
       until: at + 5,
       action,
       outcome,
+      prompt: null,
       loss: 3,
       advice: { action: { type: 'service', room: 1305 }, at: adviceAt, next: 1305 },
     });
+    const room = { type: 'service', room: 1201 } as const;
+    const called = { type: 'called', newlyDeparted: [], newlyLifted: [] } as const;
+    const respond = (at: number, option: string, prompt: PromptFact): KeyMoment => ({
+      ...step(at, { type: 'respond', option }, { type: 'responded', event: prompt.event === 'impostor' ? 'impostor' : 'lostProperty:1207', option }, at),
+      prompt,
+    });
     return {
       moments: [
-        step(10, { type: 'service', room: 1201 }, 'cleaned', 10),
-        step(20, { type: 'service', room: 1201 }, 'interrupted', 25),
-        step(30, { type: 'service', room: 1201 }, 'knockRefused', 30),
-        step(40, { type: 'restock' }, 'restocked', 40),
-        step(50, { type: 'call' }, 'called', 40),
-        step(60, { type: 'break' }, 'breakTaken', 60),
-        step(70, { type: 'wait', minutes: 5 }, 'waited', 70),
-        step(80, { type: 'finish' }, 'finished', 80),
-        step(90, { type: 'respond', option: 'a' }, 'responded', 90),
-        { ...step(100, { type: 'call' }, 'called', 100), advice: { action: { type: 'restock' }, at: 100, next: 1301 } },
-        { ...step(110, { type: 'call' }, 'called', 110), advice: { action: { type: 'call' }, at: 110, next: null } },
-        { ...step(120, { type: 'call' }, 'called', 120), advice: { action: { type: 'break' }, at: 120, next: 1203 } },
-        { ...step(130, { type: 'call' }, 'called', 130), advice: { action: { type: 'finish' }, at: 130, next: null } },
-        { ...step(140, { type: 'call' }, 'called', 140), advice: { action: { type: 'respond', option: 'a' }, at: 140, next: null } },
+        step(10, room, { type: 'cleaned', room: 1201, minutes: 15 }, 10),
+        step(20, room, { type: 'interrupted', room: 1201, workDone: 9, reason: 'hardStop' }, 25),
+        step(30, room, { type: 'knockRefused', room: 1201, comeBackAt: 60 }, 30),
+        step(32, room, { type: 'interrupted', room: 1201, workDone: 4, reason: 'guestReturns' }, 32),
+        step(34, room, { type: 'turnedBack', room: 1201, reason: 'showerNoise' }, 34),
+        step(36, room, { type: 'turnedBack', room: 1201, reason: 'linenShort' }, 36),
+        step(38, room, { type: 'turnedBack', room: 1201, reason: 'hardStop' }, 38),
+        step(40, { type: 'restock' }, { type: 'restocked' }, 40),
+        step(50, { type: 'call' }, called, 40),
+        step(60, { type: 'break' }, { type: 'breakTaken' }, 60),
+        step(70, { type: 'wait', minutes: 5 }, { type: 'waited', minutes: 5 }, 70),
+        step(80, { type: 'finish' }, { type: 'finished' }, 80),
+        respond(90, 'register', LOST),
+        respond(92, 'ignore', LOST),
+        respond(94, 'refuse', IMPOSTOR),
+        respond(96, 'open', IMPOSTOR),
+        { ...step(100, { type: 'call' }, called, 100), advice: { action: { type: 'restock' }, at: 100, next: 1301 } },
+        { ...step(110, { type: 'call' }, called, 110), advice: { action: { type: 'call' }, at: 110, next: null } },
+        { ...step(120, { type: 'call' }, called, 120), advice: { action: { type: 'break' }, at: 120, next: 1203 } },
+        { ...step(130, { type: 'call' }, called, 130), advice: { action: { type: 'finish' }, at: 130, next: null } },
+        { ...respond(140, 'ignore', LOST), advice: { action: { type: 'respond', option: 'register' }, at: 140, next: 1205 } },
+        { ...respond(150, 'open', IMPOSTOR), advice: { action: { type: 'respond', option: 'refuse' }, at: 150, next: null } },
       ],
       refusals: [
-        { at: 5, room: 1203, loss: 2 },
-        { at: 15, room: 1207, loss: 0 },
+        { at: 5, room: 1203, cause: 'knockRefused', loss: 2 },
+        { at: 15, room: 1207, cause: 'showerNoise', loss: 0 },
       ],
     };
   }
@@ -604,9 +644,9 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     for (const html of settlementPages(game)) expect(chineseIn(html)).toEqual([]);
   });
 
-  it('写好的事后看（每种动作、两种打算、敲门被拒）、比全知还早、房里比估的整洁：没有中文，每种的标记都在', () => {
+  it('写好的事后看（每种动作、几种打算、白跑）、比全知还早、房里比估的整洁：没有中文，每种的标记都在', () => {
     const game = leadGame();
-    const settlement = settle(game.world, game.state);
+    const settlement = scoredSettle(game.world, game.state);
     const html = screenIn({ ...settlement, regret: -3, mess: { rooms: 2, actual: 40, expected: 49.6 } }, game, everyStep());
     expect(chineseIn(html)).toEqual([]);
     const markers = [
@@ -620,16 +660,24 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.did.break]',
       '[settlement.did.wait 09:45]',
       '[settlement.did.finish]',
-      '[settlement.did.respond]',
+      '[settlement.did.guestBack 1201]',
+      '[settlement.did.shower 1201]',
+      '[settlement.did.linenShort 1201]',
+      '[settlement.did.tooLate 1201 17:00]',
+      '[settlement.did.lostRegister 1207 true]',
+      '[settlement.did.lostIgnore 1207]',
+      '[settlement.did.impostorRefuse 1207]',
+      '[settlement.did.impostorOpen 1207]',
       '[settlement.adviceNow [settlement.would.service 1305] null]',
       '[settlement.adviceLater 08:55 [settlement.would.service 1305] null]',
       '[settlement.adviceNow [settlement.would.restock] 1301]',
       '[settlement.adviceNow [settlement.would.call] null]',
       '[settlement.adviceNow [settlement.would.break] 1203]',
       '[settlement.adviceNow [settlement.would.finish] null]',
-      '[settlement.adviceNow [settlement.would.respond] null]',
+      '[settlement.adviceNow [settlement.would.lostRegister true] 1205]',
+      '[settlement.adviceNow [settlement.would.impostorRefuse] null]',
       '[settlement.moment 08:40 [settlement.did.cleaned 1201] 3]',
-      '[settlement.refusals [settlement.refusal 08:35 1203 2],[settlement.refusal 08:45 1207 0]]',
+      '[settlement.refusals [settlement.refusal 08:35 1203 2],[settlement.showerTrip 08:45 1207 0] true]',
       '[settlement.tidier 10]',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
@@ -637,12 +685,12 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
 
   it('你的记录：练习的几句、第一次、存下了，都没有中文，标记都在；复制挑战的按钮也是', () => {
     const game = leadGame();
-    const settlement = settle(game.world, game.state);
+    const settlement = scoredSettle(game.world, game.state);
     const practice = screenIn(settlement, game, null);
     expect(chineseIn(practice)).toEqual([]);
     for (const marker of [
       '<h2>[records.title]</h2>',
-      '<p>[records.practice 3 16:30]</p>',
+      '<p>[records.practice 3 [records.playScored 16:30]]</p>',
       '<p>[records.newBest 16:11 2 6]</p>',
       '<p class="st-record-note">[records.notSaved]</p>',
       'data-copy="challenge">[challenge.copy]</button>',
@@ -677,11 +725,16 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
         ['you', 'you'],
         ['rival', rival],
       ] as const) {
-        const html = renderToStaticMarkup(inTestLanguage(<RouteMap logs={logs} params={game.world.params} shown={shown} rival={rival} />));
+        const html = renderToStaticMarkup(
+          inTestLanguage(<RouteMap logs={logs} params={game.world.params} shown={shown} rival={rival} stamp="violation" />),
+        );
         const label = `${rival} ${shown}`;
         expect(chineseIn(html), label).toEqual([]);
         expect(html, label).toContain(`[settlement.line [settlement.${side}]]`);
         expect(html, label).toContain(shown === 'you' ? '[settlement.routeLabel.you]' : `[settlement.routeLabel.rival [settlement.${rival}]]`);
+        // 章说的是你这一班：只看你时盖，只看对手时不盖。
+        if (shown === 'you') expect(html, label).toContain('[settlement.stamp.violation]');
+        else expect(html, label).not.toContain('[settlement.stamp.');
       }
     }
   });
@@ -751,12 +804,12 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.shownRival [settlement.novice]]',
       '[settlement.line [settlement.you]]',
       '[settlement.knot]',
-      '[settlement.cut 17:00]',
-      '[settlement.cross]',
+      '[settlement.unfinished]',
+      '[settlement.cross [settlement.crossCause.knockRefused]]',
       '[settlement.wait]',
       '[settlement.knotTitle [settlement.you] ',
-      '[settlement.cutTitle [settlement.you] 1201 16:51 17:00]',
-      '[settlement.crossTitle [settlement.you] 1203 08:32]',
+      '[settlement.unfinishedTitle [settlement.you] 1201 16:51 17:00 false]',
+      '[settlement.crossTitle.knockRefused [settlement.you] 1203 08:32]',
       '[settlement.waitTitle ',
       '[floorPlan.floor 13]',
       '[floorPlan.lift]',

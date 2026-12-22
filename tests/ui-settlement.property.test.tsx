@@ -20,7 +20,8 @@
  *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）；有还挂着的房间
  *    （第 2 条的 hungAtQuit 不总是空的）。
  *
- * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。
+ * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。这里的世界都没有事件（generate 还不掷），结算都有成绩
+ * （asScored、scoredSettle 收窄）；带事件的世界上（违规、判负）的性质在 tests/ui-settlement-events.property.test.tsx。
  */
 
 import fc from 'fast-check';
@@ -39,7 +40,7 @@ import { settlementProps } from '../src/ui/shift';
 import { errorOf } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
-import { NOVICE_GHOST } from './helpers/settlement';
+import { asScored, NOVICE_GHOST, scoredSettle } from './helpers/settlement';
 
 const ORACLE_RUNS = 25;
 const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
@@ -145,7 +146,7 @@ describe('结算：和 score 一致，新手的那一半不取决于你怎么玩
           const halves = new Set<string>();
           for (const [name, final] of fourFinals(world, picks, takeOverAt)) {
             const label = `${seed} ${name}`;
-            const result = settle(world, final);
+            const result = scoredSettle(world, final);
             checkCard(world, result.you, final, `${label} 你`);
             checkCard(world, result.novice, noviceFinal, `${label} 新手`);
             expect(result.novice.score, label).toStrictEqual(reference);
@@ -174,6 +175,7 @@ describe('结算页：画得出来', () => {
           const world = generate(seed, params, GENERAL_POOL);
           for (const [name, final] of cheapFinals(world, picks, takeOverAt)) {
             const data = settlementProps({ world, state: final, selected: null, page: 'settlement', picking: false });
+            const settlement = asScored(data.settlement);
             const html = renderToStaticMarkup(
               <SettlementScreen
                 settlement={data.settlement}
@@ -189,9 +191,9 @@ describe('结算页：画得出来', () => {
               />,
             );
             for (const side of ['you', 'novice'] as const) {
-              const route = routeOf(data.settlement[side].log, params);
+              const route = routeOf(settlement[side].log, params);
               const label = `${seed} ${name} ${side}`;
-              expect(count(html, new RegExp(`<g class="rm-knot is-${side}(?: is-cut)?"`, 'g')), label).toBe(
+              expect(count(html, new RegExp(`<g class="rm-knot is-${side}(?: is-unfinished)?"`, 'g')), label).toBe(
                 route.steps.filter((step) => step.kind === 'knot').length,
               );
               expect(count(html, new RegExp(`<g class="rm-cross is-${side}"`, 'g')), label).toBe(
@@ -200,7 +202,7 @@ describe('结算页：画得出来', () => {
             }
             expect(count(html, /class="rm-(?:line|knot|cross|wait) is-oracle/g), `${seed} ${name} oracle`).toBe(0);
             const heading = /<h2 tabindex="-1">[\s\S]*?<\/svg>([^<]*)<\/h2>/.exec(html);
-            expect(heading?.[1]).toBe(verdictText(verdictOf(data.settlement.lead), zhUi));
+            expect(heading?.[1]).toBe(verdictText(verdictOf(settlement.lead), zhUi));
           }
         }),
         { numRuns: UI_RUNS },
@@ -222,7 +224,7 @@ describe('结算：自检', () => {
       for (const [seed, picks, takeOverAt] of samples) {
         const world = generate(seed, PARAMS[tier]);
         for (const [, final] of fourFinals(world, picks, takeOverAt)) {
-          const result = settle(world, final);
+          const result = scoredSettle(world, final);
           verdicts.add(verdictOf(result.lead).code);
           for (const card of [result.you, result.novice]) {
             if (card.penaltyRooms.vipLate.length > 0) vipLate++;

@@ -1,8 +1,10 @@
 /**
  * 轨迹（src/ui/route.ts）的单元测试：
  *
- * 1. routeOf：同层、跨层（乘电梯）、ODD_PARAMS 下的分钟数；敲门被拒是叉，被拒后再来做完的叉和结都有；17:00 截断的结；
- *    同一个门位整班的等待合成一项；打电话、补货、休息、还车不加记号；空日志；不首尾相接、步行分钟对不上的日志抛错；纯函数。
+ * 1. routeOf：同层、跨层（乘电梯）、ODD_PARAMS 下的分钟数；敲门被拒是叉（原因 knockRefused），被拒后再来做完的叉和结
+ *    都有；17:00 截断的结是到下班也没做完的（unfinished）；同一个门位整班的等待合成一项；打电话、补货、休息、还车不加记号；
+ *    空日志；不首尾相接、步行分钟对不上的日志抛错；纯函数。事件（加送毛巾挪后到达、到了门口没进去的三种原因、回来接着做完、
+ *    客人回来以后没再回去、回应不加记号、判负的路线停在那一刻）在 tests/ui-settlement-events.test.tsx。
  * 2. lanePoint：两条线怎么错开，关系钉死（docs/DESIGN.md 的"两条线错开"）：每个门位上你在上、新手在下，相隔至少 8，都在走廊里；
  *    门位 0 处你在左、新手在右，相隔至少 10，乘电梯的两段竖线分得开，都在电梯和门位 1 的房间之间；门位 1 起你在左、新手在右，
  *    相隔超过两个结的半径（两个结碰不到），加上结的半径都不出这个门位的房间方块。标准档和 ODD_PARAMS 的每个门位都查。
@@ -62,7 +64,7 @@ describe('routeOf', () => {
     expect(route.steps).toStrictEqual([
       walk({ floor: 12, door: 0 }, { floor: 12, door: 1 }, 0, 1),
       walk({ floor: 12, door: 1 }, { floor: 12, door: 2 }, 1, 2),
-      { kind: 'knot', room: 1204, place: { floor: 12, door: 2 }, start: 2, end: 17, cut: false },
+      { kind: 'knot', room: 1204, place: { floor: 12, door: 2 }, start: 2, end: 17, ending: 'done', resumed: false },
     ]);
     expect(route.start).toStrictEqual(SERVICE);
     expect(route.end).toStrictEqual({ floor: 12, door: 2 });
@@ -77,7 +79,7 @@ describe('routeOf', () => {
       walk({ floor: 13, door: 0 }, { floor: 13, door: 1 }, 4, 5),
       walk({ floor: 13, door: 1 }, { floor: 13, door: 2 }, 5, 6),
       walk({ floor: 13, door: 2 }, { floor: 13, door: 3 }, 6, 7),
-      { kind: 'knot', room: 1305, place: { floor: 13, door: 3 }, start: 7, end: 22, cut: false },
+      { kind: 'knot', room: 1305, place: { floor: 13, door: 3 }, start: 7, end: 22, ending: 'done', resumed: false },
     ]);
   });
 
@@ -88,7 +90,7 @@ describe('routeOf', () => {
       walk({ floor: 5, door: 0 }, { floor: 3, door: 0 }, 0, 3),
       walk({ floor: 3, door: 0 }, { floor: 3, door: 1 }, 3, 5),
       walk({ floor: 3, door: 1 }, { floor: 3, door: 2 }, 5, 7),
-      { kind: 'knot', room: 303, place: { floor: 3, door: 2 }, start: 7, end: 7 + cleanMinutes('stayover', 'normal', ODD_PARAMS), cut: false },
+      { kind: 'knot', room: 303, place: { floor: 3, door: 2 }, start: 7, end: 7 + cleanMinutes('stayover', 'normal', ODD_PARAMS), ending: 'done', resumed: false },
     ]);
     expect(route.start).toStrictEqual(ODD_PARAMS.layout.servicePoint);
   });
@@ -97,18 +99,27 @@ describe('routeOf', () => {
     const { world, state } = refusedGame();
     const first = routeOf(state.log.slice(0, 1), world.params);
     expect(first.steps.filter((step) => step.kind !== 'walk')).toStrictEqual([
-      { kind: 'cross', room: 1203, place: { floor: 12, door: 2 }, at: 2 },
+      { kind: 'cross', room: 1203, place: { floor: 12, door: 2 }, at: 2, cause: 'knockRefused' },
     ]);
     const marks = routeOf(state.log, world.params).steps.filter((step) => step.kind !== 'walk');
     expect(marks.map((step) => step.kind)).toEqual(['cross', 'knot']);
-    expect(marks[1]).toMatchObject({ kind: 'knot', room: 1203, start: 105, end: 120, cut: false });
+    // 被拒以后再来做完：结不算回来接着做的（resumed 只说以前开过门、做到一半停下的）。
+    expect(marks[1]).toMatchObject({ kind: 'knot', room: 1203, start: 105, end: 120, ending: 'done', resumed: false });
   });
 
-  it('做到 17:00 停下：cutGame 的 1201 是结，cut 为 true，从 501 到 17:00', () => {
+  it('做到 17:00 停下：cutGame 的 1201 是到下班也没做完的结（unfinished），从 501 到 17:00', () => {
     const { world, state } = cutGame();
     const knots = routeOf(state.log, world.params).steps.filter((step) => step.kind === 'knot');
     expect(knots).toStrictEqual([
-      { kind: 'knot', room: 1201, place: { floor: 12, door: 1 }, start: 501, end: world.params.shift.hardStop, cut: true },
+      {
+        kind: 'knot',
+        room: 1201,
+        place: { floor: 12, door: 1 },
+        start: 501,
+        end: world.params.shift.hardStop,
+        ending: 'unfinished',
+        resumed: false,
+      },
     ]);
   });
 
@@ -175,18 +186,6 @@ describe('routeOf', () => {
     expect(errorOf(() => routeOf(jumped, world.params))).toBe('轨迹：第 1 条日志的起点不是上一条的终点');
     const longer: LogEntry[] = [{ ...first, walk: first.walk + 1 }, second];
     expect(errorOf(() => routeOf(longer, world.params))).toBe('轨迹：第 0 条日志的步行分钟和 walkPath 对不上');
-  });
-
-  it('有事件的日志条目抛错（轨迹图要到事件进界面时再定怎么画）：带着事件记录的，到了门口没进去的', () => {
-    const towels = controlledWorld({ 1204: stayover() }, { events: [{ type: 'extraTowels', at: 0 }] });
-    const withTowels = play(towels, initial(towels), act.service(1204)).log;
-    expect(errorOf(() => routeOf(withTowels, towels.params))).toBe('轨迹：第 0 条日志里有事件，轨迹图要到事件进界面时再定怎么画');
-    const shower = controlledWorld({ 1204: stayover() }, { events: [{ type: 'showerNoise', room: 1204 }] });
-    const turnedBack = play(shower, initial(shower), act.restock(), act.service(1204)).log;
-    expect(errorOf(() => routeOf(turnedBack, shower.params))).toBe('轨迹：第 1 条日志里有事件，轨迹图要到事件进界面时再定怎么画');
-    // 对照：同样的走法，世界里没有事件时照常画。
-    const quiet = controlledWorld({ 1204: stayover() });
-    expect(() => routeOf(play(quiet, initial(quiet), act.restock(), act.service(1204)).log, quiet.params)).not.toThrow();
   });
 
   it('纯函数：深度冻结的日志照样算，每次返回新对象，不和日志共用对象', () => {
@@ -333,7 +332,15 @@ describe('routeDrawing', () => {
       if (knot === undefined) throw new Error('没有结');
       const box = boxOf(geometry, room);
       const at = lanePoint(geometry, box.place, side);
-      expect(knot).toStrictEqual({ room, order: 1, center: { x: at.x, y: box.y + box.height / 2 }, cut: false, start: knot.start, end: knot.end });
+      expect(knot).toStrictEqual({
+        room,
+        order: 1,
+        center: { x: at.x, y: box.y + box.height / 2 },
+        ending: 'done',
+        resumed: false,
+        start: knot.start,
+        end: knot.end,
+      });
       expect(drawing.points).toStrictEqual(expectedPoints(route, geometry, side, [knot.center]));
       expect(drawing.points[0]).toStrictEqual(lanePoint(geometry, params.layout.servicePoint, side));
       expect(drawing.waits).toStrictEqual(
@@ -374,7 +381,7 @@ describe('routeDrawing', () => {
         const at = lanePoint(geometry, box.place, side);
         const door = row === 'top' ? box.y + box.height : box.y;
         const y = row === 'top' ? door + CROSS_GAP : door - CROSS_GAP;
-        expect(drawing.crosses, `${room} ${side}`).toStrictEqual([{ room, center: { x: at.x, y }, at: 2 }]);
+        expect(drawing.crosses, `${room} ${side}`).toStrictEqual([{ room, center: { x: at.x, y }, at: 2, cause: 'knockRefused' }]);
         // 在门和这一边的车道之间。
         expect(Math.min(door, at.y) < y && y < Math.max(door, at.y)).toBe(true);
         expect(drawing.points.slice(-2)).toStrictEqual([{ x: at.x, y }, at]);

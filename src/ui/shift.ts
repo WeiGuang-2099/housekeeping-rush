@@ -4,8 +4,9 @@
  *
  * 1. src/ui 里拿 World 和 State 的只有这个文件和 settlement.ts。班次进行中，界面经 screenProps 只拿到 observe 的结果
  *    （View）、world.params 和正在预览的动作：主界面和四个部件的属性里没有 World 和 State。首页经 homeProps 只拿到 params 和能不能选难度。班次结束以后，结算页经
- *    settlementProps 拿结算数据（settlement.ts 的 settle：你、新手和全知的成绩单）和 params，App 画完结算页以后再经
- *    hindsightProps 拿事后看（settlement.ts 的 hindsight），也拿不到 World 和 State。
+ *    settlementProps 拿结算数据（settlement.ts 的 settle：你、新手和全知的成绩单，判负的班次里你那一边换成判负的原因）
+ *    和 params，App 画完结算页以后再经 hindsightProps 拿事后看（settlement.ts 的 hindsight，判负的班次没有），也拿不到
+ *    World 和 State。
  *    tests/ui-boundary.test.ts 查 src/ui 下别的文件不导入 World、State、settle、settlementProps、hindsight、hindsightProps 这些名字，
  *    tests/ui-screen.property.test.tsx 查只差隐藏信息的两个世界画出的主界面逐字相同。回放（阶段 2）读 World，
  *    到那一项再加。shiftLink 读 world.seed，只给 App（写网址、复制链接、复制挑战、再玩这一局和换一局），不进 screenProps，
@@ -173,7 +174,8 @@ export function screenProps(model: ShiftModel): ScreenData {
 
 /**
  * 班次结束以后结算页能拿到的全部：settle 算出的你、新手和全知的成绩单和 world.params，不给 World、State 和种子。
- * 班次还没结束时抛错（settle 的报错），这时不跑新手和全知。
+ * 判负的班次也照常给（你那一边没有成绩单，换成判负的原因；App 在画的时候调它，不能抛错）。班次还没结束时抛错
+ * （settle 的报错），这时不跑新手和全知。
  */
 export function settlementProps(model: ShiftModel): SettlementData {
   return { settlement: settle(model.world, model.state), params: model.world.params };
@@ -181,7 +183,7 @@ export function settlementProps(model: ShiftModel): SettlementData {
 
 /**
  * 班次结束以后的事后看（settlement.ts 的 hindsight）：要搜二十几次计划，App 画完结算页以后再调，结果交给结算页。
- * 不给 World、State 和种子。班次还没结束时抛错（hindsight 的报错）。
+ * 不给 World、State 和种子。班次还没结束、判负的班次都抛错（hindsight 的报错）：判负的班次 App 不调它。
  */
 export function hindsightProps(model: ShiftModel): Hindsight {
   return hindsight(model.world, model.state);

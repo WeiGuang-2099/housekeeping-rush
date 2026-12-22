@@ -5,6 +5,9 @@
  * 1. 只由 View 和 params 算出（docs/DESIGN.md 的"撤销"）。拿不到 World 和 State，所以预览不会透露玩家还不知道的事，
  *    例如续住房的客人在不在、没开过门的房间有多乱（tests/ui-preview.property.test.ts 查只差隐藏信息的两个世界上预览相同）。
  *    纯函数：选中、换一个、取消都不改动班次的状态。不产出文字，组件按编号从语言包取文案（format.ts）。
+ *    还没发生的事件也看不见，预览按不出意外算（2026-12-19 事件的界面，第 3 条）：路上被叫住加送毛巾、到门口听到淋浴声、
+ *    客人中途回来、报修、做完时弹出要回应的事件、催房，都会让实际的和预览的不一样，预览照旧写确定的钟点，出了意外由
+ *    动作栏的结果句写明。"怎么玩"的须知写着这一条。
  *
  * 2. 合法性用 illegalReasonForView 判，和规则是同一份判定。不合法时只给原因（编号加数据）。
  *
@@ -25,6 +28,8 @@
  *    - 补货、休息、收工还车：走回服务间 walkMinutes 分钟，再花各自的分钟数（params）。补货补满到容量。
  *      休息的开始时刻是到达服务间的时刻。17:00 起收工还车是强制下班。
  *    - 打电话：callMinutes 分钟。等待：选的分钟数。
+ *    - 回应（要回应的事件排在第一个的，View 的 prompts[0]）：选项的分钟数（弹出时带的，引擎的 eventPrompt 给的），
+ *      原地不动；违规、判负照选项的标记，由动作栏写出后果。
  *
  * 4. 哪些控件能点（canPick）。原因是全局的（班次结束、要先回应事件、17:00 以后、14:30 起还没休息）时不能点：
  *    这时只剩一种动作能做（docs/DESIGN.md："17:00 起只剩收工还车能点"）。做完的房间也不能点，它永远做不了。
@@ -40,6 +45,7 @@ import {
   legalActionsForView,
   walkMinutes,
   type Action,
+  type EventOption,
   type IllegalReason,
   type IllegalReasonCode,
   type MessLevel,
@@ -50,6 +56,7 @@ import {
   type RoomView,
   type View,
 } from '../engine';
+import type { PendingPrompt } from './rooms';
 import type { Span } from './timelineModel';
 
 /** 没开过门的房间，脏乱可能是这三档里的任何一档。 */
@@ -136,7 +143,15 @@ export interface FinishPlan {
   readonly forced: boolean;
 }
 
-export type ActionPlan = ServicePlan | RestockPlan | CallPlan | BreakPlan | WaitPlan | FinishPlan;
+/** 回应要回应的第一个事件：哪件事、选哪个选项（分钟数、违不违规、判不判负都在选项上），几点回应完。 */
+export interface RespondPlan {
+  readonly type: 'respond';
+  readonly prompt: PendingPrompt;
+  readonly option: EventOption;
+  readonly end: Minute;
+}
+
+export type ActionPlan = ServicePlan | RestockPlan | CallPlan | BreakPlan | WaitPlan | FinishPlan | RespondPlan;
 
 /** 一个动作的预览：合法时是计划，不合法时是原因。 */
 export type Preview =
@@ -183,9 +198,16 @@ function planOf(view: View, params: Params, action: Action): ActionPlan {
         forced: view.minute >= params.shift.hardStop,
       };
     case 'respond':
-      // 阶段 0 没有事件，回应过不了合法性判定，走不到这里。
-      throw new Error('预览：回应事件要到阶段 2 才有');
+      return respondPlan(view, action.option);
   }
+}
+
+/** 回应的计划。合法性判定已经保证有要回应的事件、第一个里有这个选项；对不上就抛错（View 和判定不一致）。 */
+function respondPlan(view: View, optionId: string): RespondPlan {
+  const [prompt] = view.prompts;
+  const option = prompt?.options.find((candidate) => candidate.id === optionId);
+  if (prompt === undefined || option === undefined) throw new Error(`预览：没有要回应的选项 ${optionId}`);
+  return { type: 'respond', prompt, option, end: view.minute + option.minutes };
 }
 
 function servicePlan(view: View, params: Params, room: RoomView): ServicePlan {
@@ -245,7 +267,7 @@ export function planEnd(plan: ActionPlan): Span {
   return plan.type === 'service' ? plan.finish : { from: plan.end, to: plan.end };
 }
 
-/** 计划要走到哪里：打扫是那间房的门位，补货、休息、还车是服务间，打电话和等待原地不动（null）。 */
+/** 计划要走到哪里：打扫是那间房的门位，补货、休息、还车是服务间，打电话、等待和回应原地不动（null）。 */
 export function planTarget(plan: ActionPlan, view: View, params: Params): Place | null {
   switch (plan.type) {
     case 'service':
@@ -256,6 +278,7 @@ export function planTarget(plan: ActionPlan, view: View, params: Params): Place 
       return params.layout.servicePoint;
     case 'call':
     case 'wait':
+    case 'respond':
       return null;
   }
 }

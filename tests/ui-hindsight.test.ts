@@ -2,9 +2,10 @@
  * 事后看（src/ui/settlement.ts 的 hindsight、hindsightSegments、segmentStarts、sameAction，src/ui/shift.ts 的 hindsightProps）
  * 的单元测试。性质测试见 tests/ui-hindsight.property.test.ts，结算里全知的成绩单、遗憾值和房里多乱见 tests/ui-settlement.test.ts。
  *
- * 1. 切段：一个动作一段，连着的几次等待合成一段（segmentStarts）；段的 at、until、action、outcome 取自日志。
+ * 1. 切段：一个动作一段，连着的几次等待合成一段（segmentStarts）；段的 at、until、action、outcome（日志的结果，整个对象）
+ *    取自日志，没有事件的班次里 prompt 都是 null。回应事件、到了门口没进去、客人回来的几段在 tests/ui-settlement-events.test.tsx。
  * 2. 照全知的计划一步不差地做完：每段亏 0，没有 moments、没有 refusals；每段的 advice 就是你接着做的那一步。
- * 3. 敲门被拒单列：每一次都进 refusals（亏 0 分钟的也列），不进 moments。
+ * 3. 敲门被拒单列：每一次都进 refusals（原因 knockRefused，亏 0 分钟的也列），不进 moments。
  * 4. advice：全知那份计划开头的等待跳过，at 加上这几次等待的分钟数（标准档一次最多等 5 分钟，ODD_PARAMS 4 分钟）；next 是计划里
  *    第一个打扫去的房间，计划里没有打扫（只剩收工还车）为 null。
  * 5. 值怎么算：倒着取最小（先亏后赚，前面那一段只算净亏的分钟数）；和全知的成绩取大（你比全知早时每段都是 0；先赚后亏，
@@ -39,7 +40,6 @@ import {
   HINDSIGHT_MOMENTS,
   sameAction,
   segmentStarts,
-  settle,
   type Advice,
   type Segment,
 } from '../src/ui/settlement';
@@ -63,6 +63,7 @@ import {
   ORACLE_GHOST,
   refusedGame,
   refusedThenWaitGame,
+  scoredSettle,
   statesAlong,
 } from './helpers/settlement';
 import { controlledWorld, departure, stayover } from './helpers/world';
@@ -166,18 +167,24 @@ describe('切段', () => {
     const { world, state } = cleanGame();
     expect(segmentStarts(state.log)).toEqual([0, 1, 22, 23]);
     const segments = hindsightSegments(world, state);
-    expect(segments.map(({ at, until, action, outcome }) => ({ at, until, action, outcome }))).toStrictEqual([
+    expect(segments.map(({ at, until, action, outcome }) => ({ at, until, action, outcome: outcome.type }))).toStrictEqual([
       { at: 0, until: 16, action: act.service(1201), outcome: 'cleaned' },
       { at: 16, until: 119, action: act.wait(5), outcome: 'waited' },
       { at: 119, until: 150, action: act.break(), outcome: 'breakTaken' },
       { at: 150, until: 155, action: act.finish(), outcome: 'finished' },
     ]);
+    // outcome 是这一段第一条日志的结果（整个对象，回应、到了门口没进去、客人回来都要看里面的字段）；没有事件，prompt 是 null。
+    const starts = segmentStarts(state.log);
+    segments.forEach((segment, index) => {
+      expect(segment.outcome).toStrictEqual(state.log[at(starts, index)]?.outcome);
+      expect(segment.prompt).toBeNull();
+    });
   });
 
   it('cutGame：段接着段，最后一段到日志的末尾；做到 17:00 停下的那一段 outcome 是 interrupted', () => {
     const { world, state } = cutGame();
     const segments = hindsightSegments(world, state);
-    expect(segments.map(({ at, until, outcome }) => [at, until, outcome])).toEqual([
+    expect(segments.map(({ at, until, outcome }) => [at, until, outcome.type])).toEqual([
       [0, 2, 'called'],
       [2, 120, 'waited'],
       [120, 150, 'breakTaken'],
@@ -205,7 +212,7 @@ describe('照全知的计划一步不差地做完', () => {
     expect(segments.length).toBeGreaterThan(1);
     expect(lossesOf(segments).every((loss) => loss === 0)).toBe(true);
     expect(hindsight(world, state)).toStrictEqual({ moments: [], refusals: [] });
-    expect(settle(world, state).regret).toBe(0);
+    expect(scoredSettle(world, state).regret).toBe(0);
   });
 
   it.each(worlds)('%s：每段的 advice 就是你接着做的那一步（等待的一段，是等完以后的那个动作和等完的时刻），next 是你接着去做的第一间', (_name, worldOf) => {
@@ -230,15 +237,21 @@ describe('敲门被拒单列', () => {
   it('refusedGame：开工就去敲 1203 被拒，亏 2 分钟，进 refusals，不进 moments；别的段都不亏', () => {
     const { world, state } = refusedGame();
     const segments = hindsightSegments(world, state);
-    expect(at(segments, 0)).toMatchObject({ at: 0, until: 3, action: act.service(1203), outcome: 'knockRefused', loss: 2 });
+    expect(at(segments, 0)).toMatchObject({
+      at: 0,
+      until: 3,
+      action: act.service(1203),
+      outcome: { type: 'knockRefused', room: 1203 },
+      loss: 2,
+    });
     expect(lossesOf(segments)).toEqual([2, 0, 0, 0, 0]);
-    expect(settle(world, state).regret).toBe(2);
-    expect(hindsight(world, state)).toStrictEqual({ moments: [], refusals: [{ at: 0, room: 1203, loss: 2 }] });
+    expect(scoredSettle(world, state).regret).toBe(2);
+    expect(hindsight(world, state)).toStrictEqual({ moments: [], refusals: [{ at: 0, room: 1203, cause: 'knockRefused', loss: 2 }] });
   });
 
   it('beatOracleGame：敲 1208 被拒没亏（全知那时也还在等），亏 0 分钟的敲门被拒也列进 refusals', () => {
     const { world, state } = beatOracleGame();
-    expect(hindsight(world, state)).toStrictEqual({ moments: [], refusals: [{ at: 150, room: 1208, loss: 0 }] });
+    expect(hindsight(world, state)).toStrictEqual({ moments: [], refusals: [{ at: 150, room: 1208, cause: 'knockRefused', loss: 0 }] });
   });
 
   it('refusedThenWaitGame：敲门被拒亏 2 分钟、收工前多等的亏 5 分钟；moments 只有多等的那一段，敲门被拒在 refusals 里', () => {
@@ -248,7 +261,7 @@ describe('敲门被拒单列', () => {
     const { moments, refusals } = hindsight(world, state);
     expect(moments).toStrictEqual([at(segments, 4)]);
     expect(at(moments, 0)).toMatchObject({ at: 152, until: 157, action: act.wait(5), loss: 5 });
-    expect(refusals).toStrictEqual([{ at: 0, room: 1203, loss: 2 }]);
+    expect(refusals).toStrictEqual([{ at: 0, room: 1203, cause: 'knockRefused', loss: 2 }]);
   });
 });
 
@@ -286,14 +299,14 @@ describe('advice：全知那时的打算', () => {
       { start: 150, until: 200, loss: 75, advice: { action: act.finish(), at: 150, next: null } },
       { start: 200, until: 205, loss: 20, advice: { action: act.call(), at: 200, next: 1207 } },
     ]);
-    expect(settle(world, state).regret).toBe(95);
+    expect(scoredSettle(world, state).regret).toBe(95);
   });
 });
 
 describe('值怎么算：倒着取最小，再和全知的成绩取大', () => {
   it('beatOracleGame：你比全知早 4 分钟，每段都亏 0，moments 是空的', () => {
     const { world, state } = beatOracleGame();
-    const result = settle(world, state);
+    const result = scoredSettle(world, state);
     expect(result.regret).toBe(-4);
     expect(result.you.score.equivalentFinish).toBe(239);
     expect(result.oracle.score.equivalentFinish).toBe(243);
@@ -304,7 +317,7 @@ describe('值怎么算：倒着取最小，再和全知的成绩取大', () => {
 
   it('先赚后亏（gainThenLoseGame）：多等的 20 分钟里只有比全知晚的 16 分钟算亏，加起来是遗憾值 16', () => {
     const { world, state } = gainThenLoseGame();
-    expect(settle(world, state).regret).toBe(16);
+    expect(scoredSettle(world, state).regret).toBe(16);
     const segments = hindsightSegments(world, state);
     expect(segments.map(({ at: start, until, loss }) => [start, until, loss])).toEqual([
       [0, 120, 0],
@@ -321,7 +334,7 @@ describe('值怎么算：倒着取最小，再和全知的成绩取大', () => {
 
   it('先亏后赚（loseThenGainGame）：开头多等的那一段只算净亏的 26 分钟（贵宾超时 30，后面敲门换位置赚回 4），后面没有一段是负的', () => {
     const { world, state } = loseThenGainGame();
-    const result = settle(world, state);
+    const result = scoredSettle(world, state);
     expect(result.regret).toBe(26);
     expect(result.you.score.equivalentFinish).toBe(269);
     const segments = hindsightSegments(world, state);
@@ -346,13 +359,13 @@ describe('值怎么算：倒着取最小，再和全知的成绩取大', () => {
     expect(afterKnock).toBe(269);
     expect(hindsight(world, state)).toStrictEqual({
       moments: [at(segments, 0)],
-      refusals: [{ at: 150, room: 1208, loss: 0 }],
+      refusals: [{ at: 150, room: 1208, cause: 'knockRefused', loss: 0 }],
     });
   });
 
   it('每个局面的亏损加起来都是 max(0, 遗憾值)', () => {
     for (const { world, state } of [leadGame(), dndGame(), cutGame(), forcedGame(), refusedGame(), beatOracleGame(), loseThenGainGame()]) {
-      expect(totalLoss(hindsightSegments(world, state))).toBe(Math.max(0, settle(world, state).regret));
+      expect(totalLoss(hindsightSegments(world, state))).toBe(Math.max(0, scoredSettle(world, state).regret));
     }
   });
 });
@@ -368,7 +381,7 @@ describe('挑出来的几段', () => {
       [129, 144, 15],
     ]);
     expect(totalLoss(segments)).toBe(35);
-    expect(settle(world, state).regret).toBe(35);
+    expect(scoredSettle(world, state).regret).toBe(35);
   });
 
   it('idleBetweenRoomsGame：列出亏得最多的 3 段，一样亏 5 分钟的两段里列早的（16），结果按时刻排', () => {
@@ -395,7 +408,7 @@ describe('挑出来的几段', () => {
     ]);
     const [early, late] = moments;
     expect(late?.loss).toBeGreaterThan(early?.loss ?? Number.POSITIVE_INFINITY);
-    expect((early?.loss ?? 0) + (late?.loss ?? 0)).toBe(settle(world, state).regret);
+    expect((early?.loss ?? 0) + (late?.loss ?? 0)).toBe(scoredSettle(world, state).regret);
   });
 });
 

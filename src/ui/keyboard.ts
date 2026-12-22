@@ -10,9 +10,9 @@
  *    时照 View 和 params 算（preview.ts 的 previewAction，和主界面画出来的是同一个）。
  * 3. 听的是冒泡阶段，在 React 之后：React 的事件挂在 #root 上，组件自己的 onKeyDown（平面图上的房间方块）先跑，它拦下的
  *    按键（defaultPrevented）这里不管，只是 Enter 照样记下时刻（第 5 条）。
- * 4. 焦点在每次按键时读（document.activeElement），不在订阅时读：标签名、tabIndex、role 和三个数据属性（data-room、
- *    data-action、data-wait），交给 focusOf 认。焦点在这个动作自己的控件上确认时（claimsKey）拦下默认动作，按钮不再点
- *    一次；别的时候不拦。
+ * 4. 焦点在每次按键时读（document.activeElement），不在订阅时读：标签名、tabIndex、role 和四个数据属性（data-room、
+ *    data-action、data-wait、data-option），交给 focusOf 认。焦点在这个动作自己的控件上确认时（claimsKey）拦下默认动作，
+ *    按钮不再点一次；别的时候不拦。
  * 5. 防连按（shortcuts.ts 开头第 3 条）：每一下不是自动重复的 Enter 都把它的 timeStamp 记进 memory.lastEnter，不管
  *    keyIntent 判了什么，别的处理函数拦下的（平面图的方块自己点了）、带修饰键的也记；这一下的 sinceEnter 是它和上一次记下的
  *    时刻之差，先算再记。memory 由调用的一方持有、每次订阅原样交进来（App 用 useRef）：打开预览的那一下 Enter 正是让 model
@@ -106,5 +106,6 @@ function factsOf(element: FocusElement | null): FocusFacts | null {
     room: element.getAttribute('data-room'),
     action: element.getAttribute('data-action'),
     wait: element.getAttribute('data-wait'),
+    option: element.getAttribute('data-option'),
   };
 }

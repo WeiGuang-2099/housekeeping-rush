@@ -9,7 +9,9 @@
  * 已知信息那一格只露出几点做完（details 的 summary），超了时的贵宾、催房时限也露着（罚了分，要一直看得见）；别的已知信息
  * （多乱、打扫多久，赶上了的时限）和描述收在里面，点开才看得到，颜色淡一档。做完一间，原来那一行有三四行高，手机上更高，任务单越做越长，要往下滚很远才看到
  * 还没做的（2026-12-14 GPT 试玩反馈）。开门那一刻的描述照样写在动作栏的开门看到里，平面图方块的提示文字也照样有。
- * 开过门却没做完的只有被 17:00 截断的那一间，照旧直接写描述，不折。
+ * 做完时的事件（报修了，失物登记了或者没管、记了违规）也露在 summary 里，跟在几点做完后面：报修、失物不另外留在任务单上
+ * （2026-12-19 事件的界面第 3 条），这是它们留下的唯一一笔。
+ * 开过门却没做完的（被 17:00 截断的，客人回来请你稍后再来的）照旧直接写描述，不折。
  * 还不知道摘牌的请勿打扰房（rooms.ts 的 hung 那一组）下面紧跟一行，横跨整张表：摘牌只在几点到几点之间
  * （params.dnd 的 liftFrom、liftTo）。这一组是空的就不写。
  */
@@ -132,8 +134,8 @@ interface FoldedFactsProps {
 }
 
 /**
- * 做完的房间折成一行（见文件开头）：summary 里是几点做完，超了时的贵宾、催房时限在它前面（shownWhenFolded）；
- * 别的已知信息和描述收在 details 里。做完的房间都开过门，多乱一定知道，所以收在里面的至少有一条。
+ * 做完的房间折成一行（见文件开头）：summary 里是几点做完，超了时的贵宾、催房时限在它前面，做完时的事件在它后面
+ * （shownWhenFolded）；别的已知信息和描述收在 details 里。做完的房间都开过门，多乱一定知道，所以收在里面的至少有一条。
  * 不给 open，由浏览器记着开没开：刚做完的那一行头一次折起来，是收着的；以后各行按 view.rooms 的顺序挪动时，
  * key 是房号，还是那个元素，点开的照样开着。
  */
@@ -149,7 +151,18 @@ function FoldedFacts({ facts, description }: FoldedFactsProps) {
   );
 }
 
-/** 折起来以后还露在 summary 里的已知信息：几点做完，超了时的贵宾、催房时限。 */
+/** 折起来以后还露在 summary 里的已知信息：几点做完，超了时的贵宾、催房时限，做完时的事件（报修、失物）。 */
 function shownWhenFolded(fact: RoomFact): boolean {
-  return fact.code === 'done' || ((fact.code === 'vip' || fact.code === 'rush') && fact.overdue);
+  switch (fact.code) {
+    case 'done':
+    case 'maintenance':
+    case 'lostRegistered':
+    case 'lostIgnored':
+      return true;
+    case 'vip':
+    case 'rush':
+      return fact.overdue;
+    default:
+      return false;
+  }
 }

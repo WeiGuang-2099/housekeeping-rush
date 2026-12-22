@@ -10,9 +10,11 @@
  *    里，焦点的控件点了是哪个动作手写在 FOCI 里，不调用 ownAction。claimsKey 在同样的组合上查。
  * 2. 几个具体的情形写明结果：等待按钮点了是上限那一档，预览等 3 分钟时焦点停在它上面按 Enter 不确认；防连按（ENTER_SETTLE
  *    是 400 毫秒，不到的 Enter 在哪里都不确认、不拦，Esc 不受影响）。
- * 3. focusOf：没有焦点元素、body、html、游戏名、主界面的容器是不在控件上；三个数据属性（写得不对的当别的控件，几个都有时
- *    房间优先）；原生的控件（tabIndex 为 -1 也算）、有 role 的、tabIndex 不小于 0 的是别的控件。
- * 4. ownAction、sameAction 和平面图上房间方块的 roomKeyPicks。
+ * 3. focusOf：没有焦点元素、body、html、游戏名、主界面的容器、事件的说明是不在控件上；四个数据属性（写得不对的当别的
+ *    控件，几个都有时房间优先，其次动作栏、等几分钟、事件的选项）；原生的控件（tabIndex 为 -1 也算）、有 role 的、tabIndex
+ *    不小于 0 的是别的控件。
+ * 4. ownAction、sameAction 和平面图上房间方块的 roomKeyPicks。事件的选项按钮在班次里怎么按（Enter 确认选中的选项、Esc
+ *    回到两个选项）在 tests/ui-events.test.tsx。
  *
  * 受控世界见 tests/helpers/world.ts：标准档，等待每次最多 5 分钟；08:30 在服务间，1201 是还没报已退的退房房，1204 是
  * 客人已出门的续住房，没写到的房间是整班不摘牌的请勿打扰房。
@@ -250,12 +252,12 @@ describe('keyIntent：几个具体的情形', () => {
 
 /** 一个元素的几样，没写的取 body 的样子（没有 role 和数据属性，tabIndex 为 -1）。 */
 function facts(tag: string, more: Partial<Omit<FocusFacts, 'tag'>> = {}): FocusFacts {
-  return { tag, tabIndex: -1, role: null, room: null, action: null, wait: null, ...more };
+  return { tag, tabIndex: -1, role: null, room: null, action: null, wait: null, option: null, ...more };
 }
 
 describe('focusOf：焦点所在的元素是什么', () => {
-  it('不在控件上：没有焦点元素、body、html、tabIndex 为 -1 的游戏名、主界面的容器、只能由程序放焦点的 div', () => {
-    for (const element of [null, facts('body'), facts('html'), facts('h1'), facts('main'), facts('div'), facts('section')]) {
+  it('不在控件上：没有焦点元素、body、html、tabIndex 为 -1 的游戏名和事件的说明、主界面的容器、只能由程序放焦点的 div', () => {
+    for (const element of [null, facts('body'), facts('html'), facts('h1'), facts('p'), facts('main'), facts('div'), facts('section')]) {
       expect(focusOf(element), JSON.stringify(element)).toEqual({ kind: 'none' });
     }
   });
@@ -267,10 +269,13 @@ describe('focusOf：焦点所在的元素是什么', () => {
     expect(focusOf(facts('g', { room: '1204' }))).toEqual({ kind: 'room', room: 1204 });
   });
 
-  it('动作栏的五个按钮（data-action）和等几分钟的按钮（data-wait）', () => {
+  it('动作栏的五个按钮（data-action）、等几分钟的按钮（data-wait）和事件的选项按钮（data-option，值原样是选项的编号）', () => {
     for (const type of BUTTONS) expect(focusOf(facts('button', { tabIndex: 0, action: type }))).toEqual({ kind: 'action', type });
     for (const minutes of [1, 2, 3, 4, 5]) {
       expect(focusOf(facts('button', { tabIndex: 0, wait: String(minutes) }))).toEqual({ kind: 'waitOption', minutes });
+    }
+    for (const option of ['register', 'ignore', 'refuse', 'open', 'x 1']) {
+      expect(focusOf(facts('button', { tabIndex: 0, option }))).toEqual({ kind: 'respondOption', option });
     }
   });
 
@@ -284,11 +289,16 @@ describe('focusOf：焦点所在的元素是什么', () => {
     for (const wait of ['', 'x', '03', '-3', '2.5']) {
       expect(focusOf(facts('button', { wait })), wait).toEqual({ kind: 'other' });
     }
+    expect(focusOf(facts('button', { option: '' }))).toEqual({ kind: 'other' });
   });
 
-  it('几个数据属性都有时：房间优先，其次动作栏，最后等几分钟', () => {
-    expect(focusOf(facts('button', { room: '1204', action: 'call', wait: '3' }))).toEqual({ kind: 'room', room: 1204 });
-    expect(focusOf(facts('button', { action: 'call', wait: '3' }))).toEqual({ kind: 'action', type: 'call' });
+  it('几个数据属性都有时：房间优先，其次动作栏，再次等几分钟，最后事件的选项', () => {
+    expect(focusOf(facts('button', { room: '1204', action: 'call', wait: '3', option: 'register' }))).toEqual({
+      kind: 'room',
+      room: 1204,
+    });
+    expect(focusOf(facts('button', { action: 'call', wait: '3', option: 'register' }))).toEqual({ kind: 'action', type: 'call' });
+    expect(focusOf(facts('button', { wait: '3', option: 'register' }))).toEqual({ kind: 'waitOption', minutes: 3 });
   });
 
   it('别的控件：原生的控件（tabIndex 为 -1 的也算）、有 role 的、tabIndex 不小于 0 的', () => {
@@ -304,7 +314,7 @@ describe('focusOf：焦点所在的元素是什么', () => {
 });
 
 describe('ownAction 和 sameAction', () => {
-  it('ownAction：房间是去那里打扫，动作栏的按钮照 buttonAction，等几分钟的按钮是等那几分钟；不在控件上、别的控件为 null', () => {
+  it('ownAction：房间是去那里打扫，动作栏的按钮照 buttonAction，等几分钟的按钮是等那几分钟，选项按钮是回应选那个选项；不在控件上、别的控件为 null', () => {
     expect(ownAction({ kind: 'room', room: 1204 }, VIEW, params)).toEqual(act.service(1204));
     expect(ownAction({ kind: 'action', type: 'restock' }, VIEW, params)).toEqual(act.restock());
     expect(ownAction({ kind: 'action', type: 'call' }, VIEW, params)).toEqual(act.call());
@@ -312,6 +322,7 @@ describe('ownAction 和 sameAction', () => {
     expect(ownAction({ kind: 'action', type: 'wait' }, VIEW, params)).toEqual(act.wait(5));
     expect(ownAction({ kind: 'action', type: 'finish' }, VIEW, params)).toEqual(act.finish());
     expect(ownAction({ kind: 'waitOption', minutes: 2 }, VIEW, params)).toEqual(act.wait(2));
+    expect(ownAction({ kind: 'respondOption', option: 'register' }, VIEW, params)).toEqual(act.respond('register'));
     expect(ownAction({ kind: 'none' }, VIEW, params)).toBeNull();
     expect(ownAction({ kind: 'other' }, VIEW, params)).toBeNull();
   });

@@ -1,20 +1,24 @@
 /**
  * 本机成绩（src/ui/records.ts，关口以后的第 3 批）和这一班在本机成绩里的身份（src/ui/shift.ts 的 recordKey）的单元测试。
  *
- * 1. 常数：键名、格式版本、条数上限、规则的修订号、不进版本标记的参数。
+ * 1. 常数：键名、格式版本（事件进界面时改成 2）、条数上限、规则的修订号（事件进界面时没改，见 docs/specs/2026-12-19-事件的界面.md
+ *    第 7 节）、不进版本标记的参数。
  * 2. 版本标记：fnv1a 和几个公认的值对得上、总是 8 位十六进制；recordVersion 是修订号加哈希；recordParams 去掉 OFF_RECORD
  *    那几项，别的原样；参数的顶层键正好是那几项（加了新的一项要想好进不进版本标记）。recordKey：同一班同一个标记；种子、档
  *    不同就不同；只改幽灵和星级的数值不变，改规则读的数值就变；指纹是不带描述目录重新生成的房间和事件加参数。
- * 3. 读（parseBook）：没有、读不出、不是 JSON、格式不对的都是空的成绩簿；以后的格式是 null；单条记录每一种说不通的样子都丢掉，
- *    多余的键不带，同一班重复的留前面那条，超过上限的丢掉后面的。写（serializeBook）以后读回来不变。
+ * 3. 读（parseBook）：没有、读不出、不是 JSON、格式不对的都是空的成绩簿；以后的格式（3 起）是 null；单条记录每一种说不通的
+ *    样子都丢掉（含判负、违规和没有最好的一次的几种），多余的键不带，同一班重复的留前面那条，超过上限的丢掉后面的。写
+ *    （serializeBook）以后读回来不变。格式 1（事件进界面以前写的）照读成格式 2：每一次都当有成绩、没违规。
  * 4. addPlay：第一次、同一个版本接着记（更好是新的最好、一样留先玩的那次、更差不变）、别的版本当没玩过（stale）、挪到最前面、
- *    超过上限丢最久没玩的、不修改传入的成绩簿。
+ *    超过上限丢最久没玩的、不修改传入的成绩簿。判负、违规的一次照记，不当最好的一次（再早也不当），第一次可以是它们；
+ *    一次有成绩、没违规的都没有时没有最好的一次（几种走法在 tests/ui-settlement-events.test.tsx）。
  * 5. recordPlay：假存储里记下、读回来、接着记；没有存储、读不出、写不进、存储里是以后的格式时 saved 为 false，交回记上
  *    这一次的成绩簿（pending），交回去接着记、第几次照样对，不再写；读的时候抛错就不写（不冲掉存着的），以后的格式原样不动，
  *    不是 JSON 的旧东西换成新的。
  * 6. 首页（homeRecordOf、readHome）：这一班同一个版本的记录；只有旧版本的是 stale；没玩过是最近玩完的那一班；什么都没有、
  *    读不出、以后的格式是 null；给了 pending 就看它。
- * 7. playResultOf：结算数据里你的等效下班时间、比新手早多少、离全知多少。
+ * 7. playResultOf：结算数据里你的等效下班时间、比新手早多少、离全知多少，和违没违规（判负、违规的班次在
+ *    tests/ui-settlement-events.test.tsx）。
  * 8. 钉住：几班的版本标记，和几班固定走法（新手在这几班上的走法，和一班等到 17:00 以后才收工的）用现在的规则重放得到的
  *    等效下班时间。参数或生成一改、规则改得影响到这几班就失败，失败的说明写着该怎么办（生成和参数改了标记自动换，只要
  *    更新钉住的值；规则改了还要把 RULES_REVISION 加一）。
@@ -41,29 +45,38 @@ import {
   recordVersion,
   RULES_REVISION,
   serializeBook,
+  type BestPlay,
   type PlayResult,
   type RecordBook,
   type RecordKey,
+  type ScoredPlay,
   type ShiftRecord,
 } from '../src/ui/records';
-import { settle } from '../src/ui/settlement';
 import { recordKey, startShift, type ShiftModel } from '../src/ui/shift';
 import { brokenStore, memoryStore } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
-import { leadGame } from './helpers/settlement';
+import { leadGame, scoredSettle } from './helpers/settlement';
 
 const KEY: RecordKey = { seed: 'k7m2qx', tier: 'standard', version: '1.0000abcd' };
-const R1: PlayResult = { finish: 480, lead: 0, regret: 50 };
-const R2: PlayResult = { finish: 455, lead: 25, regret: 25 };
-const R3: PlayResult = { finish: 470, lead: 10, regret: 40 };
+const R1: ScoredPlay = { kind: 'scored', finish: 480, lead: 0, regret: 50, violation: false };
+const R2: ScoredPlay = { kind: 'scored', finish: 455, lead: 25, regret: 25, violation: false };
+const R3: ScoredPlay = { kind: 'scored', finish: 470, lead: 10, regret: 40, violation: false };
+/** 记了违规的一次（比 R2 还早，也不当最好的一次）；判负的一次。 */
+const V: ScoredPlay = { kind: 'scored', finish: 440, lead: 40, regret: 10, violation: true };
+const FAILED: PlayResult = { kind: 'failed' };
+
+/** result 这一次当最好的一次（第 play 次）：三个数加第几次；changes 改其中几项（造说不通的记录用）。 */
+function best(result: ScoredPlay, play: number, changes: Partial<BestPlay> = {}): BestPlay {
+  return { finish: result.finish, lead: result.lead, regret: result.regret, play, ...changes };
+}
 
 /** 一条说得通的记录：玩了三次，第一次 R1，最好的第二次 R2，最近一次 R3。 */
 function sample(overrides: Partial<ShiftRecord> = {}): ShiftRecord {
-  return { ...KEY, plays: 3, first: R1, best: { ...R2, play: 2 }, last: R3, ...overrides };
+  return { ...KEY, plays: 3, first: R1, best: best(R2, 2), last: R3, ...overrides };
 }
 
-/** 存着的样子：format 1，shifts 是给的这些（原样写进 JSON）。 */
+/** 存着的样子：format 是现在的格式版本（或者给的），shifts 是给的这些（原样写进 JSON）。 */
 function stored(shifts: readonly unknown[], format: unknown = RECORDS_FORMAT): string {
   return JSON.stringify({ format, shifts });
 }
@@ -74,13 +87,13 @@ function played(book: RecordBook, plays: readonly (readonly [RecordKey, PlayResu
 }
 
 describe('常数', () => {
-  it('键名带项目名；格式版本 1；最多记 200 班；规则的修订号 1；不进版本标记的是新手、全知、手写规则和星级的数值', () => {
+  it('键名带项目名；格式版本 2（事件进界面时从 1 改的）；最多记 200 班；规则的修订号仍是 1；不进版本标记的是新手、全知、手写规则和星级的数值', () => {
     expect(RECORDS_KEY).toBe('housekeeping-rush.records');
-    expect(RECORDS_FORMAT).toBe(1);
+    expect(RECORDS_FORMAT).toBe(2);
     expect(MAX_RECORDS).toBe(200);
     expect(RULES_REVISION).toBe(1);
     expect(OFF_RECORD).toEqual(['novice', 'oracle', 'rulebook', 'stars']);
-    expect(EMPTY_BOOK).toEqual({ format: 1, shifts: [] });
+    expect(EMPTY_BOOK).toEqual({ format: 2, shifts: [] });
   });
 });
 
@@ -226,17 +239,34 @@ describe('parseBook：读', () => {
   });
 
   it('格式版本比现在的新（以后的版本写的）：null，就当没有', () => {
-    expect(parseBook(stored([sample()], 2))).toBeNull();
+    expect(parseBook(stored([sample()], 3))).toBeNull();
     expect(parseBook(stored([], 7))).toBeNull();
   });
 
   it('说得通的记录照读；读出来的是新建的对象，多余的键不带', () => {
     const record = sample();
-    expect(parseBook(stored([record]))).toEqual({ format: 1, shifts: [record] });
-    const noisy = { ...record, extra: 1, first: { ...R1, extra: 2 }, best: { ...R2, play: 2, extra: 3 } };
-    const book = parseBook(JSON.stringify({ format: 1, shifts: [noisy], extra: true }));
-    expect(book).toEqual({ format: 1, shifts: [record] });
-    expect(JSON.stringify(book)).toBe(JSON.stringify({ format: 1, shifts: [record] }));
+    expect(parseBook(stored([record]))).toEqual({ format: 2, shifts: [record] });
+    const noisy = { ...record, extra: 1, first: { ...R1, extra: 2 }, best: { ...best(R2, 2), extra: 3 } };
+    const book = parseBook(JSON.stringify({ format: 2, shifts: [noisy], extra: true }));
+    expect(book).toEqual({ format: 2, shifts: [record] });
+    expect(JSON.stringify(book)).toBe(JSON.stringify({ format: 2, shifts: [record] }));
+  });
+
+  it('判负、违规、没有最好的一次：说得通的几种照读', () => {
+    const records: readonly ShiftRecord[] = [
+      // 只玩完一次，判负了：没有最好的一次。
+      sample({ seed: 'a', plays: 1, first: FAILED, best: null, last: FAILED }),
+      // 只玩完一次，记了违规：也没有最好的一次。
+      sample({ seed: 'b', plays: 1, first: V, best: null, last: V }),
+      // 第一次违规、最好的是第二次、最近一次判负。
+      sample({ seed: 'c', first: V, best: best(R2, 2), last: FAILED }),
+      // 第一次判负、最好的是最近一次。
+      sample({ seed: 'd', plays: 2, first: FAILED, best: best(R3, 2), last: R3 }),
+      // 三次都不算：第一次判负，最近一次违规，没有最好的一次。
+      sample({ seed: 'e', first: FAILED, best: null, last: V }),
+    ];
+    for (const record of records) expect(isShiftRecord(record), record.seed).toBe(true);
+    expect(parseBook(stored(records))).toEqual({ format: 2, shifts: records });
   });
 
   it('每一种说不通的记录都丢掉，别的照留', () => {
@@ -253,45 +283,57 @@ describe('parseBook：读', () => {
       ['档是原型上的名字', { ...sample(), tier: 'toString' }],
       ['版本标记是空的', sample({ version: '' })],
       ['版本标记不是字符串', { ...sample(), version: 1 }],
-      ['plays 是 0', sample({ plays: 0, best: { ...R1, play: 1 }, first: R1, last: R1 })],
+      ['plays 是 0', sample({ plays: 0, best: best(R1, 1), first: R1, last: R1 })],
       ['plays 是小数', { ...sample(), plays: 2.5 }],
       ['plays 是字符串', { ...sample(), plays: '3' }],
       ['没有 first', { ...sample(), first: undefined }],
       ['finish 是小数', sample({ first: { ...R1, finish: 480.5 } })],
       ['lead 是字符串', { ...sample(), last: { ...R3, lead: '10' } }],
       ['regret 太大', sample({ last: { ...R3, regret: 2 ** 60 } })],
-      ['best 没有 play', { ...sample(), best: R2 }],
-      ['best.play 是 0', sample({ best: { ...R2, play: 0 } })],
-      ['best.play 比 plays 大', sample({ best: { ...R2, play: 4 } })],
+      ['best 没有 play', { ...sample(), best: { finish: R2.finish, lead: R2.lead, regret: R2.regret } }],
+      ['best 是 undefined（格式 2 里没有最好的一次要写 null）', { ...sample(), best: undefined }],
+      ['一次成绩的 kind 不认识', { ...sample(), first: { ...R1, kind: 'won' } }],
+      ['一次成绩没有 kind', { ...sample(), last: { finish: R3.finish, lead: R3.lead, regret: R3.regret, violation: false } }],
+      ['violation 不是布尔值', { ...sample(), last: { ...R3, violation: 'no' } }],
+      ['没有 violation', { ...sample(), first: { kind: 'scored', finish: R1.finish, lead: R1.lead, regret: R1.regret } }],
+      ['最好的一次是违规的那一次（第 1 次）', sample({ plays: 1, first: V, best: best(V, 1), last: V })],
+      ['最好的一次是违规的最近一次', sample({ best: best(V, 3), last: V })],
+      ['最好的一次是判负的第一次', sample({ first: FAILED, best: best(R1, 1) })],
+      ['没有最好的一次，第一次却能当', sample({ best: null, last: FAILED })],
+      ['没有最好的一次，最近一次却能当', sample({ first: FAILED, best: null })],
+      ['只玩完一次，第一次判负、最近一次有成绩', sample({ plays: 1, first: FAILED, best: null, last: R1 })],
+      ['只玩完一次，违没违规不一样', sample({ plays: 1, first: { ...R2, violation: true }, best: best(R2, 1), last: R2 })],
+      ['best.play 是 0', sample({ best: best(R2, 0) })],
+      ['best.play 比 plays 大', sample({ best: best(R2, 4) })],
       // 下面每一种只违反一条（别的几条都满足），哪一条漏查都抓得到。
-      ['best 比第一次晚（不比最近一次晚）', sample({ first: R3, best: { ...R2, finish: 475, play: 2 }, last: R1 })],
-      ['best 比最近一次晚（不比第一次晚）', sample({ best: { ...R2, finish: 471, play: 2 } })],
-      ['best 是第 1 次却和第一次不同', sample({ best: { ...R2, play: 1 } })],
-      ['best 是第 1 次，只有 finish 和第一次不同', sample({ first: R3, best: { ...R3, finish: 469, play: 1 }, last: R1 })],
-      ['best 是第 1 次，只有 lead 和第一次不同', sample({ first: R2, best: { ...R2, lead: 26, play: 1 }, last: R3 })],
-      ['best 是第 1 次，只有 regret 和第一次不同', sample({ first: R2, best: { ...R2, regret: 26, play: 1 }, last: R3 })],
-      ['best 是最近一次却和最近一次不同', sample({ best: { ...R2, play: 3 } })],
-      ['best 是最近一次，只有 regret 和最近一次不同', sample({ last: { ...R2, regret: 26 }, best: { ...R2, play: 3 } })],
-      ['只玩完一次，第一次和最近一次不同', sample({ plays: 1, best: { ...R2, play: 1 }, first: R2, last: R3 })],
+      ['best 比第一次晚（不比最近一次晚）', sample({ first: R3, best: best(R2, 2, { finish: 475 }), last: R1 })],
+      ['best 比最近一次晚（不比第一次晚）', sample({ best: best(R2, 2, { finish: 471 }) })],
+      ['best 是第 1 次却和第一次不同', sample({ best: best(R2, 1) })],
+      ['best 是第 1 次，只有 finish 和第一次不同', sample({ first: R3, best: best(R3, 1, { finish: 469 }), last: R1 })],
+      ['best 是第 1 次，只有 lead 和第一次不同', sample({ first: R2, best: best(R2, 1, { lead: 26 }), last: R3 })],
+      ['best 是第 1 次，只有 regret 和第一次不同', sample({ first: R2, best: best(R2, 1, { regret: 26 }), last: R3 })],
+      ['best 是最近一次却和最近一次不同', sample({ best: best(R2, 3) })],
+      ['best 是最近一次，只有 regret 和最近一次不同', sample({ last: { ...R2, regret: 26 }, best: best(R2, 3) })],
+      ['只玩完一次，第一次和最近一次不同', sample({ plays: 1, best: best(R2, 1), first: R2, last: R3 })],
     ];
     for (const [label, entry] of bad) {
-      expect(parseBook(stored([entry, good])), label).toEqual({ format: 1, shifts: [good] });
+      expect(parseBook(stored([entry, good])), label).toEqual({ format: 2, shifts: [good] });
     }
   });
 
   it('只玩完一次、三份成绩相同：说得通；best 是第 1 次又是最近一次时两边都要相同', () => {
-    const once = sample({ plays: 1, first: R2, best: { ...R2, play: 1 }, last: R2 });
+    const once = sample({ plays: 1, first: R2, best: best(R2, 1), last: R2 });
     expect(isShiftRecord(once)).toBe(true);
     // 直接调 isShiftRecord（不经 parseBook 的整数检查）：best 是第 0 次也不行，不然只玩完一次时第一次和最近一次可以不同。
-    expect(isShiftRecord(sample({ plays: 1, first: R2, best: { ...R2, play: 0 }, last: R3 }))).toBe(false);
+    expect(isShiftRecord(sample({ plays: 1, first: R2, best: best(R2, 0), last: R3 }))).toBe(false);
     expect(parseBook(stored([once]))?.shifts).toEqual([once]);
-    expect(isShiftRecord(sample({ plays: 2, first: R2, best: { ...R2, play: 1 }, last: R1 }))).toBe(true);
-    expect(isShiftRecord(sample({ plays: 2, first: R1, best: { ...R2, play: 2 }, last: R2 }))).toBe(true);
+    expect(isShiftRecord(sample({ plays: 2, first: R2, best: best(R2, 1), last: R1 }))).toBe(true);
+    expect(isShiftRecord(sample({ plays: 2, first: R1, best: best(R2, 2), last: R2 }))).toBe(true);
   });
 
   it('同一班（种子和档都相同）重复的只留前面那条，不管版本；种子相同档不同的是两班', () => {
     const first = sample({ version: '1.aaaaaaaa' });
-    const again = sample({ version: '1.bbbbbbbb', plays: 1, first: R3, best: { ...R3, play: 1 }, last: R3 });
+    const again = sample({ version: '1.bbbbbbbb', plays: 1, first: R3, best: best(R3, 1), last: R3 });
     const tight = sample({ tier: 'tight' });
     expect(parseBook(stored([first, again, tight]))?.shifts).toEqual([first, tight]);
   });
@@ -303,15 +345,58 @@ describe('parseBook：读', () => {
     expect(book?.shifts.at(-1)?.seed).toBe(`s${MAX_RECORDS - 1}`);
   });
 
-  it('serializeBook 写出去再读回来不变', () => {
+  it('serializeBook 写出去再读回来不变（含判负、违规和没有最好的一次）', () => {
     const book = played(EMPTY_BOOK, [
       [KEY, R1],
       [{ ...KEY, seed: 'other' }, R2],
       [KEY, R2],
       [KEY, R3],
+      [{ ...KEY, seed: 'failed' }, FAILED],
+      [{ ...KEY, seed: 'violation' }, V],
+      [{ ...KEY, seed: 'violation' }, FAILED],
     ]);
     expect(parseBook(serializeBook(book))).toEqual(book);
     expect(serializeBook(book)).toBe(JSON.stringify(book));
+    expect(findRecord(book, { ...KEY, seed: 'violation' })?.best).toBeNull();
+  });
+});
+
+describe('parseBook：格式 1（事件进界面以前写的）', () => {
+  /** 格式 1 存的一次成绩：只有三个数。 */
+  const v1 = (result: ScoredPlay): { finish: number; lead: number; regret: number } => ({
+    finish: result.finish,
+    lead: result.lead,
+    regret: result.regret,
+  });
+  const old = { ...KEY, plays: 3, first: v1(R1), best: best(R2, 2), last: v1(R3) };
+
+  it('照读：每一次都当有成绩、没违规（那时没有事件），读出来是格式 2', () => {
+    expect(parseBook(stored([old], 1))).toEqual({ format: 2, shifts: [sample()] });
+    // 多余的键（格式 2 才有的 kind、violation 也算）不读：格式 1 里不会有，有了也当没有。
+    const noisy = { ...old, first: { ...v1(R1), kind: 'failed', violation: true } };
+    expect(parseBook(stored([noisy], 1))).toEqual({ format: 2, shifts: [sample()] });
+  });
+
+  it('格式 1 里说不通的照样丢掉：一次成绩只写判负、没有最好的一次（null）、少一个数、最好的一次比第一次晚', () => {
+    const good = { ...old, seed: 'good' };
+    const bad: readonly (readonly [string, unknown])[] = [
+      ['一次成绩只写判负', { ...old, last: { kind: 'failed' } }],
+      ['最好的一次是 null', { ...old, best: null }],
+      ['少了 regret', { ...old, first: { finish: R1.finish, lead: R1.lead } }],
+      ['最好的一次比第一次晚', { ...old, best: best(R2, 2, { finish: 481 }) }],
+    ];
+    for (const [label, entry] of bad) {
+      expect(parseBook(stored([entry, good], 1)), label).toEqual({ format: 2, shifts: [sample({ seed: 'good' })] });
+    }
+  });
+
+  it('读出来接着记，写回去是格式 2；recordPlay 在存着格式 1 的存储上照常记、写成格式 2', () => {
+    const store = memoryStore({ [RECORDS_KEY]: stored([old], 1) });
+    const play = recordPlay(store, KEY, V);
+    expect(play.outcome).toEqual({ play: 4, result: V, first: R1, previousBest: best(R2, 2), stale: false, saved: true });
+    const raw = store.items.get(RECORDS_KEY) ?? '';
+    expect(JSON.parse(raw)).toMatchObject({ format: 2 });
+    expect(parseBook(raw)?.shifts).toEqual([sample({ plays: 4, last: V })]);
   });
 });
 
@@ -319,15 +404,15 @@ describe('addPlay：玩完一次', () => {
   it('第一次：第 1 次，第一次就是这一次，以前没有最好的；记录排在最前面，三份成绩都是这一次', () => {
     const { book, outcome } = addPlay(EMPTY_BOOK, KEY, R1);
     expect(outcome).toEqual({ play: 1, result: R1, first: R1, previousBest: null, stale: false });
-    expect(book).toEqual({ format: 1, shifts: [{ ...KEY, plays: 1, first: R1, best: { ...R1, play: 1 }, last: R1 }] });
+    expect(book).toEqual({ format: 2, shifts: [{ ...KEY, plays: 1, first: R1, best: best(R1, 1), last: R1 }] });
     expect(book.shifts.every(isShiftRecord)).toBe(true);
   });
 
   it('同一个版本接着记：更早是新的最好（记下第几次），第一次不变，最近一次换成这一次', () => {
     const once = addPlay(EMPTY_BOOK, KEY, R1).book;
     const { book, outcome } = addPlay(once, KEY, R2);
-    expect(outcome).toEqual({ play: 2, result: R2, first: R1, previousBest: { ...R1, play: 1 }, stale: false });
-    expect(findRecord(book, KEY)).toEqual({ ...KEY, plays: 2, first: R1, best: { ...R2, play: 2 }, last: R2 });
+    expect(outcome).toEqual({ play: 2, result: R2, first: R1, previousBest: best(R1, 1), stale: false });
+    expect(findRecord(book, KEY)).toEqual({ ...KEY, plays: 2, first: R1, best: best(R2, 2), last: R2 });
   });
 
   it('更晚：最好的一次不变；一样早：留先玩的那一次', () => {
@@ -336,11 +421,11 @@ describe('addPlay：玩完一次', () => {
       [KEY, R2],
     ]);
     const worse = addPlay(twice, KEY, R3);
-    expect(worse.outcome.previousBest).toEqual({ ...R2, play: 2 });
-    expect(findRecord(worse.book, KEY)).toEqual({ ...KEY, plays: 3, first: R1, best: { ...R2, play: 2 }, last: R3 });
-    const tie: PlayResult = { finish: R2.finish, lead: R2.lead + 1, regret: R2.regret - 1 };
+    expect(worse.outcome.previousBest).toEqual(best(R2, 2));
+    expect(findRecord(worse.book, KEY)).toEqual({ ...KEY, plays: 3, first: R1, best: best(R2, 2), last: R3 });
+    const tie: ScoredPlay = { ...R2, lead: R2.lead + 1, regret: R2.regret - 1 };
     const even = addPlay(twice, KEY, tie);
-    expect(findRecord(even.book, KEY)).toEqual({ ...KEY, plays: 3, first: R1, best: { ...R2, play: 2 }, last: tie });
+    expect(findRecord(even.book, KEY)).toEqual({ ...KEY, plays: 3, first: R1, best: best(R2, 2), last: tie });
   });
 
   it('别的版本的记录：当没玩过（stale），这一次是第 1 次，替换掉旧的那一条', () => {
@@ -350,7 +435,7 @@ describe('addPlay：玩完一次', () => {
     ]);
     const { book, outcome } = addPlay(old, KEY, R3);
     expect(outcome).toEqual({ play: 1, result: R3, first: R3, previousBest: null, stale: true });
-    expect(book.shifts).toEqual([{ ...KEY, plays: 1, first: R3, best: { ...R3, play: 1 }, last: R3 }]);
+    expect(book.shifts).toEqual([{ ...KEY, plays: 1, first: R3, best: best(R3, 1), last: R3 }]);
   });
 
   it('玩完的这一班挪到最前面，别的班照原来的顺序；种子相同、档不同的是另一班', () => {
@@ -372,7 +457,7 @@ describe('addPlay：玩完一次', () => {
 
   it('超过 MAX_RECORDS 条：丢掉最久没玩的；再玩已经记着的一班不丢', () => {
     const full: RecordBook = {
-      format: 1,
+      format: 2,
       shifts: Array.from({ length: MAX_RECORDS }, (_, index) => ({ ...sample(), seed: `s${index}` })),
     };
     const added = addPlay(full, { ...KEY, seed: 'new' }, R1).book;
@@ -402,7 +487,7 @@ describe('recordPlay：班次结束时记一次', () => {
       pending: null,
     });
     expect(recordPlay(store, KEY, R2)).toEqual({
-      outcome: { play: 2, result: R2, first: R1, previousBest: { ...R1, play: 1 }, stale: false, saved: true },
+      outcome: { play: 2, result: R2, first: R1, previousBest: best(R1, 1), stale: false, saved: true },
       pending: null,
     });
     const raw = store.items.get(RECORDS_KEY) ?? null;
@@ -458,7 +543,7 @@ describe('recordPlay：班次结束时记一次', () => {
     expect(second.outcome).toMatchObject({ play: 2, saved: false });
     expect(second.pending).toEqual(played(EMPTY_BOOK, [[KEY, R1], [KEY, R2]]));
     const third = recordPlay(full, KEY, R3, second.pending);
-    expect(third.outcome).toEqual({ play: 3, result: R3, first: R1, previousBest: { ...R2, play: 2 }, stale: false, saved: false });
+    expect(third.outcome).toEqual({ play: 3, result: R3, first: R1, previousBest: best(R2, 2), stale: false, saved: false });
     expect(writes).toHaveLength(1);
   });
 
@@ -475,13 +560,13 @@ describe('recordPlay：班次结束时记一次', () => {
     };
     const pending = played(EMPTY_BOOK, [[KEY, R1]]);
     const play = recordPlay(watched, KEY, R2, pending);
-    expect(play.outcome).toEqual({ play: 2, result: R2, first: R1, previousBest: { ...R1, play: 1 }, stale: false, saved: false });
+    expect(play.outcome).toEqual({ play: 2, result: R2, first: R1, previousBest: best(R1, 1), stale: false, saved: false });
     expect(play.pending).toEqual(played(pending, [[KEY, R2]]));
     expect(touched).toEqual([]);
   });
 
   it('存储里是以后的格式：照空的成绩簿算这一次，不写，原样不动', () => {
-    const future = stored([sample()], 2);
+    const future = stored([sample()], 3);
     const store = memoryStore({ [RECORDS_KEY]: future });
     const play = recordPlay(store, KEY, R1);
     expect(play.outcome).toMatchObject({ play: 1, saved: false });
@@ -508,7 +593,7 @@ describe('首页的上次成绩', () => {
       [KEY, R2],
       [{ ...KEY, seed: 'later' }, R3],
     ]);
-    expect(homeRecordOf(book, KEY)).toEqual({ kind: 'shift', plays: 2, first: R1, best: { ...R2, play: 2 } });
+    expect(homeRecordOf(book, KEY)).toEqual({ kind: 'shift', plays: 2, first: R1, best: best(R2, 2) });
   });
 
   it('这一班只有别的版本的记录：stale，不写那时的成绩，也不拿别的班当上次（不管旧的那一条排在哪）', () => {
@@ -539,32 +624,34 @@ describe('首页的上次成绩', () => {
     expect(readHome(store, KEY)).toBeNull();
     recordPlay(store, KEY, R1);
     const raw = store.items.get(RECORDS_KEY);
-    expect(readHome(store, KEY)).toEqual({ kind: 'shift', plays: 1, first: R1, best: { ...R1, play: 1 } });
+    expect(readHome(store, KEY)).toEqual({ kind: 'shift', plays: 1, first: R1, best: best(R1, 1) });
     expect(store.items.get(RECORDS_KEY)).toBe(raw);
     expect(readHome(null, KEY)).toBeNull();
     expect(readHome(brokenStore, KEY)).toBeNull();
-    expect(readHome(memoryStore({ [RECORDS_KEY]: stored([sample()], 2) }), KEY)).toBeNull();
+    expect(readHome(memoryStore({ [RECORDS_KEY]: stored([sample()], 3) }), KEY)).toBeNull();
   });
 
   it('readHome：给了 pending（这次打开页面里没存进去的）就看它，不看存储', () => {
     const pending = played(EMPTY_BOOK, [[KEY, R1]]);
     const store = memoryStore({ [RECORDS_KEY]: serializeBook(played(EMPTY_BOOK, [[{ ...KEY, seed: 'other' }, R2]])) });
-    expect(readHome(store, KEY, pending)).toEqual({ kind: 'shift', plays: 1, first: R1, best: { ...R1, play: 1 } });
-    expect(readHome(brokenStore, KEY, pending)).toEqual({ kind: 'shift', plays: 1, first: R1, best: { ...R1, play: 1 } });
+    expect(readHome(store, KEY, pending)).toEqual({ kind: 'shift', plays: 1, first: R1, best: best(R1, 1) });
+    expect(readHome(brokenStore, KEY, pending)).toEqual({ kind: 'shift', plays: 1, first: R1, best: best(R1, 1) });
     expect(readHome(null, { ...KEY, seed: 'never' }, pending)).toEqual({ kind: 'last', tier: KEY.tier, last: R1 });
   });
 });
 
 describe('playResultOf', () => {
-  it('你的等效下班时间、比新手早多少（lead）、离全知多少（regret），就是结算数据里的', () => {
+  it('你的等效下班时间、比新手早多少（lead）、离全知多少（regret）、违没违规，就是结算数据里的', () => {
     const game = leadGame();
-    const settlement = settle(game.world, game.state);
-    expect(playResultOf(settlement)).toEqual({
+    const settlement = scoredSettle(game.world, game.state);
+    expect(playResultOf(settlement)).toStrictEqual({
+      kind: 'scored',
       finish: settlement.you.score.equivalentFinish,
       lead: settlement.lead,
       regret: settlement.regret,
+      violation: false,
     });
-    expect(playResultOf(settlement).finish).toBe(score(game.world, game.state).equivalentFinish);
+    expect(playResultOf(settlement)).toMatchObject({ finish: score(game.world, game.state).equivalentFinish });
   });
 });
 

@@ -1,33 +1,38 @@
 /**
  * 本机成绩（docs/DESIGN.md 技术架构的"本机成绩"，关口以后的第 3 批，2026-12-14）：每一班（种子加难度档）玩完了几次、
  * 第一次、最好的一次和最近一次的成绩，存在浏览器的本机存储里。结算页的"你的记录"和首页的上次成绩都从这里来。
+ * 事件进界面时（阶段 2 事件一项的第三步，docs/specs/2026-12-19-事件的界面.md 第 7 节）加了违规和判负，存的格式改成 2。
  *
  * 1. 一条记录（ShiftRecord）：种子、难度档、版本标记，玩完了几次（plays，至少 1），第一次（first，算数的那一次）、
- *    最好的一次（best，连同是第几次）和最近一次（last）的成绩。一次成绩（PlayResult）是三个数：等效下班时间、比新手早
- *    多少分钟（lead，新手减你）、离全知多少分钟（regret，你减全知），后两个是那时结算页上的数（playResultOf）。
- *    只记玩完（还完车）的班次。
- * 2. 成绩簿（RecordBook）：格式版本 RECORDS_FORMAT 和各班的记录，最近玩完的在最前面，最多 MAX_RECORDS 条，再多就去掉
+ *    最好的一次（best，连同是第几次）和最近一次（last）的成绩。一次成绩（PlayResult）要么有成绩（ScoredPlay）：三个数
+ *    （等效下班时间、比新手早多少分钟 lead 即新手减你、离全知多少分钟 regret 即你减全知，后两个是那时结算页上的数），
+ *    加上这一次记没记违规；要么判负（FailedPlay），没有那三个数（playResultOf）。只记玩完（还完车或者判负）的班次。
+ * 2. 违规和判负（docs/DESIGN.md 技术架构的"本机成绩"，2026-12-15 定）：违规的一次照常记，标上违规；判负的一次记成判负，
+ *    算玩过（第一次就判负，这一班的第一次就是判负）。最好的一次只在有成绩、没违规的里挑（countsForBest），算上练习；
+ *    一次都没有时没有最好的一次（best 为 null）。
+ * 3. 成绩簿（RecordBook）：格式版本 RECORDS_FORMAT 和各班的记录，最近玩完的在最前面，最多 MAX_RECORDS 条，再多就去掉
  *    最久没玩的（排在最后的）。一班只有一条：种子和档都相同的就是同一班，不管版本。
- * 3. 版本标记（recordVersion）：规则的修订号 RULES_REVISION，加上这一班世界的指纹（fingerprint：32 位 FNV-1a 哈希，
+ * 4. 版本标记（recordVersion）：规则的修订号 RULES_REVISION，加上这一班世界的指纹（fingerprint：32 位 FNV-1a 哈希，
  *    写成 8 位十六进制）。指纹的原文由 shift.ts 的 recordKey 拼（它持有 World）：不带描述目录生成的世界，加上去掉
  *    OFF_RECORD 那几项以后的参数（recordParams）。所以生成和参数改了，标记自动跟着换；描述目录、新手、全知和手写规则的数值、星级的
  *    界线改了不换（规则不读它们，你的成绩不受影响）。规则（引擎里决定动作合不合法、花多少分钟、怎么计分的代码：rules.ts、
  *    score.ts、layout.ts 的步行这些）改了、同样的走法得到不同的成绩时，要手动把 RULES_REVISION 加一：
  *    tests/ui-records.test.ts 钉住了几班固定走法的成绩，规则改得影响到它们时失败提醒，影响不到的规则改动要自己记得加一。
  *    标记不同的记录不拿来比：当这一班没玩过，下一次玩完替换掉它（PlayOutcome 的 stale）。
- * 4. 练习：同一班（同一个版本）第一次玩完的成绩算数，之后的都算练习（PlayOutcome 的 play 大于 1）。结算页一画出来就有
- *    全知的成绩和事后看，看过它们再玩，就和每日班次"只有首次成绩算数"一个口径。最好的一次算上练习。
- * 5. 存法：本机存储的 RECORDS_KEY 下，JSON（serializeBook）。读（parseBook）：没有、不是 JSON、格式不对的都当空的
+ * 5. 练习：同一班（同一个版本）第一次玩完的成绩算数（判负、违规的也是这一班的第一次），之后的都算练习（PlayOutcome 的 play
+ *    大于 1）。结算页一画出来就有全知的成绩和事后看，看过它们再玩，就和每日班次"只有首次成绩算数"一个口径。
+ * 6. 存法：本机存储的 RECORDS_KEY 下，JSON（serializeBook）。读（parseBook）：没有、不是 JSON、格式不对的都当空的
  *    成绩簿（下次写时换成新的）；格式版本比 RECORDS_FORMAT 新的（以后的版本写的）给 null：就当没有，也不写，免得把新的
- *    冲掉。单条记录不对（isShiftRecord）的丢掉，同一班重复的只留前面那条，超过 MAX_RECORDS 的丢掉后面的。读出来的记录
+ *    冲掉。格式 1（事件进界面以前写的）照读：那时没有事件，每一次都当有成绩、没违规，读出来就是格式 2，下次写时换成新的。
+ *    单条记录不对（isShiftRecord）的丢掉，同一班重复的只留前面那条，超过 MAX_RECORDS 的丢掉后面的。读出来的记录
  *    都是新建的对象，多余的键不带。存储本身读不出（没有存储、读的时候抛错）也不写：读不出不等于没有，写了会把读不出的那些
  *    冲掉。
- * 6. 什么时候读写：班次结束时 App 调 recordPlay（读出以前的成绩簿，addPlay 算出这一次是第几次、比最好的一次早晚多少，
+ * 7. 什么时候读写：班次结束时 App 调 recordPlay（读出以前的成绩簿，addPlay 算出这一次是第几次、比最好的一次早晚多少，
  *    再写回）。没存进去（读不出、以后的格式、写不进）照样返回这一次的结果，saved 为 false，另给记上这一次以后的成绩簿
  *    （Recorded 的 pending）：App 留在内存里，这次打开页面以后再玩完都在它上面接着记、不再写存储，第几次、练习和首页的
  *    上次成绩在这次打开页面里照样对。首页画的时候调 readHome（有 pending 就看它，没有就读存储）：这一班有同一个版本的
  *    记录就给它，只有旧版本的就说旧版本的不拿来比，没玩过就给最近玩完的那一班。
- * 7. 纯函数：不碰浏览器的全局对象，不读系统时间，没有随机数；存储由调用方传进来（main.tsx 给 App 的是 browserStore()，
+ * 8. 纯函数：不碰浏览器的全局对象，不读系统时间，没有随机数；存储由调用方传进来（main.tsx 给 App 的是 browserStore()，
  *    测试传假的），读写经 storage.ts 的 tryReadItem、writeItem，都不抛错。不修改传入的参数。这里的常数（键名、格式版本、
  *    条数上限、修订号、哈希的常数）是界面的常数，不是玩法数值，不放进 params.ts。
  */
@@ -39,30 +44,47 @@ import { tryReadItem, writeItem, type KeyValueStore } from './storage';
 
 /** 本机成绩存在这个键下。GitHub Pages 上同一个账号的项目共用一个源，所以键带项目名（同 language.ts 的 LANGUAGE_KEY）。 */
 export const RECORDS_KEY = 'housekeeping-rush.records';
-/** 存储格式的版本。改了存法（不是规则）时加一；parseBook 把别的旧格式当空的，到时候要转换就加在那里。 */
-export const RECORDS_FORMAT = 1;
+/**
+ * 存储格式的版本。改了存法（不是规则）时加一，parseBook 要能读的旧格式转换加在那里。2 是事件进界面时加的（一次成绩分有
+ * 成绩和判负，有成绩的标上违不违规，最好的一次可能没有）；1 照读（文件开头第 6 条）。
+ */
+export const RECORDS_FORMAT = 2;
 /** 最多记几班。一条一两百字节，两百条也只有几十 KB。 */
 export const MAX_RECORDS = 200;
-/** 规则的修订号，版本标记的前一半（文件开头第 3 条）。规则改了、同样的走法得到不同的成绩时加一。 */
+/** 规则的修订号，版本标记的前一半（文件开头第 4 条）。规则改了、同样的走法得到不同的成绩时加一。 */
 export const RULES_REVISION = 1;
 /**
  * 不进版本标记的参数：只给新手、全知、手写规则（老手推演用的基础策略）和星级用，规则和计分不读，改了不影响你的成绩
- * （文件开头第 3 条）。
+ * （文件开头第 4 条）。
  */
 export const OFF_RECORD = ['novice', 'oracle', 'rulebook', 'stars'] as const satisfies readonly (keyof Params)[];
 
-/** 一次玩完的成绩（文件开头第 1 条）。 */
-export interface PlayResult {
+/** 有成绩的一次（文件开头第 1 条）。 */
+export interface ScoredPlay {
+  readonly kind: 'scored';
   /** 等效下班时间。 */
   readonly finish: Minute;
   /** 比新手早多少分钟：新手的等效下班时间减你的，负数是晚。 */
   readonly lead: Minute;
   /** 离全知多少分钟：你的等效下班时间减全知的，负数是比全知还早。 */
   readonly regret: Minute;
+  /** 这一次记了违规：照常记，不参加最好的一次（文件开头第 2 条）。 */
+  readonly violation: boolean;
 }
 
-/** 最好的一次：成绩，加上是这一班的第几次。 */
-export interface BestPlay extends PlayResult {
+/** 判负的一次：没有成绩（文件开头第 1 条）。 */
+export interface FailedPlay {
+  readonly kind: 'failed';
+}
+
+/** 一次玩完的成绩：有成绩，或者判负。 */
+export type PlayResult = ScoredPlay | FailedPlay;
+
+/** 最好的一次：有成绩、没违规的一次的三个数，加上是这一班的第几次。 */
+export interface BestPlay {
+  readonly finish: Minute;
+  readonly lead: Minute;
+  readonly regret: Minute;
   readonly play: number;
 }
 
@@ -77,15 +99,18 @@ export interface RecordKey {
 export interface ShiftRecord extends RecordKey {
   /** 玩完了几次，至少 1。 */
   readonly plays: number;
-  /** 第一次，算数的那一次。 */
+  /** 第一次，算数的那一次（可能判负或者违规）。 */
   readonly first: PlayResult;
-  /** 最好的一次（等效下班时间最早；一样早的取先玩的那次），算上练习。 */
-  readonly best: BestPlay;
+  /**
+   * 最好的一次：有成绩、没违规的里面等效下班时间最早的（一样早的取先玩的那次），算上练习；一次都没有时为 null
+   * （文件开头第 2 条）。
+   */
+  readonly best: BestPlay | null;
   /** 最近一次。 */
   readonly last: PlayResult;
 }
 
-/** 存储里的全部：格式版本和各班的记录，最近玩完的在最前面（文件开头第 2 条）。 */
+/** 存储里的全部：格式版本和各班的记录，最近玩完的在最前面（文件开头第 3 条）。 */
 export interface RecordBook {
   readonly format: typeof RECORDS_FORMAT;
   readonly shifts: readonly ShiftRecord[];
@@ -102,7 +127,7 @@ export interface PlayOutcome {
   readonly result: PlayResult;
   /** 第一次（算数的那一次）的成绩；play 为 1 时就是 result。 */
   readonly first: PlayResult;
-  /** 这一次以前最好的一次；play 为 1 时为 null。 */
+  /** 这一次以前最好的一次；play 为 1，或者以前没有有成绩、没违规的一次时为 null。 */
   readonly previousBest: BestPlay | null;
   /** 这一班以前有别的版本的记录：那时的成绩不拿来比，这一次替换掉它。stale 为 true 时 play 一定是 1。 */
   readonly stale: boolean;
@@ -110,7 +135,7 @@ export interface PlayOutcome {
   readonly saved: boolean;
 }
 
-/** 记下一次的结果（recordPlay）：结算页要的 outcome，和没存进去时留在内存里接着记的成绩簿（文件开头第 6 条）。 */
+/** 记下一次的结果（recordPlay）：结算页要的 outcome，和没存进去时留在内存里接着记的成绩簿（文件开头第 7 条）。 */
 export interface Recorded {
   readonly outcome: PlayOutcome;
   /** 存进去了是 null；没存进去就是记上这一次以后的成绩簿，App 留着，下一次 recordPlay、readHome 交回来。 */
@@ -118,15 +143,15 @@ export interface Recorded {
 }
 
 /**
- * 首页的上次成绩（readHome）：这一班有同一个版本的记录就是 'shift'（玩过几次、第一次、最好的一次）；只有旧版本的记录是
- * 'stale'（那时的成绩不拿来比，不写出来）；没玩过这一班是 'last'（最近玩完的那一班的档和最近一次的成绩）。
+ * 首页的上次成绩（readHome）：这一班有同一个版本的记录就是 'shift'（玩过几次、第一次、最好的一次，可能没有）；只有旧版本的
+ * 记录是 'stale'（那时的成绩不拿来比，不写出来）；没玩过这一班是 'last'（最近玩完的那一班的档和最近一次的成绩）。
  */
 export type HomeRecord =
   | {
       readonly kind: 'shift';
       readonly plays: number;
       readonly first: PlayResult;
-      readonly best: BestPlay;
+      readonly best: BestPlay | null;
     }
   | { readonly kind: 'stale' }
   | {
@@ -135,18 +160,30 @@ export type HomeRecord =
       readonly last: PlayResult;
     };
 
-/** 结算的数据里这一次的成绩：你的等效下班时间，和结算页上比新手早多少、离全知多少。 */
+/** 结算的数据里这一次的成绩：判负的是判负；有成绩的是你的等效下班时间、结算页上比新手早多少、离全知多少和违没违规。 */
 export function playResultOf(settlement: Settlement): PlayResult {
-  return { finish: settlement.you.score.equivalentFinish, lead: settlement.lead, regret: settlement.regret };
+  if (settlement.kind === 'failed') return { kind: 'failed' };
+  return {
+    kind: 'scored',
+    finish: settlement.you.score.equivalentFinish,
+    lead: settlement.lead,
+    regret: settlement.regret,
+    violation: settlement.you.score.violation,
+  };
 }
 
-/** 进版本标记的参数：去掉 OFF_RECORD 那几项，别的按原来的顺序（文件开头第 3 条）。 */
+/** 这一次能不能当最好的一次：有成绩，没违规（文件开头第 2 条）。 */
+export function countsForBest(result: PlayResult): result is ScoredPlay & { readonly violation: false } {
+  return result.kind === 'scored' && !result.violation;
+}
+
+/** 进版本标记的参数：去掉 OFF_RECORD 那几项，别的按原来的顺序（文件开头第 4 条）。 */
 export function recordParams(params: Params): Readonly<Record<string, unknown>> {
   const off: readonly string[] = OFF_RECORD;
   return Object.fromEntries(Object.entries(params).filter(([name]) => !off.includes(name)));
 }
 
-/** 版本标记：RULES_REVISION、一个点、指纹原文的哈希（文件开头第 3 条），例如 "1.0c3a9f12"。 */
+/** 版本标记：RULES_REVISION、一个点、指纹原文的哈希（文件开头第 4 条），例如 "1.0c3a9f12"。 */
 export function recordVersion(fingerprint: string): string {
   return `${RULES_REVISION}.${fnv1a(fingerprint)}`;
 }
@@ -176,7 +213,8 @@ export function findRecord(book: RecordBook, key: RecordKey): ShiftRecord | null
 
 /**
  * 这一班玩完了一次：返回新的成绩簿和这一次的结果（不含 saved）。同一个版本的旧记录接着记（第几次、第一次、最好的一次），
- * 别的版本的当没玩过、替换掉；这一班挪到最前面，超过 MAX_RECORDS 条就丢掉最后的。不修改 book。
+ * 别的版本的当没玩过、替换掉；这一班挪到最前面，超过 MAX_RECORDS 条就丢掉最后的。这一次有成绩、没违规，又比以前最好的
+ * 早（或者以前没有最好的），才是新的最好的一次；一样早的留先玩的。不修改 book。
  */
 export function addPlay(
   book: RecordBook,
@@ -187,8 +225,10 @@ export function addPlay(
   const prior = old !== null && old.version === key.version ? old : null;
   const play = prior === null ? 1 : prior.plays + 1;
   const previousBest = prior === null ? null : prior.best;
-  const best: BestPlay =
-    previousBest !== null && previousBest.finish <= result.finish ? previousBest : { ...result, play };
+  const best =
+    countsForBest(result) && (previousBest === null || result.finish < previousBest.finish)
+      ? { finish: result.finish, lead: result.lead, regret: result.regret, play }
+      : previousBest;
   const first = prior === null ? result : prior.first;
   const record: ShiftRecord = {
     seed: key.seed,
@@ -211,7 +251,10 @@ export function serializeBook(book: RecordBook): string {
   return JSON.stringify(book);
 }
 
-/** 存储里读出的字符串（没有为 null）对应的成绩簿，规则见文件开头第 5 条。不抛错。 */
+/** 读得懂的格式版本：1 是事件进界面以前的，照读（文件开头第 6 条）。 */
+type KnownFormat = 1 | typeof RECORDS_FORMAT;
+
+/** 存储里读出的字符串（没有为 null）对应的成绩簿，规则见文件开头第 6 条。不抛错。 */
 export function parseBook(raw: string | null): RecordBook | null {
   if (raw === null) return EMPTY_BOOK;
   let value: unknown;
@@ -223,10 +266,10 @@ export function parseBook(raw: string | null): RecordBook | null {
   if (!isObject(value)) return EMPTY_BOOK;
   const format = value.format;
   if (typeof format === 'number' && Number.isSafeInteger(format) && format > RECORDS_FORMAT) return null;
-  if (format !== RECORDS_FORMAT || !Array.isArray(value.shifts)) return EMPTY_BOOK;
+  if ((format !== 1 && format !== RECORDS_FORMAT) || !Array.isArray(value.shifts)) return EMPTY_BOOK;
   const shifts: ShiftRecord[] = [];
   for (const entry of value.shifts as unknown[]) {
-    const record = readRecord(entry);
+    const record = readRecord(entry, format);
     if (record === null || shifts.some((kept) => sameShift(kept, record))) continue;
     shifts.push(record);
     if (shifts.length === MAX_RECORDS) break;
@@ -234,19 +277,18 @@ export function parseBook(raw: string | null): RecordBook | null {
   return { format: RECORDS_FORMAT, shifts };
 }
 
-/** 一条存着的记录：满足 isShiftRecord 就照它新建一个（只带该有的键），否则为 null。 */
-function readRecord(value: unknown): ShiftRecord | null {
+/** 一条存着的记录（format 是存它的格式版本）：满足 isShiftRecord 就照它新建一个（只带该有的键），否则为 null。 */
+function readRecord(value: unknown, format: KnownFormat): ShiftRecord | null {
   if (!isObject(value)) return null;
-  const first = readResult(value.first);
-  const last = readResult(value.last);
-  const bestResult = readResult(value.best);
-  const bestPlay = isObject(value.best) ? value.best.play : undefined;
+  const read = format === 1 ? readResultV1 : readResult;
+  const first = read(value.first);
+  const last = read(value.last);
+  const best = readBest(value.best, format);
   const { seed, tier, version, plays } = value;
   if (
     first === null ||
     last === null ||
-    bestResult === null ||
-    !isWhole(bestPlay) ||
+    best === undefined ||
     typeof seed !== 'string' ||
     typeof tier !== 'string' ||
     !isTier(tier) ||
@@ -255,38 +297,67 @@ function readRecord(value: unknown): ShiftRecord | null {
   ) {
     return null;
   }
-  const record: ShiftRecord = { seed, tier, version, plays, first, best: { ...bestResult, play: bestPlay }, last };
+  const record: ShiftRecord = { seed, tier, version, plays, first, best, last };
   return isShiftRecord(record) ? record : null;
 }
 
 /**
- * 一条记录说得通：种子是规范的写法，版本标记不空；最好的一次是第 1 到第 plays 次；它不晚于第一次和最近一次，
- * 是第 1 次就和第一次相同，是第 plays 次就和最近一次相同（所以只玩完一次时三份成绩相同）。addPlay 给出的记录都满足。
+ * 一条记录说得通：种子是规范的写法，版本标记不空；只玩完一次时第一次和最近一次相同。最好的一次是第 1 到第 plays 次，
+ * 不晚于第一次和最近一次里能当最好的（有成绩、没违规的）；是第 1 次就是第一次，第 plays 次就是最近一次（那一次要能当最好的，
+ * 三个数相同）。没有最好的一次时，第一次和最近一次都不能当最好的。addPlay 给出的记录都满足。
  */
 export function isShiftRecord(record: ShiftRecord): boolean {
   const { first, best, last, plays } = record;
+  if (normalizeSeed(record.seed) !== record.seed || record.version === '') return false;
+  if (plays === 1 && !samePlay(first, last)) return false;
+  if (best === null) return !countsForBest(first) && !countsForBest(last);
   return (
-    normalizeSeed(record.seed) === record.seed &&
-    record.version !== '' &&
     best.play >= 1 &&
     best.play <= plays &&
-    best.finish <= first.finish &&
-    best.finish <= last.finish &&
-    (best.play !== 1 || sameResult(best, first)) &&
-    (best.play !== plays || sameResult(best, last))
+    (!countsForBest(first) || best.finish <= first.finish) &&
+    (!countsForBest(last) || best.finish <= last.finish) &&
+    (best.play !== 1 || isBest(best, first)) &&
+    (best.play !== plays || isBest(best, last))
   );
 }
 
-/** 两份成绩的三个数都相同。 */
-function sameResult(a: PlayResult, b: PlayResult): boolean {
-  return a.finish === b.finish && a.lead === b.lead && a.regret === b.regret;
+/** 最好的一次就是 result 这一次：result 能当最好的，三个数相同。 */
+function isBest(best: BestPlay, result: PlayResult): boolean {
+  return countsForBest(result) && best.finish === result.finish && best.lead === result.lead && best.regret === result.regret;
 }
 
-/** 一份存着的成绩：三个数都是安全整数，就照它新建一个，否则为 null。 */
+/** 两次成绩相同：都判负，或者都有成绩、三个数和违没违规都相同。 */
+function samePlay(a: PlayResult, b: PlayResult): boolean {
+  if (a.kind === 'failed' || b.kind === 'failed') return a.kind === b.kind;
+  return a.finish === b.finish && a.lead === b.lead && a.regret === b.regret && a.violation === b.violation;
+}
+
+/** 格式 2 存着的一次成绩：判负的只有 kind；有成绩的三个数都是安全整数、violation 是布尔值。不对为 null。 */
 function readResult(value: unknown): PlayResult | null {
   if (!isObject(value)) return null;
+  if (value.kind === 'failed') return { kind: 'failed' };
+  const { kind, finish, lead, regret, violation } = value;
+  return kind === 'scored' && isWhole(finish) && isWhole(lead) && isWhole(regret) && typeof violation === 'boolean'
+    ? { kind: 'scored', finish, lead, regret, violation }
+    : null;
+}
+
+/** 格式 1 存着的一次成绩：三个数都是安全整数，就当有成绩、没违规（那时没有事件）；不对为 null。 */
+function readResultV1(value: unknown): PlayResult | null {
+  if (!isObject(value)) return null;
   const { finish, lead, regret } = value;
-  return isWhole(finish) && isWhole(lead) && isWhole(regret) ? { finish, lead, regret } : null;
+  return isWhole(finish) && isWhole(lead) && isWhole(regret) ? { kind: 'scored', finish, lead, regret, violation: false } : null;
+}
+
+/**
+ * 存着的最好的一次：四个数都是安全整数就照它新建一个；格式 2 里存的是 null 就是没有最好的一次（null）；别的都不对
+ * （undefined）。格式 1 的记录一定有最好的一次。
+ */
+function readBest(value: unknown, format: KnownFormat): BestPlay | null | undefined {
+  if (value === null && format !== 1) return null;
+  if (!isObject(value)) return undefined;
+  const { finish, lead, regret, play } = value;
+  return isWhole(finish) && isWhole(lead) && isWhole(regret) && isWhole(play) ? { finish, lead, regret, play } : undefined;
 }
 
 function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -299,7 +370,7 @@ function isWhole(value: unknown): value is number {
 }
 
 /**
- * 班次结束时记一次（文件开头第 6 条）：从 store 读出成绩簿，addPlay，写回。读不出（没有存储、读的时候抛错）、存储里是
+ * 班次结束时记一次（文件开头第 7 条）：从 store 读出成绩簿，addPlay，写回。读不出（没有存储、读的时候抛错）、存储里是
  * 以后的格式时照空的成绩簿算这一次，不写；写不进的 saved 也是 false。没存进去就把记上这一次以后的成绩簿当 pending
  * 交回去。给了 pending（这次打开页面里早先没存进去）就在它上面接着记，不读也不写存储。不抛错。
  */
@@ -341,7 +412,7 @@ export function homeRecordOf(book: RecordBook | null, key: RecordKey): HomeRecor
   return latest === undefined ? null : { kind: 'last', tier: latest.tier, last: latest.last };
 }
 
-/** 首页画的时候读一次（文件开头第 6 条）：给了 pending 就看它，不然读存储。只读，不写。 */
+/** 首页画的时候读一次（文件开头第 7 条）：给了 pending 就看它，不然读存储。只读，不写。 */
 export function readHome(store: KeyValueStore | null, key: RecordKey, pending: RecordBook | null = null): HomeRecord | null {
   return homeRecordOf(pending ?? storedBook(store), key);
 }

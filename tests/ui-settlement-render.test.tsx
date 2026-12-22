@@ -16,9 +16,11 @@
  * 2. 事后看的五种样子：正在算（hindsight 为 null，那一段 aria-busy）；有列出的几步（开头一句、ol、每项两行，和 format.ts 的
  *    momentText、adviceText 一致，按给的顺序）；只有敲门被拒；两样都没有；你比全知早。两样都有时开头、列表、敲门被拒依次
  *    出现。房里多乱的三种写法和界线（2、3、-2、-3），正在算时就有。真的局面（hindsight 算出来的）也各画一遍。
- * 3. 轨迹图：两条线的点就是 routeDrawing 的点；结的编号、提示文字；等待的圆点；截断的结、被拒的叉；图例只列画了的（只有
- *    截断的结时不列"打扫"，截断的钟点从参数读，ODD_PARAMS 是 16:30）；对手是全知时画的是全知的日志（is-oracle，图例和
- *    aria-label 跟着换，新手的一个记号都没有）；shown 为 you、rival 时只画那一边；深度冻结的结算数据照样画得出来。
+ * 3. 轨迹图：两条线的点就是 routeDrawing 的点；结的编号、提示文字；等待的圆点；到下班也没做完的虚线圈（不写数字）、被拒的
+ *    叉（带原因）；图例只列画了的（只有虚线圈时不列"打扫"，图例不写钟点，提示文字的钟点从参数读，ODD_PARAMS 是 16:30）；
+ *    对手是全知时画的是全知的日志（is-oracle，图例和 aria-label 跟着换，新手的一个记号都没有）；shown 为 you、rival 时只画
+ *    那一边；深度冻结的结算数据照样画得出来。事件进界面以后的画法（白跑的几种原因、回来接着做完、章）和判负、违规的结算页
+ *    在 tests/ui-settlement-events.test.tsx。
  * 4. 点击这条路（tests/helpers/probe.tsx 的探针）：结算页的四个按钮、复制链接和复制挑战收到的就是传进来的回调，你的记录
  *    那一块收到的就是 record，两排切换的按钮点了
  *    交给 onRival、onShow 那一个值，轨迹图收到的是三边的日志、显示哪几条和对手，事后看那一块收到的是 hindsight、mess 和
@@ -41,12 +43,22 @@ import { ActionBar } from '../src/ui/ActionBar';
 import { CopyLink } from '../src/ui/CopyLink';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
 import { adviceText, messLuckText, momentText, recordLines, recordNote, refusalsText } from '../src/ui/format';
-import type { PlayOutcome } from '../src/ui/records';
+import type { PlayOutcome, PlayResult } from '../src/ui/records';
 import { HindsightBlock, type HindsightBlockProps } from '../src/ui/HindsightBlock';
 import { StatusIcon, VerdictIcon } from '../src/ui/icons';
 import { RouteMap, type RouteMapProps } from '../src/ui/RouteMap';
 import { CROSS_ARM, routeDrawing, routeOf, waitRadius, type Rival, type RouteShown, type Side } from '../src/ui/route';
-import { hindsight, settle, verdictOf, type Hindsight, type KeyMoment, type Settlement, type VerdictCode } from '../src/ui/settlement';
+import {
+  hindsight,
+  settle,
+  verdictOf,
+  type Hindsight,
+  type KeyMoment,
+  type Refusal,
+  type ScoredSettlement,
+  type Settlement,
+  type VerdictCode,
+} from '../src/ui/settlement';
 import { RecordBlock, RivalSwitch, SettlementScreen, ShownSwitch, type SettlementScreenProps } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { act, play, waitUntil, withRush } from './helpers/drive';
@@ -63,19 +75,25 @@ import {
   leadGame,
   oddCutGame,
   refusedGame,
+  scoredSettle,
   type Game,
 } from './helpers/settlement';
 import { controlledWorld, stayover } from './helpers/world';
 
 const text = zhUi.settlement;
 
+/** 有成绩、没违规的一次（本机成绩，records.ts 的 ScoredPlay）。 */
+function scoredPlay(finish: number, lead: number, regret: number): PlayResult {
+  return { kind: 'scored', finish, lead, regret, violation: false };
+}
+
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
 const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
 /** 局面结束以后的结算数据和画出来的结算页（事后看还没算好）。 */
-function pageOf(game: Game): { readonly settlement: Settlement; readonly params: Params; readonly html: string } {
-  const settlement = settle(game.world, game.state);
+function pageOf(game: Game): { readonly settlement: ScoredSettlement; readonly params: Params; readonly html: string } {
+  const settlement = scoredSettle(game.world, game.state);
   const params = game.world.params;
   return { settlement, params, html: screenOf(settlement, params) };
 }
@@ -165,30 +183,37 @@ function switchIn(html: string, attribute: 'data-rival' | 'data-shown'): (readon
 
 interface KnotSeen {
   readonly side: string;
-  readonly cut: boolean;
+  /** 到下班也没做完的虚线圈（is-unfinished）。 */
+  readonly unfinished: boolean;
   readonly room: number;
   readonly title: string;
-  readonly order: number;
+  /** 结里写的数字；虚线圈不写，是 null。 */
+  readonly order: number | null;
 }
 
 /** 图上的结，按出现的顺序。 */
 function knotsIn(html: string): KnotSeen[] {
   const pattern =
-    /<g class="rm-knot is-(you|novice|oracle)( is-cut)?" data-side="(?:you|novice|oracle)" data-room="(\d+)"><title>([^<]*)<\/title><circle[^>]*><\/circle><text class="rm-knot-order"[^>]*>(\d+)<\/text><\/g>/g;
+    /<g class="rm-knot is-(you|novice|oracle)( is-unfinished)?" data-side="(?:you|novice|oracle)" data-room="(\d+)"><title>([^<]*)<\/title><circle[^>]*><\/circle>(?:<text class="rm-knot-order"[^>]*>(\d+)<\/text>)?<\/g>/g;
   return [...html.matchAll(pattern)].map((match) => ({
     side: match[1] ?? '',
-    cut: match[2] !== undefined,
+    unfinished: match[2] !== undefined,
     room: Number(match[3]),
     title: match[4] ?? '',
-    order: Number(match[5]),
+    order: match[5] === undefined ? null : Number(match[5]),
   }));
 }
 
-/** 图上的叉：哪一边、房号、提示文字。 */
-function crossesIn(html: string): { readonly side: string; readonly room: number; readonly title: string }[] {
+/** 图上的叉：哪一边、房号、原因、提示文字。 */
+function crossesIn(html: string): { readonly side: string; readonly room: number; readonly cause: string; readonly title: string }[] {
   const pattern =
-    /<g class="rm-cross is-(you|novice|oracle)" data-side="(?:you|novice|oracle)" data-room="(\d+)"><title>([^<]*)<\/title><path d="[^"]*"><\/path><\/g>/g;
-  return [...html.matchAll(pattern)].map((match) => ({ side: match[1] ?? '', room: Number(match[2]), title: match[3] ?? '' }));
+    /<g class="rm-cross is-(you|novice|oracle)" data-side="(?:you|novice|oracle)" data-room="(\d+)" data-cause="(\w+)"><title>([^<]*)<\/title><path d="[^"]*"><\/path><\/g>/g;
+  return [...html.matchAll(pattern)].map((match) => ({
+    side: match[1] ?? '',
+    room: Number(match[2]),
+    cause: match[3] ?? '',
+    title: match[4] ?? '',
+  }));
 }
 
 /** 图上的等待圆点。 */
@@ -359,7 +384,7 @@ describe('结算页：leadGame（你比新手早）', () => {
 
 describe('你的记录（RecordBlock）', () => {
   const { settlement, params } = pageOf(leadGame());
-  const result = { finish: 455, lead: 12, regret: 30 };
+  const result = scoredPlay(455, 12, 30);
   const first: PlayOutcome = { play: 1, result, first: result, previousBest: null, stale: false, saved: true };
   const recordIn = (html: string): string => /<section class="st-record">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
 
@@ -384,9 +409,9 @@ describe('你的记录（RecordBlock）', () => {
 
   it('练习、旧版本、没存下：每一句都是 recordLines、recordNote 给的，按顺序', () => {
     const outcomes: readonly PlayOutcome[] = [
-      { ...first, play: 2, first: { finish: 470, lead: -3, regret: 45 }, previousBest: { finish: 470, lead: -3, regret: 45, play: 1 } },
-      { ...first, play: 4, first: { finish: 470, lead: -3, regret: 45 }, previousBest: { ...result, play: 3 }, saved: false },
-      { ...first, play: 3, first: { finish: 440, lead: 27, regret: 15 }, previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } },
+      { ...first, play: 2, first: scoredPlay(470, -3, 45), previousBest: { finish: 470, lead: -3, regret: 45, play: 1 } },
+      { ...first, play: 4, first: scoredPlay(470, -3, 45), previousBest: { finish: 455, lead: 12, regret: 30, play: 3 }, saved: false },
+      { ...first, play: 3, first: scoredPlay(440, 27, 15), previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } },
       { ...first, stale: true },
     ];
     for (const outcome of outcomes) {
@@ -429,7 +454,8 @@ function moment(overrides: Partial<KeyMoment> = {}): KeyMoment {
     at: 95,
     until: 130,
     action: { type: 'wait', minutes: 5 },
-    outcome: 'waited',
+    outcome: { type: 'waited', minutes: 5 },
+    prompt: null,
     loss: 12,
     advice: { action: { type: 'service', room: 1305 }, at: 95, next: 1305 },
     ...overrides,
@@ -442,13 +468,27 @@ function moment(overrides: Partial<KeyMoment> = {}): KeyMoment {
  */
 const THREE_MOMENTS: readonly KeyMoment[] = [
   moment(),
-  moment({ at: 500, until: 510, action: { type: 'service', room: 1201 }, outcome: 'interrupted', loss: 1, advice: { action: { type: 'finish' }, at: 510, next: null } }),
-  moment({ at: 200, until: 210, action: { type: 'restock' }, outcome: 'restocked', loss: 4, advice: { action: { type: 'call' }, at: 200, next: 1203 } }),
+  moment({
+    at: 500,
+    until: 510,
+    action: { type: 'service', room: 1201 },
+    outcome: { type: 'interrupted', room: 1201, workDone: 9, reason: 'hardStop' },
+    loss: 1,
+    advice: { action: { type: 'finish' }, at: 510, next: null },
+  }),
+  moment({
+    at: 200,
+    until: 210,
+    action: { type: 'restock' },
+    outcome: { type: 'restocked' },
+    loss: 4,
+    advice: { action: { type: 'call' }, at: 200, next: 1203 },
+  }),
 ];
 
 describe('事后看的五种样子', () => {
   const { settlement, params } = pageOf(leadGame());
-  const blockOf = (found: Hindsight | 'failed' | null, changed: Partial<Settlement> = {}): string =>
+  const blockOf = (found: Hindsight | 'failed' | null, changed: Partial<ScoredSettlement> = {}): string =>
     hindsightIn(screenOf({ ...settlement, ...changed }, params, found));
   const mess = `<p class="st-hs-mess">${messLuckText(settlement.mess, zhUi)}</p>`;
 
@@ -484,9 +524,9 @@ describe('事后看的五种样子', () => {
   });
 
   it('只有敲门被拒：只写敲门被拒那一句，不写开头、列表和挑不出', () => {
-    const refusals = [
-      { at: 10, room: 1203, loss: 4 },
-      { at: 100, room: 1207, loss: 0 },
+    const refusals: Refusal[] = [
+      { at: 10, room: 1203, cause: 'knockRefused', loss: 4 },
+      { at: 100, room: 1207, cause: 'knockRefused', loss: 0 },
     ];
     const block = blockOf({ moments: [], refusals });
     expect(block).toBe(
@@ -496,7 +536,7 @@ describe('事后看的五种样子', () => {
   });
 
   it('两样都有：开头、列表在前，敲门被拒那一句在后', () => {
-    const block = blockOf({ moments: THREE_MOMENTS.slice(0, 1), refusals: [{ at: 10, room: 1203, loss: 4 }] });
+    const block = blockOf({ moments: THREE_MOMENTS.slice(0, 1), refusals: [{ at: 10, room: 1203, cause: 'knockRefused', loss: 4 }] });
     expect(block.indexOf('st-hs-intro')).toBeLessThan(block.indexOf('st-moments'));
     expect(block.indexOf('st-moments')).toBeLessThan(block.indexOf('st-hs-refusals'));
     expect(momentsIn(block)).toHaveLength(1);
@@ -513,8 +553,8 @@ describe('事后看的五种样子', () => {
     const ahead = screenOf({ ...settlement, regret: -3 }, params, { moments: [], refusals: [] });
     expect(ahead).toContain(`<p class="st-regret">${text.regretAhead(3)}</p>`);
     expect(hindsightIn(ahead)).toContain(`<p class="st-hs-none">${text.nothingToBlame}</p>`);
-    const knocked = blockOf({ moments: [], refusals: [{ at: 100, room: 1207, loss: 0 }] }, { regret: -3 });
-    expect(knocked).toContain(`<p class="st-hs-refusals">${refusalsText([{ at: 100, room: 1207, loss: 0 }], zhUi) ?? ''}</p>`);
+    const knocked = blockOf({ moments: [], refusals: [{ at: 100, room: 1207, cause: 'knockRefused', loss: 0 }] }, { regret: -3 });
+    expect(knocked).toContain(`<p class="st-hs-refusals">${refusalsText([{ at: 100, room: 1207, cause: 'knockRefused', loss: 0 }], zhUi) ?? ''}</p>`);
     expect(knocked).not.toContain('st-hs-none');
   });
 });
@@ -607,7 +647,7 @@ describe('轨迹图：leadGame', () => {
     ]);
     expect(knots.map((knot) => knot.title)).toContain(text.knotTitle(text.you, 1307, '08:40', '09:10'));
     expect(knots.map((knot) => knot.title)).toContain(text.knotTitle(text.novice, 1201, '08:31', '08:46'));
-    expect(knots.every((knot) => !knot.cut)).toBe(true);
+    expect(knots.every((knot) => !knot.unfinished)).toBe(true);
   });
 
   it('有你在 12 楼门位 1 一共等了 55 分钟的圆点，圆心是门位的点，半径是 waitRadius(55)', () => {
@@ -637,11 +677,12 @@ describe('轨迹图：leadGame', () => {
     expect([...radii].sort((a, b) => b - a)).toEqual(radii);
   });
 
-  it('图例只列画了的：两条线、打扫、等待；没有截断和被拒；没有全知的线', () => {
+  it('图例只列画了的：两条线、打扫、等待；没有没做完和白跑；没有全知的线', () => {
     expect(legendIn(html)).toEqual(['line-you', 'line-novice', 'knot', 'wait']);
     expect(html).toContain(text.knot);
     expect(html).toContain(text.wait);
-    expect(html).not.toContain(text.cross);
+    expect(html).not.toContain(text.unfinished);
+    expect(html).not.toContain(text.cross([]));
     expect(crossesIn(html)).toEqual([]);
     expect(html).not.toContain('is-oracle');
   });
@@ -665,7 +706,7 @@ describe('轨迹图：对手是全知', () => {
   const settlement = settle(game.world, game.state);
   const params = game.world.params;
   const mapOf = (shown: RouteShown, rival: Rival): string =>
-    renderToStaticMarkup(<RouteMap logs={logsOf(settlement)} params={params} shown={shown} rival={rival} />);
+    renderToStaticMarkup(<RouteMap logs={logsOf(settlement)} params={params} shown={shown} rival={rival} stamp={null} />);
 
   it('两条都看：你和全知两条线，全知的 points 是全知日志的 routeDrawing（oracle 那一边）；新手的记号一个都没有', () => {
     const html = mapOf('both', 'oracle');
@@ -815,45 +856,51 @@ describe('结算页：别的结论和局面', () => {
     expect(settlement.you.hungAtQuit).toEqual([1202, 1203, 1204, 1205, 1206, 1207, 1208, 1301, 1302, 1303, 1304, 1305, 1306, 1307]);
   });
 
-  it('cutGame：你的 1201 是截断的结（is-cut），提示文字是 cutTitle；图例有 17:00 停下、没做完', () => {
+  it('cutGame：你的 1201 到下班也没做完，画虚线圈（is-unfinished），不写数字，提示文字是 unfinishedTitle；图例有没做完', () => {
     const { html } = pageOf(cutGame());
-    const cut = knotsIn(html).filter((knot) => knot.side === 'you' && knot.cut);
-    expect(cut).toEqual([{ side: 'you', cut: true, room: 1201, title: text.cutTitle(text.you, 1201, '16:51', '17:00'), order: 1 }]);
-    expect(html).toContain('<g class="rm-knot is-you is-cut"');
-    expect(legendIn(html)).toContain('cut');
-    expect(html).toContain(text.cut('17:00'));
+    const cut = knotsIn(html).filter((knot) => knot.side === 'you' && knot.unfinished);
+    expect(cut).toEqual([
+      { side: 'you', unfinished: true, room: 1201, title: text.unfinishedTitle(text.you, 1201, '16:51', '17:00', false), order: null },
+    ]);
+    expect(html).toContain('<g class="rm-knot is-you is-unfinished"');
+    expect(legendIn(html)).toContain('unfinished');
+    expect(html).toContain(text.unfinished);
+    expect(text.unfinishedTitle(text.you, 1201, '16:51', '17:00', false)).toBe('你 16:51 开始打扫 1201，17:00 停下，到下班也没做完');
   });
 
-  it('oddCutGame（ODD_PARAMS）：截断的结的提示文字和图例的钟点从参数读（16:25 到 16:30 停下）', () => {
+  it('oddCutGame（ODD_PARAMS）：虚线圈的提示文字的钟点从参数读（16:25 到 16:30 停下）；图例只写没做完，不写钟点', () => {
     const { params, html } = pageOf(oddCutGame());
     const hardStop = toClock(params.shift.hardStop);
     expect(hardStop).toBe('16:30');
     expect(knotsIn(html).filter((knot) => knot.side === 'you')).toEqual([
-      { side: 'you', cut: true, room: 301, title: text.cutTitle(text.you, 301, '16:25', hardStop), order: 1 },
+      { side: 'you', unfinished: true, room: 301, title: text.unfinishedTitle(text.you, 301, '16:25', hardStop, false), order: null },
     ]);
-    expect(html).toContain(text.cut(hardStop));
-    expect(html).not.toContain(text.cut('17:00'));
+    expect(html).toContain(text.unfinished);
+    expect(text.unfinished).not.toMatch(/\d/);
   });
 
-  it('只看你、你只有截断的结（cutGame、oddCutGame）：图例有"停下，没做完"，没有"打扫"', () => {
+  it('只看你、你只有到下班也没做完的房间（cutGame、oddCutGame）：图例有"没做完"，没有"打扫"', () => {
     for (const game of [cutGame(), oddCutGame()]) {
       const settlement = settle(game.world, game.state);
-      const html = renderToStaticMarkup(<RouteMap logs={logsOf(settlement)} params={game.world.params} shown="you" rival="novice" />);
-      expect(knotsIn(html).every((knot) => knot.cut)).toBe(true);
+      const html = renderToStaticMarkup(
+        <RouteMap logs={logsOf(settlement)} params={game.world.params} shown="you" rival="novice" stamp={null} />,
+      );
+      expect(knotsIn(html).every((knot) => knot.unfinished)).toBe(true);
       expect(knotsIn(html).length).toBeGreaterThan(0);
-      expect(legendIn(html)).toContain('cut');
+      expect(legendIn(html)).toContain('unfinished');
       expect(legendIn(html)).not.toContain('knot');
       expect(html).not.toContain(text.knot);
     }
   });
 
-  it('refusedGame：你在 1203 门外的叉，提示文字是 crossTitle；图例有敲门被拒', () => {
+  it('refusedGame：你在 1203 门外的叉，原因是敲门被拒，提示文字是 crossTitle.knockRefused；图例写白跑：敲门被拒', () => {
     const { html } = pageOf(refusedGame());
     expect(crossesIn(html).filter((cross) => cross.side === 'you')).toEqual([
-      { side: 'you', room: 1203, title: text.crossTitle(text.you, 1203, '08:32') },
+      { side: 'you', room: 1203, cause: 'knockRefused', title: text.crossTitle.knockRefused(text.you, 1203, '08:32') },
     ]);
     expect(legendIn(html)).toContain('cross');
-    expect(html).toContain(text.cross);
+    expect(html).toContain(text.cross([text.crossCause.knockRefused]));
+    expect(text.cross([text.crossCause.knockRefused])).toBe('白跑：敲门被拒');
   });
 
   it('refusedGame：叉是两条交叉的短线，交在叉的中心（routeDrawing 给的），半边长 CROSS_ARM', () => {
@@ -863,7 +910,7 @@ describe('结算页：别的结论和局面', () => {
     const { x, y } = cross.center;
     const a = CROSS_ARM;
     expect(html).toContain(
-      `<g class="rm-cross is-you" data-side="you" data-room="1203"><title>${text.crossTitle(text.you, 1203, '08:32')}</title><path d="M${x - a} ${y - a}L${x + a} ${y + a}M${x - a} ${y + a}L${x + a} ${y - a}"></path></g>`,
+      `<g class="rm-cross is-you" data-side="you" data-room="1203" data-cause="knockRefused"><title>${text.crossTitle.knockRefused(text.you, 1203, '08:32')}</title><path d="M${x - a} ${y - a}L${x + a} ${y + a}M${x - a} ${y + a}L${x + a} ${y - a}"></path></g>`,
     );
   });
 
@@ -880,7 +927,7 @@ describe('轨迹图：只看一边', () => {
   const { settlement, params } = pageOf(refusedGame());
   const logs = logsOf(settlement);
   const mapOf = (shown: RouteShown, rival: Rival = 'novice'): string =>
-    renderToStaticMarkup(<RouteMap logs={logs} params={params} shown={shown} rival={rival} />);
+    renderToStaticMarkup(<RouteMap logs={logs} params={params} shown={shown} rival={rival} stamp={null} />);
 
   it.each([
     ['you', 'you'],
@@ -900,7 +947,7 @@ describe('轨迹图：只看一边', () => {
   it('只看你、你一次都没等（busyGame）：没有你的等待圆点，图例没有"等待"', () => {
     const game = busyGame();
     const busy = settle(game.world, game.state);
-    const html = renderToStaticMarkup(<RouteMap logs={logsOf(busy)} params={game.world.params} shown="you" rival="novice" />);
+    const html = renderToStaticMarkup(<RouteMap logs={logsOf(busy)} params={game.world.params} shown="you" rival="novice" stamp={null} />);
     expect(waitsIn(html)).toEqual([]);
     expect(legendIn(html)).toEqual(['line-you', 'knot']);
     expect(html).not.toContain(text.wait);
@@ -949,7 +996,7 @@ describe('两排切换', () => {
 describe('点击这条路：把组件当函数调，查返回的元素树', () => {
   it('结算页：回到班次、再玩这一局、换一局、回首页的按钮只挂了 onClick，就是传进来的回调；复制链接收到的是 onCopyLink、复制挑战收到的是 onCopyChallenge；你的记录收到的就是 record', () => {
     const game = leadGame();
-    const result = { finish: 455, lead: 12, regret: 30 };
+    const result = scoredPlay(455, 12, 30);
     const props: SettlementScreenProps = {
       settlement: settle(game.world, game.state),
       params: game.world.params,
@@ -982,7 +1029,7 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
 
   it('结算页：两排切换和轨迹图开始都是新手、两条都看；轨迹图收到的是三边的日志和 params；事后看那一块收到 hindsight、mess 和 params；结论的 h2 挂了 ref、tabIndex 为 -1', () => {
     const game = cutGame();
-    const settlement = settle(game.world, game.state);
+    const settlement = scoredSettle(game.world, game.state);
     const found: Hindsight = { moments: THREE_MOMENTS, refusals: [] };
     const tree = callInRender(SettlementScreen, {
       settlement,
@@ -1010,6 +1057,8 @@ describe('点击这条路：把组件当函数调，查返回的元素树', () =
     expect(map.logs.novice).toBe(settlement.novice.log);
     expect(map.logs.oracle).toBe(settlement.oracle.log);
     expect(map.params).toBe(game.world.params);
+    // 没有事件、没违规的班次不盖章。
+    expect(map.stamp).toBeNull();
     const block = propsOf(onlyElement(tree, HindsightBlock)) as unknown as HindsightBlockProps;
     expect(block.hindsight).toBe(found);
     expect(block.mess).toBe(settlement.mess);
@@ -1083,7 +1132,7 @@ const SETTLEMENT_WIRING: readonly (readonly [string, string])[] = [
   ['显示切换按状态和对手画，点了换状态', '<ShownSwitch shown={shown} rival={rival} onShow={setShown} />'],
   [
     '轨迹图按状态和对手画，画的是三边的日志',
-    '<RouteMap logs={{ you: you.log, novice: novice.log, oracle: oracle.log }} params={params} shown={shown} rival={rival} />',
+    '<RouteMap logs={{ you: you.log, novice: novice.log, oracle: oracle.log }} params={params} shown={shown} rival={rival} stamp={stampOf(settlement)} />',
   ],
   ['事后看那一块拿 hindsight、房里多乱和 params', '<HindsightBlock hindsight={hindsight} mess={settlement.mess} params={params} />'],
   ['结论挂上以后取得焦点', 'useEffect(() => { headingRef.current?.focus(); }, []);'],
@@ -1127,7 +1176,8 @@ describe('接线（照源码查）', () => {
       ['对手切换按钮写死新手按下', settlementSource, settlementProblems, '<RivalSwitch rival={rival}', '<RivalSwitch rival="novice"'],
       ['显示切换写死对手是新手：只看对手的按钮不跟着换名字', settlementSource, settlementProblems, 'shown={shown} rival={rival} onShow', 'shown={shown} rival="novice" onShow'],
       ['轨迹图写死两条都看', settlementSource, settlementProblems, 'params={params} shown={shown}', 'params={params} shown="both"'],
-      ['轨迹图写死对手是新手', settlementSource, settlementProblems, 'shown={shown} rival={rival} />', 'shown={shown} rival="novice" />'],
+      ['轨迹图写死对手是新手', settlementSource, settlementProblems, 'shown={shown} rival={rival} stamp', 'shown={shown} rival="novice" stamp'],
+      ['轨迹图不盖章', settlementSource, settlementProblems, 'stamp={stampOf(settlement)}', 'stamp={null}'],
       ['轨迹图画了两遍你的日志', settlementSource, settlementProblems, 'novice: novice.log', 'novice: you.log'],
       ['全知的线画的是新手的日志', settlementSource, settlementProblems, 'oracle: oracle.log', 'oracle: novice.log'],
       ['事后看那一块总是正在算', settlementSource, settlementProblems, '<HindsightBlock hindsight={hindsight}', '<HindsightBlock hindsight={null}'],

@@ -8,10 +8,12 @@
  * 每条性质只跑 HINDSIGHT_RUNS 局，TIMEOUT 照用。
  *
  * 1. 段和日志：段的开头正好是"一个动作一段，连着的等待合成一段"（这里另写一遍，segmentStarts 也要是它）；段接着段，第一段
- *    从 0 开始，最后一段到收工还车的结束；at、until、action、outcome 取自段里第一条和最后一条日志。
+ *    从 0 开始，最后一段到收工还车的结束；at、until、action、outcome（整个结果对象）取自段里第一条和最后一条日志；这里的
+ *    世界没有事件（generate 还不掷），prompt 都是 null。带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
  *    亏损：每段是不是负数的整数，不超过 max(0, 遗憾值)，加起来正好是 max(0, 遗憾值)。遗憾值另算：你的 score 减开工那份
  *    计划（oraclePlan(world, initial(world))）的成绩。
- * 2. 挑出来的（hindsight，交给它深度冻结的副本）：refusals 正好是敲门被拒的段，按时刻，亏 0 分钟的也在；moments 是其余亏损
+ * 2. 挑出来的（hindsight，交给它深度冻结的副本）：refusals 正好是白跑的段（敲门被拒、听到淋浴声，带原因），按时刻，亏 0
+ *    分钟的也在；moments 是其余亏损
  *    大于 0 的段里挑的，间数是 min(HINDSIGHT_MOMENTS, 能挑的段数)，没挑上的不比挑上的亏得多，一样多时没挑上的更晚；按时刻排。
  * 3. advice：不是等待，不早于段的开头。从段开头的状态原地等到 advice.at（每次等 min(waitStepMinutes, 剩下的分钟数)），
  *    再做 advice 的动作，apply 不抛错。照着打算做的段不亏：这一段是一个不是等待的动作，正好是 advice 的动作，advice.at 就是
@@ -52,14 +54,13 @@ import {
   hindsightSegments,
   HINDSIGHT_MOMENTS,
   segmentStarts,
-  settle,
   type MessLuck,
   type Segment,
 } from '../src/ui/settlement';
 import { play } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze, lastOf, picksArb, playShift, policyChooser, seedArb, TIERS, TIMEOUT } from './helpers/play';
-import { NOVICE_GHOST, ORACLE_GHOST, statesAlong } from './helpers/settlement';
+import { NOVICE_GHOST, ORACLE_GHOST, scoredSettle, statesAlong } from './helpers/settlement';
 
 /** 每条性质跑多少局。 */
 const HINDSIGHT_RUNS = 20;
@@ -141,9 +142,18 @@ function actionKey(action: Action): string {
   }
 }
 
-/** 敲门被拒的段：动作是打扫，结果是被拒。 */
+/** 白跑的原因：敲门被拒、听到淋浴声；别的段是 null（这里另写一遍，不用 settlement.ts 的 wastedCause）。 */
+function wasted(segment: Segment): 'knockRefused' | 'showerNoise' | null {
+  if (segment.action.type !== 'service') return null;
+  const { outcome } = segment;
+  if (outcome.type === 'knockRefused') return 'knockRefused';
+  if (outcome.type === 'turnedBack' && outcome.reason === 'showerNoise') return 'showerNoise';
+  return null;
+}
+
+/** 单列的段：敲门被拒、听到淋浴声。 */
 function isRefusal(segment: Segment): boolean {
-  return segment.action.type === 'service' && segment.outcome === 'knockRefused';
+  return wasted(segment) !== null;
 }
 
 /** 你的成绩和开工那份计划的成绩之差：另算的遗憾值。 */
@@ -176,7 +186,8 @@ describe('事后看：段和日志、亏损', () => {
             expect(segment.at, label).toBe(first.start);
             expect(segment.until, label).toBe(lastEntry.end);
             expect(segment.action, label).toStrictEqual(first.action);
-            expect(segment.outcome, label).toBe(first.outcome.type);
+            expect(segment.outcome, label).toStrictEqual(first.outcome);
+            expect(segment.prompt, label).toBeNull();
             expect(segment.until, label).toBe(segments[k + 1]?.at ?? final.minute);
           });
           expect(at(segments, 0).at, label).toBe(0);
@@ -211,11 +222,12 @@ describe('事后看：挑出来的', () => {
           const { moments, refusals } = hindsight(frozenCopy(world), frozenCopy(final));
 
           expect(refusals, label).toStrictEqual(
-            segments.flatMap((segment) =>
-              segment.action.type === 'service' && segment.outcome === 'knockRefused'
-                ? [{ at: segment.at, room: segment.action.room, loss: segment.loss }]
-                : [],
-            ),
+            segments.flatMap((segment) => {
+              const cause = wasted(segment);
+              return segment.action.type === 'service' && cause !== null
+                ? [{ at: segment.at, room: segment.action.room, cause, loss: segment.loss }]
+                : [];
+            }),
           );
 
           const eligible = segments.filter((segment) => !isRefusal(segment) && segment.loss > 0);
@@ -359,10 +371,10 @@ describe('结算：全知、遗憾值和房里多乱', () => {
           const world = generate(input.seed, params);
           const final = finalOf(world, input);
           const label = `${input.seed} ${input.kind}`;
-          const result = settle(world, final);
+          const result = scoredSettle(world, final);
           const plan = oraclePlan(world, initial(world));
           const followed = play(world, initial(world), ...plan.actions);
-          expect(result.oracle, label).toStrictEqual(settle(world, followed).you);
+          expect(result.oracle, label).toStrictEqual(scoredSettle(world, followed).you);
           expect(result.oracle.score.equivalentFinish, label).toBe(plan.equivalentFinish);
           expect(result.regret, label).toBe(result.you.score.equivalentFinish - plan.equivalentFinish);
           expect(result.oracle.score.equivalentFinish, label).toBeLessThanOrEqual(result.novice.score.equivalentFinish);

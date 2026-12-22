@@ -2,7 +2,8 @@
  * 时间轴（docs/DESIGN.md 的"主界面的四个部件"）：开工到 17:00 的一条横线，指针是现在。画什么由 timelineModel.ts 算出，
  * 这里只管画：横向位置按轴上的百分比放；字用 HTML 写，窄屏上也不缩小。文字一律从语言包取。
  *
- * 从上到下：指针上方的"现在"；时限小旗的字（可能分几行）；轴（浅色带、14:30 的线、刻度、休息过的那一段、小点、指针）；
+ * 从上到下：指针上方的"现在"；时限小旗的字（可能分几行：贵宾的在下面，催房的在最上面，这一档掷得出催房就从开工起留着
+ * 那一行，timelineModel.ts 开头第 5 条）；轴（浅色带、14:30 的线、刻度、休息过的那一段、小点、指针）；
  * 刻度的钟点；最下一行是说明：还没休息时 10:30 下面写"可以休息"、14:30 下面写"没休息就只能休息"，休息过了在那一段下面
  * 写"休息"；16:00、17:00 下面写"目标下班""强制下班"，窄屏上不写（index.css，同旗上的字），16:00 那句离"休息"太近时
  * 也不写（timelineModel.ts 的 targetNote）。
@@ -23,7 +24,11 @@ export interface TimelineProps extends ScreenProps {
   readonly preview?: Preview | null;
 }
 
-/** 竖直方向的布局（像素）：每一行的高度，以及最下面一行旗字和轴之间的空隙。 */
+/**
+ * 竖直方向的布局（像素）：每一行的高度，以及最下面一行旗字和轴之间的空隙。轨道一共 86 加每行旗 20 像素（至少一行），
+ * 时间轴再加上下内边距和边框 6 像素：标准、紧档两行贵宾加一行催房是 152 像素，周末档三行贵宾加一行催房是 172 像素
+ * （index.css 贴顶时的 scroll-margin-top 照它定）。
+ */
 const NOW_ROW = 24;
 const LANE = 20;
 const AXIS_GAP = 14;
@@ -129,7 +134,8 @@ export function Timeline({ view, params, preview = null }: TimelineProps) {
             key={comeBack.room}
             className="tl-dot"
             data-room={comeBack.room}
-            title={t.timeline.comeBackTitle(comeBack.room, toClock(comeBack.at))}
+            data-cause={comeBack.cause}
+            title={t.timeline.comeBackTitle[comeBack.cause](comeBack.room, toClock(comeBack.at))}
             style={{ left: at(comeBack.at), top: axisY - 4 }}
           />
         ))}

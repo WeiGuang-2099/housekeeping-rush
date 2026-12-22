@@ -184,13 +184,13 @@ describe('已知信息', () => {
     ]);
   });
 
-  it('续住房：没敲过门；敲门被拒写回来时间；做完写完成时刻和脏乱', () => {
+  it('续住房：没敲过门；敲门被拒写回来时间（原因是敲门被拒）；做完写完成时刻和脏乱', () => {
     const world = controlledWorld({ 1203: stayover({ availableFrom: 100, mess: 'disaster' }) });
     const start = initial(world);
     expect(factsAt(world, start, 1203)).toEqual([{ code: 'notKnocked' }]);
     const refused = play(world, start, act.service(1203));
     const comeBack = comeBackOf(world, refused, 1203);
-    expect(factsAt(world, refused, 1203)).toEqual([{ code: 'comeBack', at: comeBack }]);
+    expect(factsAt(world, refused, 1203)).toEqual([{ code: 'comeBack', at: comeBack, cause: 'refused' }]);
     const done = play(world, waitUntil(world, refused, comeBack), act.service(1203));
     expect(factsAt(world, done, 1203)).toEqual([
       { code: 'done', at: comeBack + 24 },
@@ -216,7 +216,7 @@ describe('已知信息', () => {
     const refused = play(world, lifted, act.service(1205));
     expect(factsAt(world, refused, 1205)).toEqual([
       { code: 'lifted' },
-      { code: 'comeBack', at: comeBackOf(world, refused, 1205) },
+      { code: 'comeBack', at: comeBackOf(world, refused, 1205), cause: 'refused' },
     ]);
   });
 
@@ -261,7 +261,7 @@ describe('已知信息', () => {
     const view = viewAt(world, initial(world));
     const room = view.rooms.find((candidate) => candidate.id === 1205);
     if (room === undefined) throw new Error('View 里没有 1205');
-    const message = errorOf(() => roomFacts(room, view.minute, world.params, { lastCallAt: null, stillHung: [] }));
+    const message = errorOf(() => roomFacts(room, view, world.params, { lastCallAt: null, stillHung: [] }));
     expect(message).toContain('1205');
   });
 });
@@ -818,7 +818,7 @@ describe('roomInfos', () => {
     expect(infos.map((info) => info.room)).toEqual(view.rooms);
     for (const info of infos) {
       expect(info.status).toBe(roomStatus(info.room, view.minute));
-      expect(info.facts).toEqual(roomFacts(info.room, view.minute, world.params, memory));
+      expect(info.facts).toEqual(roomFacts(info.room, view, world.params, memory));
     }
   });
 });

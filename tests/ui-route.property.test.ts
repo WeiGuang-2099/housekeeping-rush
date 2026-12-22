@@ -7,8 +7,9 @@
  * 2. 每个 walk 要么是同层相邻门位（门位差 1，时长 walkMinutesPerDoor），要么是乘电梯（两层的门位 0，时长 liftMinutes）；
  *    steps 的时刻不倒退：每一项的开始不早于上一项的结束。
  * 3. walk 的分钟数加起来等于 score(world, 终态).walkedMinutes。
- * 4. 结的个数等于结果是 cleaned 或 interrupted 的日志条数，截断的结等于 interrupted 的条数，结的房号顺序和这些日志一致；
- *    叉的个数和房号顺序同 knockRefused 的日志。
+ * 4. 结的个数等于结果是 cleaned 或 interrupted 的日志条数，截断的结（到下班也没做完，unfinished）等于 interrupted 的条数，
+ *    结的房号顺序和这些日志一致；叉的个数和房号顺序同 knockRefused 的日志。这里的世界都没有事件（generate 还不掷），
+ *    带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
  * 5. 等待的分钟数加起来等于 waited 的分钟数之和；每个门位至多一个圆点；圆点个数等于等过的不同门位数。
  * 6. 画法（SIDES 的三边各一次）：首尾是 lanePoint(start)、lanePoint(end)；相邻两点横坐标相同或纵坐标相同；所有点都在 0 到 width、
  *    0 到 height 之间；结（连同半径）在它的房间方块里；叉在走廊里、位于门和这一边的车道之间；画出的结、叉、圆点个数和
@@ -111,7 +112,7 @@ function checkRoute(world: World, final: State): void {
   const crosses = route.steps.flatMap((step) => (step.kind === 'cross' ? [step] : []));
   const cleaned = cleanings(final.log);
   expect(knots.map((knot) => knot.room), label).toEqual(cleaned.rooms);
-  expect(knots.filter((knot) => knot.cut).length, label).toBe(cleaned.cut);
+  expect(knots.filter((knot) => knot.ending === 'unfinished').length, label).toBe(cleaned.cut);
   expect(crosses.map((cross) => cross.room), label).toEqual(
     final.log.flatMap(({ outcome }) => (outcome.type === 'knockRefused' ? [outcome.room] : [])),
   );
@@ -204,7 +205,7 @@ function featuresOf(world: World, final: State): Set<string> {
   const found = new Set<string>();
   const route = routeOf(final.log, world.params);
   if (route.steps.some((step) => step.kind === 'walk' && step.from.floor !== step.to.floor)) found.add('乘电梯');
-  if (route.steps.some((step) => step.kind === 'knot' && step.cut)) found.add('截断的结');
+  if (route.steps.some((step) => step.kind === 'knot' && step.ending === 'unfinished')) found.add('截断的结');
   if (route.steps.some((step) => step.kind === 'cross')) found.add('敲门被拒');
   const waited = final.log.filter((entry) => entry.outcome.type === 'waited');
   if (waited.some((entry, index) => waited.findIndex((other) => samePlace(other.to, entry.to)) !== index)) {

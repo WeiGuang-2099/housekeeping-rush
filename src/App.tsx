@@ -48,7 +48,8 @@
  *    和当前 result 是同一个对象的那一份，换了一班不显示上一班的，没算好以前交给结算页的是 null（写"正在算"）。effect 的
  *    依赖只有 result：回到班次、再看结算只改 page，result 不变，不重算，算好的那一份留着；effect 的清理取消还没跑的那一次
  *    （换了一班、卸载）。服务端渲染不跑 effect，画出来总是"正在算"。hindsightProps 抛错（引擎或全知算错了）时存 'failed'，
- *    那一块写"没算出来"，不一直写"正在算"；错照样抛出去，留在控制台，不吞掉。
+ *    那一块写"没算出来"，不一直写"正在算"；错照样抛出去，留在控制台，不吞掉。判负的班次没有成绩，也就没有事后看
+ *    （结算页不画那一块），不算。
  * 10. 本机成绩（关口以后的第 3 批，2026-12-14，docs/DESIGN.md 技术架构的"本机成绩"，规则在 src/ui/records.ts）：存储由
  *    属性 store 传进来（main.tsx 给 browserStore()，不给是 null：不读也不记，测试大多这样）。
  *    - 记：结算数据 result 变了（新的一班结束了）就在 layout effect 里记一次（recordPlay：读出以前的成绩簿，算出这一次是
@@ -60,7 +61,9 @@
  *      再玩完都交给它接着记（records.ts 开头第 6 条），第几次、练习和首页的上次成绩在这次打开页面里照样对。
  *    - 首页的上次成绩：画首页时读一次（readHome，只读；有 pending 就看它），按这一班（recordKey）找；换了一班（选难度、
  *      回首页）重新读。回首页时上一班已经记好了，读到的就是它。
- *    - 复制挑战：话里的第几次取记下的这一次；还没记下时（用户看不到这一刻）当第一次写。
+ *    - 复制挑战：话里的第几次取记下的这一次；还没记下时（用户看不到这一刻）当第一次写。判负、违规的这一次照实写
+ *      （format.ts 的 challengeText）。
+ *    - 判负的班次也记一次（records.ts 的 playResultOf：没有成绩，算玩过一次），违规的照常记成绩、不算最好的一次。
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -135,10 +138,10 @@ export function AppView({ model, dispatch, store = null }: AppViewProps) {
   const data = useMemo(() => screenProps(model), [model]);
   // 结算只在班次结束以后算；切屏只改 page，world 和 state 不变，不重算（文件开头第 5 条）。
   const result = useMemo(() => (model.state.ended === null ? null : settlementProps(model)), [model.world, model.state]);
-  // 事后看：结算数据变了，等这一帧画完再算；渲染时只认这一份结算数据的（文件开头第 9 条）。
+  // 事后看：结算数据变了，等这一帧画完再算，判负的班次不算；渲染时只认这一份结算数据的（文件开头第 9 条）。
   const [found, setFound] = useState<HindsightFor | null>(null);
   useEffect(() => {
-    if (result === null) return undefined;
+    if (result === null || result.settlement.kind === 'failed') return undefined;
     return afterPaint(() => {
       try {
         setFound({ result, hindsight: hindsightProps(model) });

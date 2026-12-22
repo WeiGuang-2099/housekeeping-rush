@@ -654,7 +654,8 @@ describe('AppView：按 page 画哪一屏，回调派发什么', () => {
   it('首页的上次成绩：给了存储就按这一班读（这一班玩过就是它，没玩过就是最近玩完的那一班），只读不写；没给存储是 null', () => {
     const model = openHome(link.seed, link.tier, false);
     const key = recordKey(model);
-    const result: PlayResult = { finish: 455, lead: 12, regret: 30 };
+    const result: PlayResult = { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false };
+    const earlier: PlayResult = { kind: 'scored', finish: 470, lead: -3, regret: 45, violation: false };
     const other: RecordKey = { seed: 'other', tier: 'tight', version: key.version };
     // 只有别的一班：写最近玩完的那一班。
     const store = memoryStore();
@@ -664,13 +665,13 @@ describe('AppView：按 page 画哪一屏，回调派发什么', () => {
       onlyElement(callInRender(AppView, { model, dispatch: ignore, store: s }), HomeScreen).props as HomeScreenProps;
     expect(homeWith(store).record).toEqual({ kind: 'last', tier: 'tight', last: result });
     // 这一班也玩完过两次：写这一班的。
-    recordPlay(store, key, { finish: 470, lead: -3, regret: 45 });
+    recordPlay(store, key, earlier);
     recordPlay(store, key, result);
     expect(homeWith(store).record).toEqual({
       kind: 'shift',
       plays: 2,
-      first: { finish: 470, lead: -3, regret: 45 },
-      best: { ...result, play: 2 },
+      first: earlier,
+      best: { finish: 455, lead: 12, regret: 30, play: 2 },
     });
     const after = store.items.get(RECORDS_KEY);
     homeWith(store);
@@ -1005,8 +1006,8 @@ const APP_WIRING: readonly (readonly [string, string])[] = [
   ['事后看等画完再算：从 later.ts 导入 afterPaint', "import { afterPaint } from './ui/later';"],
   ['算好的事后看连同算它时的结算数据存下，开始没有', 'const [found, setFound] = useState<HindsightFor | null>(null);'],
   [
-    '结算数据变了才算事后看（依赖只有 result，切屏不重算）：班次没结束不算，等这一帧画完再调 hindsightProps，清理时取消；抛错时记下没算出来，错照样抛出去',
-    "useEffect(() => { if (result === null) return undefined; return afterPaint(() => { try { setFound({ result, hindsight: hindsightProps(model) }); } catch (error) { setFound({ result, hindsight: 'failed' }); throw error; } }); }, [result]);",
+    '结算数据变了才算事后看（依赖只有 result，切屏不重算）：班次没结束、判负的班次不算，等这一帧画完再调 hindsightProps，清理时取消；抛错时记下没算出来，错照样抛出去',
+    "useEffect(() => { if (result === null || result.settlement.kind === 'failed') return undefined; return afterPaint(() => { try { setFound({ result, hindsight: hindsightProps(model) }); } catch (error) { setFound({ result, hindsight: 'failed' }); throw error; } }); }, [result]);",
   ],
   ['渲染时只认当前这一份结算数据的事后看', 'const hindsight = found !== null && found.result === result ? found.hindsight : null;'],
   ['事后看交给结算页', 'hindsight={hindsight}'],
@@ -1238,7 +1239,8 @@ describe('接线（照源码查）', () => {
       ['事后看不从 shift.ts 导入 hindsightProps', appSource, appWiringProblems, '  hindsightProps,\n', ''],
       ['事后看的依赖写成 [model]：回到班次、再看结算也重算', appSource, appWiringProblems, '\n    });\n  }, [result]);', '\n    });\n  }, [model]);'],
       ['事后看的依赖写成空数组：只算第一班', appSource, appWiringProblems, '\n    });\n  }, [result]);', '\n    });\n  }, []);'],
-      ['事后看在班次结束以前也算（hindsight 会抛错）', appSource, appWiringProblems, 'if (result === null) return undefined;', ''],
+      ['事后看在班次结束以前也算（hindsight 会抛错）', appSource, appWiringProblems, "if (result === null || result.settlement.kind === 'failed') return undefined;", ''],
+      ['判负的班次也算事后看（hindsight 会抛错）', appSource, appWiringProblems, " || result.settlement.kind === 'failed'", ''],
       ['事后看的清理不取消：换了一班还会算上一班的', appSource, appWiringProblems, 'return afterPaint(', 'afterPaint('],
       ['事后看同步算：结算页要等它算完才画出来', appSource, appWiringProblems, 'return afterPaint(() => {', 'return (() => {'],
       ['事后看抛错时不记没算出来：那一块一直写正在算', appSource, appWiringProblems, "setFound({ result, hindsight: 'failed' });", ''],

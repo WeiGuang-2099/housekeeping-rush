@@ -22,8 +22,8 @@ const TITLE = '客房冲刺';
 
 export const zhUi: UiText = {
   title: TITLE,
-  goal: (vipLate, unfinished) =>
-    `成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
+  goal: (vipLate, rushLate, unfinished) =>
+    `成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，催房超时每间罚 ${rushLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
   tier: { standard: '标准档', tight: '紧档', weekend: '周末档' },
   kind: { departure: '退房', stayover: '续住', dnd: '请勿打扰' },
   kindShort: { departure: '退', stayover: '续', dnd: '勿扰' },
@@ -59,7 +59,11 @@ export const zhUi: UiText = {
     rush: '催房',
     vipTitle: (room, clock, overdue) => `${room} 贵宾时限 ${clock}${overdue ? '，超时' : ''}`,
     rushTitle: (room, clock, overdue) => `${room} 催房时限 ${clock}${overdue ? '，超时' : ''}`,
-    comeBackTitle: (room, clock) => `${room} 客人说 ${clock} 后可进`,
+    comeBackTitle: {
+      refused: (room, clock) => `${room} 客人说 ${clock} 以后再来`,
+      shower: (room, clock) => `${room} 听到淋浴声，${clock} 以后再来`,
+      guestBack: (room, clock) => `${room} 客人回来了，说 ${clock} 以后再来`,
+    },
     previewTo: (clock) => `预览到 ${clock}`,
   },
 
@@ -86,7 +90,11 @@ export const zhUi: UiText = {
     lateCheckout: (clock) => `延迟退房，${clock} 退`,
     departed: '已退房',
     notDeparted: '还没报已退',
-    comeBack: (clock) => `${clock} 后可进`,
+    comeBack: {
+      refused: (clock) => `客人说 ${clock} 以后再来`,
+      shower: (clock) => `听到淋浴声，${clock} 以后再来`,
+      guestBack: (clock) => `客人回来了，说 ${clock} 以后再来`,
+    },
     notKnocked: '还没敲过门',
     stillHung: (clock) => `${clock} 确认仍挂牌`,
     neverConfirmed: '还没确认过有没有摘牌',
@@ -96,6 +104,9 @@ export const zhUi: UiText = {
     mess: (mess, minutes) => `${mess} ${minutes} 分钟`,
     workDone: (done, total) => `已做 ${done}/${total} 分钟`,
     done: (clock) => `${clock} 完成`,
+    maintenance: '报修了',
+    lostRegistered: '登记了失物',
+    lostIgnored: '没管失物（违规）',
     // 开过门的在已知信息后面换一行接上房间描述（多数浏览器的提示框认换行）。
     summary: (room, kind, clue, facts, description) => {
       const head = facts.length === 0 ? `${room} ${kind} ${clue}` : `${room} ${kind} ${clue}：${facts.join('，')}`;
@@ -206,10 +217,57 @@ export const zhUi: UiText = {
     notFlagged: (room) => `${room} 还没报已退，先打给主管问问`,
     dndNotLifted: (room) => `${room} 挂着请勿打扰，还不知道摘牌：打给主管问问，或者路过它门口能看到`,
     cannotReachInTime: (room, hardStop) => `来不及在 ${hardStop} 前赶到 ${room} 门口`,
-    comeBackLater: (room, comeBackAt, arrival) => `${room} 的客人说 ${comeBackAt} 以后再来，现在出发 ${arrival} 就到了`,
+    comeBackLater: (room, comeBackAt, arrival) => `${room} 要 ${comeBackAt} 以后才能进，现在出发 ${arrival} 就到了`,
     linenShort: (room, needed, cart) => `布草不够：${room} 要 ${needed} 份，车里只剩 ${cart} 份`,
     breakNotTaken: '还没休息，不能收工',
     roomsLeft: (rooms) => `还有房间没做完：${rooms.join('、')}`,
+  },
+
+  events: {
+    promptLabel: '要回应的事件',
+    optionsLabel: '怎么回应',
+    lostProperty: (room, clock) => `${clock} 做完 ${room}，在房里捡到客人落下的东西。按规矩要装袋登记。`,
+    valuableLostProperty: (room, clock) =>
+      `${clock} 做完 ${room}，在房里捡到客人落下的钱包，是贵重物品。按规矩要装袋登记，再打给主管报失物。`,
+    impostor: (room, clock) =>
+      `${clock} 做完 ${room} 出门时，有人说自己住在这一层，请你帮忙开一下房门。按规矩只能请客人用自己的房卡开门。`,
+    more: (count) => `后面还有 ${count} 件要回应`,
+    register: (minutes) => `装袋登记，${minutes} 分钟`,
+    report: (minutes) => `装袋登记，再打给主管报失物，${minutes} 分钟`,
+    ignore: (minutes) => `不管它，${minutes} 分钟`,
+    refuse: (minutes) => `请对方用自己的房卡开门，${minutes} 分钟`,
+    open: '帮对方开门',
+    respondTitle: '回应事件',
+    registerPlan: (clock) => `${clock} 登记完`,
+    reportPlan: (clock) => `${clock} 报完；这通电话只报失物，不问房态`,
+    refusePlan: (clock) => `${clock} 说完`,
+    violationPlan: '这一班记违规：照常计分，结算页会标出来',
+    failPlan: '班次立即结束，判负，没有成绩',
+    shower: (room, clock, comeBackAt) => `${clock} 到 ${room} 门口，里面有淋浴声，${comeBackAt} 以后再来`,
+    guestBack: (room, clock, workDone, comeBackAt) =>
+      `${clock} ${room} 做到第 ${workDone} 分钟，客人回来了，请你 ${comeBackAt} 以后再来`,
+    linenShort: (room, needed, cart) =>
+      cart === 0
+        ? `车里没有布草了，${room} 第一次开门要 ${needed} 份，没进门`
+        : `车里只剩 ${cart} 份，不够 ${room} 第一次开门要的 ${needed} 份，没进门`,
+    tooLate: (room, hardStop) => `来不及在 ${hardStop} 前敲 ${room} 的门`,
+    resumed: (room, clock) => `${clock} 接着做完了 ${room}`,
+    resumedCut: (room, hardStop) => `接着做 ${room}，到 ${hardStop} 还没做完`,
+    towels: (clock, rooms, minutes, given) =>
+      given > 0
+        ? `${clock} 在 ${rooms.join('、')} 门口被叫住，加送毛巾 ${minutes} 分钟，车里少了 ${given} 份`
+        : `${clock} 在 ${rooms.join('、')} 门口被叫住要毛巾，车里没有了，没给，耽误 ${minutes} 分钟`,
+    guestStays: (room, clock) => `${clock} ${room} 的客人回来了，说请继续`,
+    rush: (room, deadline) => `前台催房：${room} 的客人已经走了，${deadline} 前做完`,
+    rushDone: (room, deadline, doneAt, inTime) =>
+      `前台催房：${room} 的客人已经走了，要 ${deadline} 前做完；${doneAt} ${inTime ? '已经做完了，赶上了' : '才做完，超时了'}`,
+    rushPassed: (room, deadline) => `前台催房：${room} 的客人已经走了，要 ${deadline} 前做完，已经超时了`,
+    maintenance: (room, minutes) => `${room} 要报修，花了 ${minutes} 分钟`,
+    registered: (clock) => `${clock} 登记完失物`,
+    reported: (clock) => `${clock} 登记完失物，也报给了主管`,
+    ignored: '不管失物，记了违规',
+    refusedImpostor: (clock) => `${clock} 请对方用自己的房卡开门了`,
+    failed: (clock) => `${clock} 班次就此结束：判负，没有成绩`,
   },
 
   link: {
@@ -222,10 +280,14 @@ export const zhUi: UiText = {
     copy: '复制挑战',
     copied: '已复制挑战，发给朋友，打开链接就是同一班',
     copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址，再写上你的成绩',
-    text: (tier, finish, novice, oracle, play, href) =>
+    text: (tier, finish, violation, novice, oracle, play, href) =>
       `${TITLE}，${tier}：${
         play > 1 ? `我第 ${play} 次玩这一班（练习），等效下班时间 ${finish}` : `我的等效下班时间是 ${finish}`
-      }，${novice}，${oracle}。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+      }${violation ? '（记了违规）' : ''}，${novice}，${oracle}。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+    failedText: (tier, play, href) =>
+      `${TITLE}，${tier}：${
+        play > 1 ? `我第 ${play} 次玩这一班（练习），判负了` : '我在这一班判负了'
+      }。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
   },
 
   shortcuts: {
@@ -247,10 +309,18 @@ export const zhUi: UiText = {
     regretBehind: (minutes) => `离全知还差 ${minutes} 分钟`,
     regretEven: '和全知一样',
     regretAhead: (minutes) => `比全知还早 ${minutes} 分钟`,
+    violation: {
+      lostProperty: (clock, room, saved) => `${clock} 在 ${room} 没登记失物，省了 ${saved} 分钟`,
+      impostor: (clock, room, saved) => `${clock} 在 ${room} 门口帮自称客人的人开了门，省了 ${saved} 分钟`,
+    },
+    violations: (items) => `这一班记了违规：${items.join('；')}。`,
+    failed: '判负',
+    failure: (clock, room) => `${clock} 在 ${room} 做完出门时，帮自称客人的人开了门。班次就此结束，没有成绩。`,
+    failedHeadline: (novice, oracle) => `新手和全知照常做完了这一班，等效下班时间：新手 ${novice}，全知 ${oracle}`,
     formula: '等效下班时间是还完车的时刻加上罚时，越早越好',
     noviceAbout: '新手和你看到的一样多，每一步都去最近的、看起来能进的房间，不看线索，也不看时限',
     oracleAbout:
-      '全知事先知道每间房的真相（几点退房、客人几点出门、房里多乱、几点摘牌），从开工排了一份计划照做。它是搜出来的近似最好成绩，不一定最好',
+      '全知事先知道每间房的真相（几点退房、客人几点出门、房里多乱、几点摘牌）和这一班会发生的事件，从开工排了一份计划照做。它是搜出来的近似最好成绩，不一定最好',
     tableLabel: '成绩',
     returned: '还完车',
     forced: (hardStop) => `${hardStop} 起强制下班`,
@@ -264,6 +334,8 @@ export const zhUi: UiText = {
     equivalentFinish: '等效下班时间',
     walked: '步行',
     minutes: (minutes) => `${minutes} 分钟`,
+    failedCell: '判负',
+    noScore: '不计',
     hindsightTitle: '事后看',
     pending: '正在算……',
     hindsightFailed: '事后看没算出来。',
@@ -272,13 +344,21 @@ export const zhUi: UiText = {
     did: {
       cleaned: (room) => `去做 ${room}`,
       interrupted: (room, hardStop) => `去做 ${room}，到 ${hardStop} 没做完`,
+      guestBack: (room) => `做 ${room} 做到一半，客人回来了`,
       knocked: (room) => `敲 ${room} 的门被拒`,
+      shower: (room) => `去 ${room}，听到淋浴声`,
+      linenShort: (room) => `去 ${room}，车里的布草不够，没进门`,
+      tooLate: (room, hardStop) => `去 ${room}，来不及在 ${hardStop} 前敲门`,
       restock: '回去补货',
       call: '打给主管',
       break: '去休息',
       wait: (until) => `等到 ${until}`,
       finish: '收工还车',
-      respond: '回应事件',
+      lostRegister: (room, valuable) =>
+        valuable ? `装袋登记 ${room} 的贵重失物，再打给主管报失物` : `装袋登记 ${room} 的失物`,
+      lostIgnore: (room) => `不管 ${room} 的失物`,
+      impostorRefuse: (room) => `做完 ${room} 出门时，请自称客人的人用自己的房卡开门`,
+      impostorOpen: (room) => `做完 ${room} 出门时，帮自称客人的人开了门`,
     },
     adviceNow: (plan, then) => (then === null ? `全知那时会${plan}` : `全知那时会${plan}，再去做 ${then}`),
     adviceLater: (clock, plan, then) =>
@@ -289,10 +369,16 @@ export const zhUi: UiText = {
       call: '打给主管',
       break: '去休息',
       finish: '收工还车',
-      respond: '回应事件',
+      lostRegister: (valuable) => (valuable ? '装袋登记、打给主管报失物' : '装袋登记'),
+      impostorRefuse: '请对方用自己的房卡开门',
     },
     refusal: (clock, room, loss) => (loss > 0 ? `${clock} 去敲 ${room}（亏 ${loss} 分钟）` : `${clock} 去敲 ${room}（没亏）`),
-    refusals: (items) => `敲门被拒是碰运气（全知事先知道客人在不在）：${items.join('、')}。`,
+    showerTrip: (clock, room, loss) =>
+      loss > 0 ? `${clock} 去 ${room} 听到淋浴声（亏 ${loss} 分钟）` : `${clock} 去 ${room} 听到淋浴声（没亏）`,
+    refusals: (items, shower) =>
+      shower
+        ? `白跑是碰运气（全知事先知道客人在不在、在不在洗澡）：${items.join('、')}。`
+        : `敲门被拒是碰运气（全知事先知道客人在不在）：${items.join('、')}。`,
     nothingToBlame: '事后看也挑不出亏的地方。',
     messier: (minutes) => `这一班房里比按客人类型估的乱，一共多打扫 ${minutes} 分钟，谁来做都一样。`,
     tidier: (minutes) => `这一班房里比按客人类型估的整洁，一共少打扫 ${minutes} 分钟，谁来做都一样。`,
@@ -309,14 +395,23 @@ export const zhUi: UiText = {
     shownYou: '只看你',
     shownRival: (who) => `只看${who}`,
     line: (who) => `${who}的路线`,
-    knot: '打扫，数字是第几间',
-    cut: (hardStop) => `${hardStop} 停下，没做完`,
-    cross: '敲门被拒',
+    knot: '打扫，数字是第几间做完的',
+    unfinished: '到下班也没做完',
+    cross: (causes) => `白跑：${causes.join('、')}`,
+    crossCause: { knockRefused: '敲门被拒', showerNoise: '听到淋浴声', linenShort: '布草不够', hardStop: '来不及敲门' },
     wait: '等待，越大等得越久',
     knotTitle: (who, room, from, to) => `${who} ${from} 到 ${to} 打扫 ${room}`,
-    cutTitle: (who, room, from, to) => `${who} ${from} 开始打扫 ${room}，${to} 停下，没做完`,
-    crossTitle: (who, room, clock) => `${who} ${clock} 敲 ${room} 的门被拒`,
+    resumedTitle: (who, room, from, to) => `${who} ${from} 回来接着打扫 ${room}，${to} 做完`,
+    unfinishedTitle: (who, room, from, to, resumed) =>
+      `${who} ${from} ${resumed ? '回来接着' : '开始'}打扫 ${room}，${to} 停下，到下班也没做完`,
+    crossTitle: {
+      knockRefused: (who, room, clock) => `${who} ${clock} 敲 ${room} 的门被拒`,
+      showerNoise: (who, room, clock) => `${who} ${clock} 到 ${room} 门口，听到淋浴声，没进门`,
+      linenShort: (who, room, clock) => `${who} ${clock} 到 ${room} 门口，车里的布草不够，没进门`,
+      hardStop: (who, room, clock, hardStop) => `${who} ${clock} 到 ${room} 门口，来不及在 ${hardStop} 前敲门`,
+    },
     waitTitle: (who, minutes) => `${who}在这里一共等了 ${minutes} 分钟`,
+    stamp: { violation: '违规', failed: '判负' },
     replay: '再玩这一局',
     newShift: '换一局',
     home: '回首页',
@@ -326,18 +421,29 @@ export const zhUi: UiText = {
     title: '你的记录',
     firstPlay: '这是你第一次玩完这一班，这次的成绩算数；再玩算练习。',
     staleFirst: '你在旧版本玩过这一班，后来规则或班次改过，那时的成绩不拿来比。这是改过以后你第一次玩完，这次的成绩算数；再玩算练习。',
-    practice: (play, first) => `这是你第 ${play} 次玩完这一班，算练习；算数的是第一次，等效下班时间 ${first}。`,
+    firstFailed: '这是你第一次玩这一班，第一次就判负了，这一班的第一次算判负；再玩算练习。',
+    staleFirstFailed:
+      '你在旧版本玩过这一班，后来规则或班次改过，那时的成绩不拿来比。改过以后你第一次玩就判负了，这一班的第一次算判负；再玩算练习。',
+    playScored: (finish) => `等效下班时间 ${finish}`,
+    playViolation: (finish) => `等效下班时间 ${finish}（记了违规）`,
+    playFailed: '判负了',
+    practice: (play, first) => `这是你第 ${play} 次玩完这一班，算练习；算数的是第一次，${first}。`,
+    thisFailed: '这一次判负。',
+    thisViolation: '这一次记了违规，不算最好的一次。',
+    firstBest: '以前几次都判负或者记了违规，这一次是你在这一班最好的一次。',
     newBest: (best, bestPlay, minutes) => `你在这一班原来最好的是第 ${bestPlay} 次，${best}；这次早 ${minutes} 分钟，是新的最好。`,
     tieBest: (best, bestPlay) => `你在这一班最好的是第 ${bestPlay} 次，${best}；这次一样早。`,
     belowBest: (best, bestPlay, minutes) => `你在这一班最好的是第 ${bestPlay} 次，${best}；这次晚 ${minutes} 分钟。`,
     local: '成绩只存在这个浏览器里，换个浏览器或者清除网站数据就没了。',
     notSaved: '这个浏览器没能存下这次的成绩，下次打开不记得。',
-    homeShift: (plays, first, best) =>
-      plays === 1
-        ? `你玩过这一班，等效下班时间 ${first}；再玩算练习。`
-        : `你玩过这一班 ${plays} 次：第一次等效下班时间 ${first}，最好的一次 ${best}；再玩算练习。`,
+    homeShift: (plays, first, best) => {
+      if (plays === 1) return `你玩过这一班，${first}；再玩算练习。`;
+      const bestPart = best === null ? '还没有一次没违规也没判负' : `最好的一次 ${best}`;
+      return `你玩过这一班 ${plays} 次：第一次${first}，${bestPart}；再玩算练习。`;
+    },
     homeStale: '你在旧版本玩过这一班，后来规则或班次改过，那时的成绩不拿来比；这次玩完的成绩算数。',
-    homeLast: (tier, finish, novice, oracle) => `上次（${tier}）：等效下班时间 ${finish}，${novice}，${oracle}。`,
+    homeLast: (tier, last, novice, oracle) => `上次（${tier}）：${last}，${novice}，${oracle}。`,
+    homeLastFailed: (tier) => `上次（${tier}）：判负了。`,
   },
 
   home: {
@@ -398,11 +504,17 @@ export const zhUi: UiText = {
     },
     walking: { term: '走路', text: (liftMinutes) => `换楼层坐电梯，一趟 ${liftMinutes} 分钟。点了房间，预览会写走几分钟。` },
     servicePoint: { term: '服务间', text: (floor) => `在 ${floor} 楼电梯旁，补货、休息、还车都在这里。没休息过不能收工。` },
+    events: {
+      term: '意外',
+      text: () =>
+        '班次里会有意外，发生了才知道。捡到失物、有人请你开门，要你选怎么做：按规矩做慢一点；不管失物记违规，帮人开门判负。',
+    },
     score: {
       term: '成绩',
-      text: (vipLate, unfinished) =>
-        `还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
+      text: (vipLate, rushLate, unfinished) =>
+        `还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，前台催房超时每间罚 ${rushLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
     },
+    previews: { term: '预览', text: () => '预览按不出意外算；出了意外，动作栏会写明。' },
     controls: {
       term: '操作',
       text: () => '先看预览，按“确认”才算数，键盘上 Enter 确认、Esc 取消；确认了不能撤销，刷新页面就从头再来。',

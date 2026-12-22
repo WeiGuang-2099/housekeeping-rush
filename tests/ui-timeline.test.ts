@@ -1,12 +1,25 @@
 /**
  * 时间轴上画什么（src/ui/timelineModel.ts）的单元测试：刻度和整点从参数和开工时刻来，休息的浅色带、14:30 的线和
  * 休息过的那一段，16:00 下面写不写说明（休息那一段的中点离 16:00 不到 NOTE_SPAN 分钟时不写，两侧的边界），
- * 时限的小旗和分行，回来时间的小点，以及 17:00 以后轴的右端。
+ * 时限的小旗和分行（贵宾的在下面几行，催房的在上面另起的几行；这一档掷得出催房就从开工起留一行），回来时间的小点
+ * （带原因），以及 17:00 以后轴的右端。带事件的世界上的休息那一段（加送毛巾停下以后才开始）和三种原因在
+ * tests/ui-events.test.tsx。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts），没有时限。
  */
 
 import { describe, expect, it } from 'vitest';
-import { fromClock, initial, observe, PARAMS, type LogEntry, type Minute, type State, type View, type World } from '../src/engine';
+import {
+  fromClock,
+  initial,
+  observe,
+  PARAMS,
+  type LogEntry,
+  type Minute,
+  type Params,
+  type State,
+  type View,
+  type World,
+} from '../src/engine';
 import { LABEL_SPAN, middleOf, NOTE_SPAN, percentOf, timelineModel, type TimelineFlag } from '../src/ui/timelineModel';
 import { act, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
@@ -17,7 +30,7 @@ function modelAt(world: World, state: State) {
   return timelineModel(observe(world, state), world.params);
 }
 
-/** 把 View 里几间房的催房时限换掉（阶段 0 没有事件，催房时限只能这样造）。 */
+/** 把 View 里几间房的催房时限换掉（一班至多一次催房，几面催房的旗挤在一起只能这样造）。 */
 function withRush(view: View, rush: Record<number, Minute>): View {
   return { ...view, rooms: view.rooms.map((room) => ({ ...room, rushDeadline: rush[room.id] ?? room.rushDeadline })) };
 }
@@ -212,9 +225,25 @@ describe('时限的小旗', () => {
     expect(overdue.flags[0]).toMatchObject({ room: 1204, done: false, overdue: true });
   });
 
-  it('分行：相差不到 LABEL_SPAN 分钟的旗放在不同的行，放进编号最小的够远的行', () => {
+  it('分行：同一种旗里相差不到 LABEL_SPAN 分钟的放在不同的行，放进编号最小的够远的行', () => {
+    const world = controlledWorld({
+      1201: departure({ vipDeadline: 270 }),
+      1202: departure({ vipDeadline: 270 + LABEL_SPAN / 2 }),
+      1203: departure({ vipDeadline: 270 + LABEL_SPAN }),
+      1204: departure({ vipDeadline: 270 + (LABEL_SPAN * 3) / 2 }),
+    });
+    const model = modelAt(world, initial(world));
+    const lanes = Object.fromEntries(model.flags.map((flag) => [flag.room, flag.lane]));
+    // 1203 离 1201 正好 LABEL_SPAN，回到第 0 行；1204 离第 0 行的 1203 不够远，离第 1 行的 1202 正好够远。
+    expect(lanes).toEqual({ 1201: 0, 1202: 1, 1203: 0, 1204: 1 });
+    // 贵宾两行，加上开工就给催房留的一行。
+    expect(model.lanes).toBe(3);
+  });
+
+  it('催房的旗在贵宾的那几行上面另起，自己分行；贵宾的旗不挪行', () => {
     const world = controlledWorld({ 1202: departure({ vipDeadline: 270 }) });
-    const view = withRush(observe(world, initial(world)), {
+    const start = observe(world, initial(world));
+    const view = withRush(start, {
       1201: 270 + LABEL_SPAN / 2,
       1203: 270 + LABEL_SPAN - 1,
       1204: 270 + LABEL_SPAN,
@@ -222,9 +251,32 @@ describe('时限的小旗', () => {
     });
     const model = timelineModel(view, world.params);
     const lanes = Object.fromEntries(model.flags.map((flag) => [flag.room, flag.lane]));
-    expect(lanes).toEqual({ 1202: 0, 1201: 1, 1203: 2, 1204: 0, 1205: 0 });
-    expect(model.lanes).toBe(3);
-    expect(model.flags.find((flag) => flag.room === 1201)?.kind).toBe('rush');
+    // 1204 和 1202 差 LABEL_SPAN，以前会和它放进同一行；现在催房只在贵宾那一行上面排：320、369、370 各占一行，470 回到第一行。
+    expect(lanes).toEqual({ 1202: 0, 1201: 1, 1203: 2, 1204: 3, 1205: 1 });
+    expect(model.lanes).toBe(4);
+    expect(model.flags.filter((flag) => flag.kind === 'rush').map((flag) => flag.room)).toEqual([1201, 1203, 1204, 1205]);
+    // 没有催房时贵宾的旗也在第 0 行，行数是贵宾一行加留给催房的一行。
+    const before = timelineModel(start, world.params);
+    expect(before.flags.map((flag) => [flag.room, flag.lane])).toEqual([[1202, 0]]);
+    expect(before.lanes).toBe(2);
+  });
+
+  it('一面催房的旗出来，正好落进开工就留着的那一行：行数不变，贵宾的旗不挪行（三档）', () => {
+    for (const tier of ['standard', 'tight', 'weekend'] as const) {
+      const deadlines = PARAMS[tier].vipDeadlines;
+      const world = controlledWorld(
+        Object.fromEntries(deadlines.map((deadline, index) => [1201 + index, departure({ vipDeadline: deadline })])),
+        { tier },
+      );
+      const start = observe(world, initial(world));
+      const before = timelineModel(start, world.params);
+      for (const at of [150, 270, 300, 330, 345]) {
+        const after = timelineModel(withRush(start, { 1207: at }), world.params);
+        expect(after.lanes, `${tier} ${at}`).toBe(before.lanes);
+        expect(after.flags.filter((flag) => flag.kind === 'vip')).toEqual(before.flags);
+        expect(after.flags.find((flag) => flag.kind === 'rush')?.lane).toBe(deadlines.length);
+      }
+    }
   });
 
   it('同一行里相邻两面旗至少隔 LABEL_SPAN 分钟（三档开工时的贵宾时限）', () => {
@@ -244,25 +296,36 @@ describe('时限的小旗', () => {
           expect(after.at - before.at).toBeGreaterThanOrEqual(LABEL_SPAN);
         }
       }
-      expect(model.lanes).toBe(byLane.size);
+      // 三档都掷得出催房：开工就给它留一行。
+      expect(model.lanes).toBe(byLane.size + 1);
     }
   });
 
-  it('没有时限时没有旗，行数是 0', () => {
+  it('没有时限时没有旗；掷得出催房（chancePerShift 大于 0）就留一行，掷不出的参数行数是 0', () => {
     const world = controlledWorld({});
     const model = modelAt(world, initial(world));
     expect(model.flags).toEqual([]);
-    expect(model.lanes).toBe(0);
+    expect(world.params.events.rushRequest.chancePerShift).toBeGreaterThan(0);
+    expect(model.lanes).toBe(1);
+    const standard = PARAMS.standard;
+    const noRush: Params = {
+      ...standard,
+      events: { ...standard.events, rushRequest: { ...standard.events.rushRequest, chancePerShift: 0 } },
+    };
+    const quiet = controlledWorld({}, { params: noRush });
+    expect(modelAt(quiet, initial(quiet)).lanes).toBe(0);
+    const vip = controlledWorld({ 1201: departure({ vipDeadline: 270 }) }, { params: noRush });
+    expect(modelAt(vip, initial(vip)).lanes).toBe(1);
   });
 });
 
 describe('回来时间的小点', () => {
-  it('敲门被拒的房间在回来时间处一个小点，做完以后没有', () => {
+  it('敲门被拒的房间在回来时间处一个小点（原因是敲门被拒），做完以后没有', () => {
     const world = controlledWorld({ 1203: stayover({ availableFrom: 100 }) });
     const refused = play(world, initial(world), act.service(1203));
     const model = modelAt(world, refused);
     const comeBack = observe(world, refused).rooms.find((room) => room.id === 1203)?.knownAvailableFrom;
-    expect(model.comeBacks).toEqual([{ room: 1203, at: comeBack }]);
+    expect(model.comeBacks).toEqual([{ room: 1203, at: comeBack, cause: 'refused' }]);
     const done = play(world, waitUntil(world, refused, comeBack ?? 0), act.service(1203));
     expect(modelAt(world, done).comeBacks).toEqual([]);
   });

@@ -29,7 +29,7 @@
  *    宽。键盘挪动焦点时让出时间轴和动作栏：主界面中间那一块（.shift-body）的控件上写 scroll-margin，上面只在够高的屏幕上、
  *    比最高的时间轴（按 Timeline.tsx 画出来的轨道算）高，下面比量过的动作栏高；不用页面的 scroll-padding（那样一按 Tab
  *    进动作栏页面就跳到最底下）。
- * 12. 做完的房间折成一行以后（同一天）：summary 只占字的宽度，手形指针，有焦点框。
+ * 12. 做完的房间折成一行以后（同一天）：summary 只占字的宽度（fit-content，字多时在格子里折行），手形指针，有焦点框。
  * 13. 本机成绩和复制挑战（关口以后的第 3 批，同一天）：结算页按钮那一行里，复制挑战和复制链接跟着前面三个按钮排，外面那一层
  *    .copy-link 不生成盒子（display: contents），提示锚在整行按钮下面、左右和这一行对齐（.st-actions 是定位的祖先）。
  *    "你的记录"最后一句和首页上次成绩下面的小字用 --quiet，首页上次成绩那一句用强调色，对 --sheet 都不低于 4.5:1（两处的
@@ -39,6 +39,10 @@
  *    都做不到。动效末尾一帧写明了值的几样（圆点的 transform、指针的 left、方块底色的 fill-opacity、状态图标、结果句和
  *    "现在几点"标签的 opacity、休息那一段和结果句的 clip-path），样式表都不给动到的元素设，放完正好接上画出来的样子，
  *    不会最后跳一下。
+ * 15. 事件的界面（2026-12-19）：时间轴从开工起给前台催房的旗留一行，最高的时间轴（周末档）变成 172 像素，第 11 条的
+ *    scroll-margin-top 跟着加大；有事件要回应时动作栏高得多，另有一条只在这时加大 scroll-margin-bottom 的规则
+ *    （.shift:has(.ab-prompt)），比量过的高度高。动作栏里那一块（.ab-prompt）的 opacity 由动效淡入，样式表不设（第 14 条）。
+ *    选项按钮和动作按钮一个样子，键盘走到时有焦点框；抢快的选项的预览加粗、加框，不用强调色（强调色只给做对了的时刻）。
  *
  * 样式表只有顶层规则和一层 @media 或 @container（自检查这一点），解析只认这几种。真的画出来是什么样（重叠、折行、横向滚动）留给
  * npm run dev 的手动检查。
@@ -484,6 +488,8 @@ describe('结算页的三列和事后看', () => {
 
 describe('时间轴贴在屏幕顶上', () => {
   const TALL = '(min-height: 560px)';
+  /** 有事件要回应时加大 scroll-margin-bottom 的那一条规则的选择器（第 15 条）。 */
+  const PROMPTED = '.shift:has(.ab-prompt) .shift-body *';
   /** 焦点框伸出控件多远（偏移加宽）。主界面的焦点框都是偏移 2、宽 2，以"怎么玩"的 summary 那一条为准。 */
   const RING = '.shift-guide > summary:focus-visible';
   const ringReach = (): number =>
@@ -519,8 +525,8 @@ describe('时间轴贴在屏幕顶上', () => {
     const [rule, ...others] = rulesFor('.shift-body *', TALL);
     expect(others).toEqual([]);
     const margin = pixels(rule?.declarations['scroll-margin-top'] ?? '');
-    // 时间轴的高：Timeline.tsx 画出来的轨道（tl-track 的 height）加上下内边距和上下边框。轨道多高只看旗分几行，旗是贵宾、
-    // 催房的时限，阶段 1 开工时就定了，所以每档取开工时的 View。
+    // 时间轴的高：Timeline.tsx 画出来的轨道（tl-track 的 height）加上下内边距和上下边框。轨道多高只看旗分几行：贵宾的旗
+    // 开工时就定了，催房的旗那一行开工就留着（timelineModel.ts 开头第 5 条），整班不变，所以每档取开工时的 View。
     const px = (value: string): number => (value === '0' ? 0 : pixels(value));
     const [padTop = '', , padBottom = padTop] = topLevel('.timeline', 'padding').split(' ');
     const border = pixels(topLevel('.timeline', 'border').split(' ')[0] ?? '');
@@ -531,8 +537,9 @@ describe('时间轴贴在屏幕顶上', () => {
       if (track === undefined) throw new Error(`${tier}：时间轴里找不到轨道的高`);
       return Number(track) + px(padTop) + px(padBottom) + 2 * border;
     });
-    // 自检：和 npm run dev 里量的一样，标准、紧档两面贵宾旗 132 像素，周末档三面分三行 152 像素。
-    expect(heights).toEqual([132, 132, 152]);
+    // 自检：标准、紧档两面贵宾旗分两行，周末档三面分三行，都再加留给催房的一行：152、152、172 像素（2026-12-14 在
+    // npm run dev 里量的是没有催房那一行时的 132、132、152）。
+    expect(heights).toEqual([152, 152, 172]);
     expect(margin).toBeGreaterThanOrEqual(Math.max(...heights) + ringReach());
   });
 
@@ -546,14 +553,64 @@ describe('时间轴贴在屏幕顶上', () => {
     const has = (prefix: string): CssRule[] =>
       RULES.filter((other) => Object.keys(other.declarations).some((name) => name.startsWith(prefix)));
     expect(has('scroll-padding')).toEqual([]);
-    // 只写在 .shift-body 里面的元素上：时间轴、动作栏和页头不在里面（ShiftScreen.tsx）。
-    expect(has('scroll-margin').map((other) => other.selectors)).toEqual([['.shift-body *'], ['.shift-body *']]);
+    // 只写在 .shift-body 里面的元素上：时间轴、动作栏和页头不在里面（ShiftScreen.tsx）。有事件要回应时另有一条（下一条测试）。
+    expect(has('scroll-margin').map((other) => other.selectors)).toEqual([
+      ['.shift-body *'],
+      ['.shift-body *'],
+      [PROMPTED],
+    ]);
+  });
+
+  it('有事件要回应时动作栏高得多：只在这时加大 scroll-margin-bottom，比量过的最高的动作栏高；和贴顶时的 scroll-margin-top 加起来比够高的屏幕矮', () => {
+    const [rule, ...others] = rulesFor(PROMPTED, null);
+    expect(others).toEqual([]);
+    expect(Object.keys(rule?.declarations ?? {})).toEqual(['scroll-margin-bottom']);
+    const prompted = pixels(rule?.declarations['scroll-margin-bottom'] ?? '');
+    // 2026-12-20 在 375 宽的屏幕上量的：上一步的结果三句、"有事件要先回应"、失物的说明两行、后面还有一件、两个选项按钮，
+    // 332 像素。焦点框也要露出来。
+    expect(prompted).toBeGreaterThanOrEqual(332 + ringReach());
+    expect(prompted).toBeGreaterThan(pixels(rulesFor('.shift-body *', null)[0]?.declarations['scroll-margin-bottom'] ?? ''));
+    const top = pixels(rulesFor('.shift-body *', TALL)[0]?.declarations['scroll-margin-top'] ?? '');
+    expect(top + prompted).toBeLessThan(560);
+  });
+});
+
+describe('要回应的事件', () => {
+  it('选项按钮和动作按钮写在同一条规则里（一个样子），键盘走到时和动作按钮一样有焦点框；窄屏和确认、取消一样矮一点', () => {
+    const [shared, ...others] = rulesFor('.ab-option', null);
+    expect(others).toEqual([]);
+    expect(shared?.selectors).toContain('.ab-button');
+    const [focus] = rulesFor('.ab-option:focus-visible', null);
+    expect(focus?.selectors).toContain('.ab-button:focus-visible');
+    expect(focus?.declarations['outline']).toBe('2px solid var(--accent)');
+    expect(rulesFor('.ab-option', NARROW).some((rule) => rule.selectors.includes('.ab-confirm'))).toBe(true);
+  });
+
+  it('事件那一块用墨色的竖线和别的字分开，说明是墨色；由程序取得焦点时不画焦点框，键盘走到时才画', () => {
+    expect(topLevel('.ab-prompt', 'border-left')).toBe('3px solid var(--ink)');
+    expect(topLevel('.ab-prompt-text', 'color')).toBe('var(--ink)');
+    expect(topLevel('.ab-prompt-text:focus', 'outline')).toBe('none');
+    expect(topLevel('.ab-prompt-text:focus-visible', 'outline')).toBe('2px solid var(--ink)');
+    expect(topLevel('.ab-prompt-more', 'color')).toBe('var(--quiet)');
+  });
+
+  it('抢快的选项（记违规、判负）的预览加粗、用墨色的框框起来，不用强调色', () => {
+    expect(topLevel('.ab-lines.is-grave', 'font-weight')).toBe('600');
+    expect(topLevel('.ab-lines.is-grave', 'border')).toBe('1.5px solid var(--ink)');
+    const touched = RULES.filter((rule) => rule.selectors.some((selector) => /\.ab-prompt|\.ab-option|is-grave/.test(selector)));
+    for (const rule of touched) {
+      for (const value of Object.values(rule.declarations)) {
+        // 焦点框照动作按钮用强调色，别的都不用。
+        if (rule.selectors.includes('.ab-option:focus-visible')) continue;
+        expect(value, rule.selectors.join(', ')).not.toContain('--accent');
+      }
+    }
   });
 });
 
 describe('做完的房间折成一行', () => {
-  it('summary 只占这一行字的宽度，指针是手形；键盘走到时有焦点框', () => {
-    expect(topLevel('.ts-more > summary', 'width')).toBe('max-content');
+  it('summary 只占这一行字的宽度，字多时在格子里折行（不用 max-content，那样会撑宽旁边那一栏），指针是手形；键盘走到时有焦点框', () => {
+    expect(topLevel('.ts-more > summary', 'width')).toBe('fit-content');
     expect(topLevel('.ts-more > summary', 'cursor')).toBe('pointer');
     expect(topLevel('.ts-more > summary:focus-visible', 'outline')).toBe('2px solid var(--accent)');
   });
@@ -603,6 +660,7 @@ describe('动效不写在样式表里', () => {
     [/\.fp-room-icon/, ['opacity']],
     [/\.ab-result/, ['opacity', 'clip-path']],
     [/\.tl-break/, ['clip-path']],
+    [/\.ab-prompt(?![\w-])/, ['opacity']],
   ];
 
   it('没有过渡和动画的声明，也没有 @keyframes：放不放、跳不跳到结束都由 animate.ts 管', () => {

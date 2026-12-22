@@ -170,11 +170,11 @@ describe('任务单', () => {
     );
   });
 
-  it('敲门被拒写回来时间，做完写完成时刻和脏乱', () => {
+  it('敲门被拒写回来时间（按敲门被拒的说法），做完写完成时刻和脏乱', () => {
     const refused = play(world, initial(world), act.service(1203));
     const comeBack = observe(world, refused).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
     if (comeBack === null) throw new Error('1203 没有回来时间');
-    expect(rowOf(render(TaskSheet, world, refused), 1203)).toContain(zhUi.taskSheet.comeBack(toClock(comeBack)));
+    expect(rowOf(render(TaskSheet, world, refused), 1203)).toContain(zhUi.taskSheet.comeBack.refused(toClock(comeBack)));
     const done = play(world, waitUntil(world, refused, comeBack), act.service(1203));
     const row = rowOf(render(TaskSheet, world, done), 1203);
     expect(row).toContain(zhUi.taskSheet.done(toClock(done.minute)));
@@ -383,7 +383,7 @@ describe('时间轴', () => {
     });
     const comeBack = observe(world, rested).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
     if (comeBack === null) throw new Error('1203 没有回来时间');
-    expect(html).toContain(zhUi.timeline.comeBackTitle(1203, toClock(comeBack)));
+    expect(html).toContain(zhUi.timeline.comeBackTitle.refused(1203, toClock(comeBack)));
   });
 });
 
@@ -463,12 +463,12 @@ describe('主界面', () => {
 
 /** 页头下面那一句目标和计分（整个 p 元素）。 */
 function goalOf(params: Params): string {
-  return `<p class="shift-goal">${zhUi.goal(params.penalties.vipLate, params.penalties.unfinished)}</p>`;
+  return `<p class="shift-goal">${zhUi.goal(params.penalties.vipLate, params.penalties.rushLate, params.penalties.unfinished)}</p>`;
 }
 
 describe('页头下面的目标和计分', () => {
   it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
-    '%s：紧跟在页头后面、"怎么玩"和时间轴前面，贵宾超时和没做完的每间罚时从参数读',
+    '%s：紧跟在页头后面、"怎么玩"和时间轴前面，贵宾超时、催房超时和没做完的每间罚时从参数读',
     (_name, params) => {
       const world = controlledWorld({}, { params });
       const html = renderScreen(world, initial(world));
@@ -490,11 +490,16 @@ describe('页头下面的目标和计分', () => {
     },
   );
 
-  it('分钟数真的写进去了：ODD_PARAMS 罚 35 和 50，和标准档的 30、45 不同；钉住中文的样子', () => {
-    expect(zhUi.goal(35, 50)).toContain('35');
-    expect(zhUi.goal(35, 50)).toContain('50');
-    expect(zhUi.goal(35, 50)).not.toBe(zhUi.goal(50, 35));
-    expect(zhUi.goal(30, 45)).toBe('成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 30 分钟，收工时没做完的房间每间罚 45 分钟');
+  it('分钟数真的写进去了：ODD_PARAMS 罚 35、25 和 50，和标准档的 30、20、45 不同；钉住中文的样子', () => {
+    expect(ODD_PARAMS.penalties).toEqual({ vipLate: 35, rushLate: 25, unfinished: 50 });
+    expect(zhUi.goal(35, 25, 50)).toContain('35');
+    expect(zhUi.goal(35, 25, 50)).toContain('25');
+    expect(zhUi.goal(35, 25, 50)).toContain('50');
+    expect(zhUi.goal(35, 25, 50)).not.toBe(zhUi.goal(50, 25, 35));
+    expect(zhUi.goal(35, 25, 50)).not.toBe(zhUi.goal(35, 50, 25));
+    expect(zhUi.goal(30, 20, 45)).toBe(
+      '成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 30 分钟，催房超时每间罚 20 分钟，收工时没做完的房间每间罚 45 分钟',
+    );
   });
 
   it('整班都在，不被替掉：开过门、敲门被拒、打过电话、预览动作、17:00 以后、班次结束以后都是同一句', () => {

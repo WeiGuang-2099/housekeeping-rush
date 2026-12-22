@@ -9,12 +9,15 @@
  * 也不算没做完。每个局面在途中用 expect 核对关键的时刻，规则或数值变了在这里先失败，免得后面的断言照着错的局面算。
  * 新手的走法不在这里写死，测试从 runShift 算（NOVICE_GHOST）。
  * endingMessages 是经 reducer（src/ui/shift.ts）的消息做完一班的写法，reducer 和 App 的测试用。
+ * scoredSettle、asScored 把结算收窄到有成绩的那一种（事件进界面以后 Settlement 分有成绩和判负两种，这里的局面都没有事件，
+ * 都有成绩），判负的抛错。
  */
 
 import { expect } from 'vitest';
 import { initial, runShift, type Action, type Ghost, type Params, type State, type World } from '../../src/engine';
 import { novice } from '../../src/policies/novice';
 import { oracle, oraclePlan } from '../../src/policies/oracle';
+import { settle, type ScoredSettlement, type Settlement } from '../../src/ui/settlement';
 import type { ShiftMessage } from '../../src/ui/shift';
 import { act, last, play, progress, waitUntil } from './drive';
 import { ODD_PARAMS } from './params';
@@ -348,4 +351,15 @@ export function statesAlong(world: World, state: State): State[] {
     states.push(play(world, before, entry.action));
   }
   return states;
+}
+
+/** 结算收窄到有成绩的那一种（文件开头）；判负的抛错。 */
+export function asScored(settlement: Settlement): ScoredSettlement {
+  if (settlement.kind !== 'scored') throw new Error('测试：这一班判负了，没有成绩');
+  return settlement;
+}
+
+/** settle 的结果收窄到有成绩的那一种（文件开头）：班次还没结束时照样是 settle 的报错，判负的抛错。 */
+export function scoredSettle(world: World, state: State): ScoredSettlement {
+  return asScored(settle(world, state));
 }

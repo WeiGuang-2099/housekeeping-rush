@@ -198,7 +198,8 @@ body {
  * 只露在两个圆角外面：贴住时盖住从圆角外面滚过去的东西，没贴住时落在上面"怎么玩"的下外边距里，和页面同色
  * （.shift-guide 的下外边距比阴影宽，盖不到"怎么玩"的焦点框）。矮的屏幕（横着拿的手机）上不贴：时间轴加上动作栏会占去
  * 大半屏。贴顶时，键盘把焦点挪到平面图、任务单里的控件上，浏览器要让它露在时间轴下面：scroll-margin-top 比时间轴
- * 最高的时候高（时间轴 86 像素加每行旗 20 像素再加 6 像素，周末档三面贵宾旗分三行是 152 像素）。
+ * 最高的时候高（时间轴 86 像素加每行旗 20 像素再加 6 像素；三档都从开工起给前台催房的旗留一行，周末档三面贵宾旗分三行，
+ * 加催房那一行是 172 像素），再留出焦点框和十几像素的余地。
  */
 @media (min-height: 560px) {
   .timeline {
@@ -209,7 +210,7 @@ body {
   }
 
   .shift-body * {
-    scroll-margin-top: 170px;
+    scroll-margin-top: 190px;
   }
 }
 
@@ -596,10 +597,12 @@ body {
 
 /*
  * 做完的房间折成一行（TaskSheet.tsx 的 FoldedFacts）：已知信息那一格只露出几点做完，点开再看多乱、打扫多久和描述。
- * summary 照浏览器的样子带展开的三角，点得到的只有这一行字，不是整格。
+ * summary 照浏览器的样子带展开的三角，点得到的只有这一行字，不是整格。宽度是 fit-content 不是 max-content：超了时的时限
+ * 和做完时的事件（报修了、登记了失物）都露在这一行时字多，max-content 不折行，会把旁边那一栏撑出屏幕（2026-12-20 在
+ * 1009 像素宽的窗口里量到撑到 1102 像素）；fit-content 字少时一样只占字的宽度，字多时在格子里折行。
  */
 .ts-more > summary {
-  width: max-content;
+  width: fit-content;
   cursor: pointer;
 }
 
@@ -765,6 +768,16 @@ body {
   scroll-margin-bottom: 250px;
 }
 
+/*
+ * 有事件要回应时动作栏高得多：2026-12-20 在 375 宽的屏幕上量，上一步的结果三句、"有事件要先回应"、失物的说明两行、
+ * 后面还有一件、两个选项按钮，332 像素（新手和手写规则在 400 班里碰到的排着两件的局面里字最多的一个）；冒充者的说明加
+ * 一句结果 253 像素，选了一个选项时 185 像素。只在这时加大，平常的那一条不动；和上面贴顶时的 scroll-margin-top 加起来
+ * 要比 560 像素小，所以最多到 370 像素。结果句更多的局面动作栏会更高，那时焦点挪到的控件可能有一点压在动作栏下面。
+ */
+.shift:has(.ab-prompt) .shift-body * {
+  scroll-margin-bottom: 360px;
+}
+
 /* 动作栏：贴在屏幕底部，滚动时也看得见。左边是预览，右边是五个按钮；窄屏上预览在上、按钮在下。 */
 
 .action-bar {
@@ -794,7 +807,8 @@ body {
 
 /*
  * 上一个动作的结果（开门看到、敲门被拒、主管报了什么、补完货、休息完，做完赶上时限的贵宾房、做完最后一间能做的房间，
- * 以及在门口看到的摘牌）：没选动作时写在提示的上面，最多三句。后面几句和提示或原因都紧贴着前一句，几句读起来是一块。
+ * 在门口看到的摘牌，以及这一步里的事件）：没选动作时写在提示的上面，平常一两句。后面几句和提示或原因都紧贴着前一句，
+ * 几句读起来是一块。
  */
 .ab-result {
   margin: 10px 0 0;
@@ -854,18 +868,77 @@ body {
   color: var(--quiet);
 }
 
+/*
+ * 要回应的事件（ActionBar.tsx 的 PromptPanel）：没选选项时在上一步的结果和原因下面，选了一个选项时在预览上面。左边一道
+ * 墨色的竖线和别的字分开；不用强调色（强调色只给决定做对了的时刻，motion.ts）。说明由程序取得焦点（读屏软件从这里读起，
+ * 焦点在它上面时 Enter 确认选中的选项），不画焦点框；用键盘走到它时才画。这一块的 opacity 由动效淡入（motion.ts），
+ * 样式表不设。
+ */
+.ab-prompt {
+  margin-top: 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--ink);
+}
+
+.ab-prompt:first-child {
+  margin-top: 0;
+}
+
+.ab-prompt-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.ab-prompt-text:focus {
+  outline: none;
+}
+
+.ab-prompt-text:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.ab-prompt-more {
+  margin: 2px 0 0;
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.ab-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ab-prompt + .ab-head {
+  margin-top: 10px;
+}
+
+/* 抢快的选项（记违规、判负）的预览：几句加粗，用墨色的框框起来，和平常的预览一眼分得开。 */
+.ab-lines.is-grave {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  font-weight: 600;
+}
+
 .ab-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-/* 结算页的按钮（.st-button）和班次结束后的"看结算"（.ab-settle）和动作按钮一个样子，但不复用 ab-button 这个类名：
-   主界面的测试按它数动作按钮。 */
+/* 结算页的按钮（.st-button）、班次结束后的"看结算"（.ab-settle）和事件的选项（.ab-option）和动作按钮一个样子，但不复用
+   ab-button 这个类名：主界面的测试按它数动作按钮。 */
 .ab-button,
 .ab-cancel,
 .ab-confirm,
 .ab-wait-option,
+.ab-option,
 .ab-settle,
 .st-button {
   min-height: 40px;
@@ -908,6 +981,7 @@ body {
 .ab-cancel:focus-visible,
 .ab-confirm:focus-visible,
 .ab-wait-option:focus-visible,
+.ab-option:focus-visible,
 .ab-settle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -953,7 +1027,9 @@ body {
   .ab-lines,
   .ab-cannot,
   .ab-hint,
-  .ab-result {
+  .ab-result,
+  .ab-prompt-text,
+  .ab-prompt-more {
     font-size: 13px;
   }
 
@@ -962,9 +1038,14 @@ body {
   }
 
   .ab-cancel,
-  .ab-confirm {
+  .ab-confirm,
+  .ab-option {
     min-height: 36px;
     padding: 4px 14px;
+  }
+
+  .ab-option {
+    font-size: 14px;
   }
 }
 
@@ -1045,6 +1126,17 @@ body {
 /* 遗憾值那一句紧跟在三边的等效下班时间下面，字一样大。 */
 .st-regret {
   margin: 2px 0 0;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * 判负的原因（几点在哪间房帮人开了门）紧跟在结论下面，违规那一句（几点在哪间房、省了几分钟）紧跟在遗憾值下面，
+ * 字都和遗憾值一样大，用墨色：这是这一班最要紧的一句，不淡显。
+ */
+.st-failure,
+.st-violation {
+  margin: 6px 0 0;
   font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -1187,6 +1279,11 @@ body {
   margin: 0;
   color: var(--quiet);
   font-size: 13px;
+}
+
+/* 判负的班次里你那一列的还完车和等效下班时间写"判负"（SettlementScreen.tsx 开头第 5 条）：不拆行。 */
+.st-failed-cell {
+  white-space: nowrap;
 }
 
 /*
@@ -1341,6 +1438,21 @@ body {
   margin: 0;
 }
 
+/*
+ * 章（RouteMap.tsx 开头第 5 条）：图上面靠右的一行，墨色方框里写"违规"或"判负"，像盖在图角上的章。是 HTML 不是 SVG，
+ * 图横着滚动时不跟着动，也不压住房间。用墨色不用强调色（这一页的强调色只给对手的线）。
+ */
+.rm-stamp {
+  width: fit-content;
+  margin: 0 0 6px auto;
+  padding: 2px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .rm-room rect {
   fill: var(--sheet);
   stroke: var(--line);
@@ -1385,7 +1497,8 @@ body {
   stroke: var(--accent);
 }
 
-.rm-knot.is-cut circle {
+/* 到下班也没做完的房间：虚线圈，不填色，不写数字（RouteMap.tsx 开头第 2 条）。 */
+.rm-knot.is-unfinished circle {
   fill: var(--paper);
   stroke-dasharray: 3 2;
 }
@@ -1400,10 +1513,6 @@ body {
 
 .rm-knot.is-you .rm-knot-order {
   fill: var(--paper);
-}
-
-.rm-knot.is-you.is-cut .rm-knot-order {
-  fill: var(--ink);
 }
 
 .rm-knot.is-novice .rm-knot-order,
@@ -1485,7 +1594,7 @@ body {
   stroke-width: 1.5;
 }
 
-.rm-key-knot.is-cut circle {
+.rm-key-knot.is-unfinished circle {
   stroke-dasharray: 3 2;
 }
 
