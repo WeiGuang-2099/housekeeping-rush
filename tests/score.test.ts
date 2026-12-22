@@ -2,7 +2,7 @@
  * score 的单元测试：等效下班时间、未完成、请勿打扰房按真相算、收工时刻、贵宾和催房的时限、违规，
  * 以及只给结束的班次计分。
  *
- * 标准档的数值：退房房 30 分钟（灾难 48），续住房和请勿打扰房 15 分钟；休息 30 分钟，还车 5 分钟，打电话 2 分钟。
+ * 标准档的数值：退房房 30 分钟（灾难 48），续住房和请勿打扰房 15 分钟；休息 30 分钟，还车 5 分钟，打电话 2 分钟（HAND_PARAMS）。
  * 罚时：贵宾房超时每间 30 分钟，催房超时每间 20 分钟，未完成每间 45 分钟。17:00 是 510。
  * 服务间是 12 楼门位 0；从 12 楼门位 d 走回去 d 分钟，从 13 楼门位 d 走回去 d + 4 分钟。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房：不算未完成，也不挡收工。
@@ -13,14 +13,14 @@
 import { describe, expect, it } from 'vitest';
 import { score as scoreFromIndex } from '../src/engine';
 import { generate } from '../src/engine/generate';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { initial } from '../src/engine/rules';
 import { score } from '../src/engine/score';
 import type { LogEntry, Minute, State, World } from '../src/engine/types';
 import { act, errorOf, last, play, progress, waitUntil, withRush } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { at } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
 /** 三项罚时都是 0。 */
 const NO_PENALTIES = { vipLate: 0, rushLate: 0, unfinished: 0 };
@@ -257,7 +257,7 @@ describe('请勿打扰房按真相算', () => {
   it('强制下班时，还车在 17:00 以后才开始，收工时刻仍是 17:00（自定义参数让休息跨过 17:00）', () => {
     // 按现有参数，强制下班的还车总是在 17:00 整开始，分不出"17:00"和"最后一条日志的 start"。
     // 所以把休息窗口的上界改到 16:50（500），让 16:49 开始的休息跨过 17:00。
-    const params: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 500 } };
+    const params: Params = { ...HAND_PARAMS.standard, shift: { ...HAND_PARAMS.standard.shift, breakLatest: 500 } };
     // 1203 在 510、1205 在 511 摘牌，玩家一直不知道。
     const world = controlledWorld(
       { 1201: stayover(), 1203: dnd({ dndLiftsAt: 510 }), 1205: dnd({ dndLiftsAt: 511 }) },
@@ -420,7 +420,7 @@ describe('只给结束的班次计分', () => {
 
 describe('数值从 world.params 读', () => {
   it('ODD_PARAMS，强制下班：罚时是每间贵宾超时 35、催房超时 25、未完成 50 分钟，收工时刻是它的 17:00（480）', () => {
-    // ODD_PARAMS：服务间是 5 楼门位 0，每个门位 2 分钟；退房房 40 分钟（灾难 60）；打电话 3 分钟，休息 20 分钟，
+    // ODD_PARAMS：服务间是 5 楼门位 0，每个门位 2 分钟；退房房 40 分钟（灾难 60）；打电话 4 分钟，休息 20 分钟，
     // 还车 7 分钟；到达服务间不早于 100 才能休息；17:00 是 480。
     // 501（门位 1）是灾难级贵宾退房房，时限 250；503 是退房房；505、507、509 是请勿打扰房，分别在 200、480、481 摘牌。
     const world = controlledWorld(
@@ -433,7 +433,7 @@ describe('数值从 world.params 读', () => {
       },
       { params: ODD_PARAMS },
     );
-    // 开工打电话（0 到 3）标记 501 和 503；在服务间等到 100 休息，120 休息完；等到 470 出发去 501：
+    // 开工打电话（0 到 4）标记 501 和 503；在服务间等到 100 休息，120 休息完；等到 470 出发去 501：
     // 走 2 分钟，472 到门口，开门，做到 480 截断；走 2 分钟回服务间，482 到，还车 7 分钟，489 结束。
     let state = play(world, initial(world), act.call());
     expect(last(state).outcome).toEqual({ type: 'called', newlyDeparted: [501, 503], newlyLifted: [] });
@@ -469,11 +469,11 @@ describe('数值从 world.params 读', () => {
       },
       { params: ODD_PARAMS },
     );
-    // 打电话（0 到 3）标记 503。501：走 2 分钟，5 到门口，30 做完；503：走 2 分钟，32 到门口，82 做完（晚于 40）。
+    // 打电话（0 到 4）标记 503。501：走 2 分钟，6 到门口，31 做完；503：走 2 分钟，33 到门口，83 做完（晚于 40）。
     // 在 503 门口等到 96，走 4 分钟回服务间，100 开始休息，120 休息完；在服务间等到 200 收工，还车 7 分钟，207 结束。
     // 一直没有走到门位 4、5，也没在 150 以后打电话，玩家不知道 507、509 摘牌。
     let state = play(world, initial(world), act.call(), act.service(501), act.service(503));
-    expect(progress(state, 503).doneAt).toBe(82);
+    expect(progress(state, 503).doneAt).toBe(83);
     state = play(world, waitUntil(world, state, 96), act.break());
     state = play(world, waitUntil(world, state, 200), act.finish());
     expect(state.ended).toBe('returned');

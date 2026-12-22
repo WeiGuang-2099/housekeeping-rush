@@ -69,7 +69,7 @@ import {
   statesAlong,
   veteranFirstGame,
 } from './helpers/settlement';
-import { controlledWorld, departure, stayover } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -277,8 +277,8 @@ describe('advice：全知那时的打算', () => {
     expect(at(hindsightSegments(world, state), 0).advice).toStrictEqual({ action: act.call(), at: 58, next: 1201 });
   });
 
-  it('ODD_PARAMS：一次最多等 4 分钟、打电话 3 分钟，57 打、60 挂断：advice 是打电话，at 是 0 加上 14 次 4 分钟和 1 次 1 分钟', () => {
-    const world = controlledWorld({ 501: departure({ availableFrom: 60, vipDeadline: 112 }) }, { params: ODD_PARAMS });
+  it('ODD_PARAMS：一次最多等 4 分钟、打电话 4 分钟，57 打、61 挂断：advice 是打电话，at 是 0 加上 14 次 4 分钟和 1 次 1 分钟', () => {
+    const world = controlledWorld({ 501: departure({ availableFrom: 61, vipDeadline: 113 }) }, { params: ODD_PARAMS });
     const plan = oraclePlan(world, initial(world));
     expect(plan.actions.slice(0, 16)).toStrictEqual([...Array.from({ length: 14 }, () => act.wait(4)), act.wait(1), act.call()]);
     const { state } = followPlanGame(world);
@@ -449,7 +449,7 @@ interface Divergence {
   readonly fresh: OraclePlan;
 }
 
-/** 在这么多个固定的种子里找（标准档）。 */
+/** 在这么多个固定的种子里找（标准档，HAND_PARAMS：找得到找不到不跟着调参变）。 */
 const DIVERGENCE_SEEDS = 60;
 
 /**
@@ -459,7 +459,7 @@ const DIVERGENCE_SEEDS = 60;
  */
 function findDivergence(pick: (fresh: Minute, start: Minute) => boolean): Divergence {
   for (let n = 0; n < DIVERGENCE_SEEDS; n++) {
-    const world = generate(`hindsight-${n}`, PARAMS.standard);
+    const world = generate(`hindsight-${n}`, HAND_PARAMS.standard);
     const start = oraclePlan(world, initial(world));
     const final = runShift(world, ORACLE_GHOST).final;
     const index = final.log.findIndex((logged, i) => {

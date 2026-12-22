@@ -22,7 +22,7 @@ import { gapOf, LABEL_SPAN, middleOf, percentOf, timelineModel, type TimelineMod
 import { act, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, TIERS } from './helpers/play';
-import { controlledWorld, departure, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
 /** 今天要赶的车：16:00。 */
 const LINE: Minute = fromClock('16:00');
@@ -115,8 +115,8 @@ describe('休息', () => {
   it('还没休息：浅色带从 10:30 到轴的右端，14:30 有线，没有休息过的那一段', () => {
     const world = controlledWorld({});
     const model = modelAt(world, initial(world));
-    expect(model.breakWindow).toEqual({ from: PARAMS.standard.shift.breakEarliest, to: model.end });
-    expect(model.breakLatest).toBe(PARAMS.standard.shift.breakLatest);
+    expect(model.breakWindow).toEqual({ from: HAND_PARAMS.standard.shift.breakEarliest, to: model.end });
+    expect(model.breakLatest).toBe(HAND_PARAMS.standard.shift.breakLatest);
     expect(model.breakTaken).toBeNull();
   });
 
@@ -241,7 +241,7 @@ describe('时限的小旗', () => {
     expect(model.flags).toEqual([]);
     expect(world.params.events.rushRequest.chancePerShift).toBeGreaterThan(0);
     expect(model.lanes).toBe(2);
-    const standard = PARAMS.standard;
+    const standard = HAND_PARAMS.standard;
     const noRush: Params = {
       ...standard,
       events: { ...standard.events, rushRequest: { ...standard.events.rushRequest, chancePerShift: 0 } },

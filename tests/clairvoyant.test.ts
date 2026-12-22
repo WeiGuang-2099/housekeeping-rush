@@ -6,7 +6,7 @@
  * 深度冻结的 world 和 state，和共用驱动函数 runShift 驱动全知一类时约定的一样。
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4，13 楼 1301 到 1307 在门位 1 到 4；服务间是 12 楼门位 0。同层每个门位
- * 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。打扫：退房房 30 分钟，续住房 15 分钟（普通脏乱）。打电话 2 分钟。
+ * 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。打扫：退房房 30 分钟，续住房 15 分钟（普通脏乱）。打电话 2 分钟（HAND_PARAMS）。
  * 新手做完能做的房间就原地等，12:30 走回服务间休息，所以最后一间做完时站在哪里也影响成绩（走回去的分钟数）。下面的世界
  * 把两间房放在同一个门位，先做哪间，做完两间的时刻和地方都一样，候选的值只差在罚时上。
  *
@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
 import { runShift } from '../src/engine/drive';
 import { generateWithoutEvents } from './helpers/events';
 import { observe } from '../src/engine/observe';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { apply, initial, legalActions, legalActionsForView } from '../src/engine/rules';
 import { score } from '../src/engine/score';
 import { walkMinutes } from '../src/engine/layout';
@@ -34,9 +34,9 @@ import { clairvoyant, clairvoyantCandidates, rollout } from '../src/sim/clairvoy
 import { act, errorOf, play } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze } from './helpers/play';
-import { controlledWorld, departure, stayover } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 
 /** 交给千里眼老手的和驱动函数约定的一样：world 和 state，都深度冻结。 */
 function decide(base: Policy, world: World, state: State): Action {

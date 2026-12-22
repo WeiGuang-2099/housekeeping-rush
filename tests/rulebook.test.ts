@@ -12,7 +12,7 @@
  *
  * 标准档的几何和耗时同 novice.test.ts：12 楼 1201 到 1208 在门位 1 到 4，13 楼 1301 到 1307 在门位 1 到 4，服务间是
  * 12 楼门位 0；同层每个门位 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。打扫（普通脏乱）退房房 30 分钟、2 份布草，
- * 续住房和请勿打扰房 15 分钟、1 份。敲门被拒 1 分钟，回来时间按 15 分钟向上取整；打电话 2 分钟，补货是走回服务间再加
+ * 续住房和请勿打扰房 15 分钟、1 份。敲门被拒 1 分钟，回来时间按 15 分钟向上取整；打电话 2 分钟（HAND_PARAMS），补货是走回服务间再加
  * 5 分钟，休息再加 30 分钟，每次最多等 5 分钟。时刻从 08:30 起算：120 是 10:30，210 是 12:00，360 是 14:30，510 是 17:00。
  *
  * 标准档公开的分布：不是延迟退房的退房房，开工前已退、[0, 120)、[120, 150) 三段按 0.2、0.5、0.2 的比例（延迟退房的
@@ -23,7 +23,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { observe } from '../src/engine/observe';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { recall } from '../src/engine/recall';
 import { initial, legalActions } from '../src/engine/rules';
 import type { Action, Recall, RoomId, State, World } from '../src/engine/types';
@@ -31,7 +31,7 @@ import { rulebook } from '../src/policies/rulebook';
 import { act, errorOf, last, play, progress, waitUntil, withRush } from './helpers/drive';
 import { RULEBOOK_PARAMS } from './helpers/params';
 import { at, deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -56,25 +56,25 @@ function withRulebook(params: Params, own: Partial<Params['rulebook']>): Params 
  * 四间房都由用例写明，没有整班不摘牌、手写规则又不知道的请勿打扰房，打电话能问出什么只看写明的房间。
  */
 const SMALL: Params = {
-  ...PARAMS.standard,
-  layout: { ...PARAMS.standard.layout, floors: [{ floor: 12, rooms: [1201, 1202, 1203, 1204] }] },
+  ...HAND_PARAMS.standard,
+  layout: { ...HAND_PARAMS.standard.layout, floors: [{ floor: 12, rooms: [1201, 1202, 1203, 1204] }] },
   mix: { departures: 2, stayovers: 2, dnd: 0 },
   vipDeadlines: [],
 };
 
 /** 周末档的同样四间房。 */
-const SMALL_WEEKEND: Params = { ...PARAMS.weekend, layout: SMALL.layout, mix: SMALL.mix, vipDeadlines: [] };
+const SMALL_WEEKEND: Params = { ...HAND_PARAMS.weekend, layout: SMALL.layout, mix: SMALL.mix, vipDeadlines: [] };
 
 /** SMALL，布草车只装 3 份。 */
 const SMALL_CART3: Params = { ...SMALL, cart: { ...SMALL.cart, capacity: 3 } };
 
 /** 标准档，布草车只装 3 份：做两间续住房就只剩 1 份，不够一间退房房。 */
-const CART3: Params = { ...PARAMS.standard, cart: { ...PARAMS.standard.cart, capacity: 3 } };
+const CART3: Params = { ...HAND_PARAMS.standard, cart: { ...HAND_PARAMS.standard.cart, capacity: 3 } };
 
 /**
  * RULEBOOK_PARAMS 只留服务间那一层（5 楼）门位 1、2 的四间房：501、502 在门位 1，503、504 在门位 2。没有贵宾时限。
  * 这套参数每个门位走 2 分钟，打扫（普通脏乱，系数 1.25）退房房 50 分钟、3 份布草，续住房 25 分钟、2 份；
- * 打电话 3 分钟，每次最多等 4 分钟，10:10（100）起能休息，休息 20 分钟，13:30（300）起只能休息，16:30（480）强制下班。
+ * 打电话 4 分钟，每次最多等 4 分钟，10:10（100）起能休息，休息 20 分钟，13:30（300）起只能休息，16:30（480）强制下班。
  */
 const RULEBOOK_SMALL: Params = {
   ...RULEBOOK_PARAMS,
@@ -88,12 +88,12 @@ const RULEBOOK_SMALL: Params = {
  * 用来区分"按 view.rooms 的顺序"和"按房号大小"。
  */
 const SWAPPED_12: Params = {
-  ...PARAMS.standard,
+  ...HAND_PARAMS.standard,
   layout: {
-    ...PARAMS.standard.layout,
+    ...HAND_PARAMS.standard.layout,
     floors: [
       { floor: 12, rooms: [1201, 1202, 1204, 1203, 1205, 1206, 1207, 1208] },
-      at(PARAMS.standard.layout.floors, 1),
+      at(HAND_PARAMS.standard.layout.floors, 1),
     ],
   },
 };
@@ -128,7 +128,7 @@ describe('手写规则：17:00 和 14:30', () => {
 
   it('17:00 起没休息也只能还车：自定义参数把"只能休息"推到正好 17:00（三档不会这样），(1)、(2) 都成立时先看 (1)，收工还车，不去休息', () => {
     // 三档里 17:00 时一定休息过了（14:30 起只能休息，最晚 16:07 休息完），两条不会同时成立。
-    const lateBreak: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 510 } };
+    const lateBreak: Params = { ...HAND_PARAMS.standard, shift: { ...HAND_PARAMS.standard.shift, breakLatest: 510 } };
     const world = controlledWorld({ 1201: stayover() }, { params: lateBreak });
     const state = waitUntil(world, initial(world), 510);
     expect(state.breakTaken).toBe(false);
@@ -197,18 +197,18 @@ describe('手写规则：期望能问出的新消息够多，有房可做也先�
     expect(decide(world, waitUntil(world, called, 82))).toStrictEqual(act.call());
   });
 
-  it('RULEBOOK_PARAMS：callNews（0.8）、打电话的分钟数（3）和退房的分布都从 params 读：两间退房房，82 打不够，83 打就够了', () => {
+  it('RULEBOOK_PARAMS：callNews（0.8）、打电话的分钟数（4）和退房的分布都从 params 读：两间退房房，82 打不够，83 打就够了', () => {
     // ODD 的楼层：服务间在 5 楼门位 0，501 在 5 楼门位 1（走 2 分钟）。301、302 在 120 才退。
     const world = controlledWorld(
       { 501: stayover(), 301: departure({ availableFrom: 120 }), 302: departure({ availableFrom: 120 }) },
       { params: RULEBOOK_PARAMS },
     );
-    // 开工：到 3 已经退了的概率每间 0.15 / 0.85 ≈ 0.18（早的那段从 10 开始），两间 0.35，不到 0.8。
+    // 开工：到 4 已经退了的概率每间 0.15 / 0.85 ≈ 0.18（早的那段从 10 开始），两间 0.35，不到 0.8。
     expect(decide(world, initial(world))).toStrictEqual(act.service(501));
-    const called = play(world, waitUntil(world, play(world, initial(world), act.call()), 40), act.call());
-    expect(recallOf(world, called).lastCallAt).toBe(43);
-    // F(m) = (0.15 + 0.45 × (m - 9) / 90) / 0.85（10 ≤ m < 100）。82 打、85 挂断：每间 (F(85) - F(43)) / (1 - F(43)) ≈ 0.396，
-    // 两间 0.792，不到 0.8；83 打、86 挂断：两间 0.811。按标准档的 callNews 1、2 分钟的电话或者标准档的退房分布算，83 都不打。
+    const called = play(world, waitUntil(world, play(world, initial(world), act.call()), 41), act.call());
+    expect(recallOf(world, called).lastCallAt).toBe(45);
+    // F(m) = (0.15 + 0.45 × (m - 9) / 90) / 0.85（10 ≤ m < 100）。82 打、86 挂断：每间 (F(86) - F(45)) / (1 - F(45)) ≈ 0.394，
+    // 两间 0.788，不到 0.8；83 打、87 挂断：两间 0.808。按三档的 callNews 1、3 分钟的电话或者标准档的退房分布算，83 都不打。
     expect(decide(world, waitUntil(world, called, 82))).toStrictEqual(act.service(501));
     expect(decide(world, waitUntil(world, called, 83))).toStrictEqual(act.call());
   });
@@ -236,15 +236,15 @@ describe('手写规则：期望能问出的新消息够多，有房可做也先�
     expect(decideWith(0, 207)).toStrictEqual(act.service(1202));
   });
 
-  it('RULEBOOK_PARAMS：延迟退房的时刻（190）从 params 读：186 打、189 挂断问不出，去做房间；187 打、正好 190 挂断就打', () => {
+  it('RULEBOOK_PARAMS：延迟退房的时刻（190）从 params 读：185 打、189 挂断问不出，去做房间；186 打、正好 190 挂断就打', () => {
     const world = controlledWorld(
       { 501: departure({ lateCheckout: true, availableFrom: 190 }), 502: departure(), 503: stayover(), 504: stayover() },
       { params: RULEBOOK_SMALL },
     );
     const called = play(world, initial(world), act.call());
     expect(progress(called, 502).flaggedDeparted).toBe(true);
-    expect(decide(world, waitUntil(world, called, 186))).toStrictEqual(act.service(502));
-    expect(decide(world, waitUntil(world, called, 187))).toStrictEqual(act.call());
+    expect(decide(world, waitUntil(world, called, 185))).toStrictEqual(act.service(502));
+    expect(decide(world, waitUntil(world, called, 186))).toStrictEqual(act.call());
   });
 
   it('刚打过电话不再打：206 打、208 挂断，延迟退房房的期望已经是 1 间，也先去做房间；再等 1 分钟就打', () => {
@@ -350,32 +350,32 @@ describe('手写规则：请勿打扰房按最近一次确认仍挂牌的时刻�
     expect(decide(world, waitUntil(world, initial(world), 327))).toStrictEqual(act.call());
   });
 
-  it('RULEBOOK_PARAMS：还没确认过的两间请勿打扰房，按 0.6 的概率在 [140, 300) 里摘牌、打电话 3 分钟算：242 打不够 0.8，243 打就够了', () => {
-    // 242 打、245 挂断：每间 0.6 × 106 / 160，两间 0.795；243 打、246 挂断：两间 0.8025。按标准档的摘牌概率和窗口、
-    // 或者 2 分钟的电话算，243 都不够。
+  it('RULEBOOK_PARAMS：还没确认过的两间请勿打扰房，按 0.6 的概率在 [140, 300) 里摘牌、打电话 4 分钟算：241 打不够 0.8，242 打就够了', () => {
+    // 241 打、245 挂断：每间 0.6 × 106 / 160，两间 0.795；242 打、246 挂断：两间 0.8025。按标准档的摘牌概率和窗口、
+    // 或者 3 分钟的电话算，242 都不够。
     const world = controlledWorld({ 501: stayover(), 502: stayover(), 503: dnd(), 504: dnd() }, { params: RULEBOOK_SMALL });
-    expect(decide(world, waitUntil(world, initial(world), 242))).toStrictEqual(act.service(501));
-    expect(decide(world, waitUntil(world, initial(world), 243))).toStrictEqual(act.call());
+    expect(decide(world, waitUntil(world, initial(world), 241))).toStrictEqual(act.service(501));
+    expect(decide(world, waitUntil(world, initial(world), 242))).toStrictEqual(act.call());
   });
 
-  it('RULEBOOK_PARAMS：摘牌的概率和窗口（0.6，[140, 300)）从 params 读：136 休息、137 打电话；298 确认的还打，299 确认的收工', () => {
+  it('RULEBOOK_PARAMS：摘牌的概率和窗口（0.6，[140, 300)）从 params 读：135 休息、136 打电话；298 确认的还打，299 确认的收工', () => {
     const world = controlledWorld({ 501: stayover(), 502: stayover(), 503: dnd(), 504: dnd() }, { params: RULEBOOK_SMALL });
     const done = play(world, initial(world), act.service(501), act.service(502));
     expect(done.minute).toBe(52);
-    // 136 打、139 挂断，早于 140，问不出：去休息（走 2 分钟，138 到服务间，不早于 100）。137 打、正好 140 挂断，打电话。
-    expect(decide(world, waitUntil(world, done, 136))).toStrictEqual(act.break());
-    expect(decide(world, waitUntil(world, done, 137))).toStrictEqual(act.call());
-    // 98 出发去休息，100 到服务间，120 休息完。295 打、298 挂断，再等 1 分钟：还可能在 299 摘，接着打。
-    // 296 打、299 挂断（窗口的最后一分钟），再等 1 分钟：不会摘了，收工。按标准档的窗口 [150, 330) 算还可能摘，会打电话。
+    // 135 打、139 挂断，早于 140，问不出：去休息（走 2 分钟，137 到服务间，不早于 100）。136 打、正好 140 挂断，打电话。
+    expect(decide(world, waitUntil(world, done, 135))).toStrictEqual(act.break());
+    expect(decide(world, waitUntil(world, done, 136))).toStrictEqual(act.call());
+    // 98 出发去休息，100 到服务间，120 休息完。294 打、298 挂断，再等 1 分钟：还可能在 299 摘，接着打。
+    // 295 打、299 挂断（窗口的最后一分钟），再等 1 分钟：不会摘了，收工。按标准档的窗口 [150, 330) 算还可能摘，会打电话。
     const rested = play(world, waitUntil(world, done, 98), act.break());
     expect(rested.minute).toBe(120);
-    const early = waitUntil(world, play(world, waitUntil(world, rested, 295), act.call()), 299);
+    const early = waitUntil(world, play(world, waitUntil(world, rested, 294), act.call()), 299);
     expect(recallOf(world, early).stillHung).toStrictEqual([
       { room: 503, confirmedAt: 298 },
       { room: 504, confirmedAt: 298 },
     ]);
     expect(decide(world, early)).toStrictEqual(act.call());
-    const late = waitUntil(world, play(world, waitUntil(world, rested, 296), act.call()), 300);
+    const late = waitUntil(world, play(world, waitUntil(world, rested, 295), act.call()), 300);
     expect(recallOf(world, late).stillHung).toStrictEqual([
       { room: 503, confirmedAt: 299 },
       { room: 504, confirmedAt: 299 },

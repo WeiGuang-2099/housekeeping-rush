@@ -8,20 +8,20 @@
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），13 楼 1301 到 1307 在门位 1 到 4；
  * 服务间是 12 楼门位 0，没有房间。同层每个门位 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。
- * 续住房打扫 15 分钟（普通），敲门被拒 1 分钟，打电话 2 分钟，等待每次最多 5 分钟。510 是 17:00。
+ * 续住房打扫 15 分钟（普通），敲门被拒 1 分钟，打电话 2 分钟（HAND_PARAMS），等待每次最多 5 分钟。510 是 17:00。
  */
 
 import { describe, expect, it } from 'vitest';
 import { recall as recallFromIndex } from '../src/engine';
 import { observe } from '../src/engine/observe';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { recall } from '../src/engine/recall';
 import { initial } from '../src/engine/rules';
 import type { HungDnd, Minute, Recall, RoomId, State, World } from '../src/engine/types';
 import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, objectsIn } from './helpers/play';
-import { controlledWorld, dnd, stayover } from './helpers/world';
+import { controlledWorld, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -99,7 +99,7 @@ describe('门位观察', () => {
     });
   });
 
-  it('ODD_PARAMS：每个门位 2 分钟，电梯 3 分钟，续住房打扫 25 分钟，打电话 3 分钟，都从参数读', () => {
+  it('ODD_PARAMS：每个门位 2 分钟，电梯 3 分钟，续住房打扫 25 分钟，打电话 4 分钟，都从参数读', () => {
     // 3 楼 301 到 306 在门位 1 到 3，5 楼 501 到 510 在门位 1 到 5，服务间是 5 楼门位 0。
     const world = controlledWorld({ 505: stayover(), 303: stayover() }, { params: ODD_PARAMS });
     // 0 去 505：门位 1、2、3 在 2、4、6，打扫到 31。
@@ -112,9 +112,9 @@ describe('门位观察', () => {
       stillHung: hung(world, { 501: 35, 502: 35, 503: 33, 504: 33, 506: 31, 301: 42, 302: 42, 304: 69 }),
     });
 
-    // 69 打电话，72 挂断：每间还不知道摘牌的请勿打扰房都确认到 72。
+    // 69 打电话，73 挂断：每间还不知道摘牌的请勿打扰房都确认到 73。
     state = play(world, state, act.call());
-    expect(recallAt(world, state)).toStrictEqual({ lastCallAt: 72, stillHung: hung(world, allAt(world, 72)) });
+    expect(recallAt(world, state)).toStrictEqual({ lastCallAt: 73, stillHung: hung(world, allAt(world, 73)) });
   });
 
   it('停留：敲门被拒是到门口和被拒以后那一分钟，原地等待是等完的那一分钟；电话以后再路过，取晚的', () => {
@@ -227,9 +227,9 @@ describe('纯函数', () => {
 describe('参数的楼层和 View 的房间对不上', () => {
   /** 标准档，只把 12 楼同在门位 2 的 1203、1204 对调：房间相同、数量相同，只是顺序不同。 */
   const SWAPPED: Params = {
-    ...PARAMS.standard,
+    ...HAND_PARAMS.standard,
     layout: {
-      ...PARAMS.standard.layout,
+      ...HAND_PARAMS.standard.layout,
       floors: [
         { floor: 12, rooms: [1201, 1202, 1204, 1203, 1205, 1206, 1207, 1208] },
         { floor: 13, rooms: [1301, 1302, 1303, 1304, 1305, 1306, 1307] },

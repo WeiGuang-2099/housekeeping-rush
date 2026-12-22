@@ -9,11 +9,11 @@
  * 的半成、三成半、六成（PARAMS 的 departureClues）。
  */
 
-import { initial, PARAMS, type Minute, type Params, type RoomId, type State, type World } from '../../src/engine';
+import { initial, type Minute, type Params, type RoomId, type State, type World } from '../../src/engine';
 import { act, play, waitUntil } from './drive';
-import { controlledWorld, hotel, type RoomSetup } from './world';
+import { controlledWorld, HAND_PARAMS, hotel, type RoomSetup } from './world';
 
-const { events } = PARAMS.standard;
+const { events } = HAND_PARAMS.standard;
 
 /** 七种事件一件也不会发生的参数。 */
 export const NO_EVENTS: Params['events'] = {
@@ -34,7 +34,7 @@ export function quietWorld(rooms: Record<RoomId, RoomSetup>, extra: Partial<Para
   return controlledWorld(rooms, { params: hotel(Object.keys(rooms).map(Number), { events: NO_EVENTS, ...extra }) });
 }
 
-/** 休息过、问过退房（标准档 150 休息完，电话 2 分钟），在服务间等到 minute。 */
+/** 休息过、问过退房（标准档 150 休息完，HAND_PARAMS 的电话 2 分钟），在服务间等到 minute。 */
 export function readyAt(world: World, minute: Minute): State {
   const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break(), act.call());
   return waitUntil(world, rested, minute);

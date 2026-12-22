@@ -5,13 +5,13 @@
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，同层每个门位 1 分钟。
  * 打扫分钟（普通脏乱）：退房房 30，续住房和请勿打扰房 15。敲门被拒 1 分钟，回来时间按 15 分钟向上取整。
  * 事件的分钟数从 params.events 读：淋浴声 1 分钟、20 分钟以后再来；客人回来说请稍后再来是 30 分钟以后；催房时限 75 分钟；
- * 加送毛巾 2 分钟、1 份；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。
+ * 加送毛巾 2 分钟、1 份；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟（HAND_PARAMS）；拒绝冒充者 1 分钟。
  * 时刻从 08:30 起算：120 是 10:30，150 是 11:00，510 是 17:00。没写到的房间是整班不摘牌的请勿打扰房（受控世界的约定）。
  */
 
 import { describe, expect, it } from 'vitest';
 import { observe } from '../src/engine/observe';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { recall } from '../src/engine/recall';
 import {
   apply,
@@ -30,9 +30,9 @@ import { rulebook } from '../src/policies/rulebook';
 import { clairvoyantCandidates } from '../src/sim/clairvoyant';
 import { act, errorOf, last, play, progress, waitUntil } from './helpers/drive';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 const EV = STANDARD.events;
 const CAPACITY = STANDARD.cart.capacity;
 const SERVICE = STANDARD.layout.servicePoint;
@@ -618,7 +618,7 @@ describe('按规矩回应：properResponse 和幽灵', () => {
 
 describe('eventPrompt', () => {
   it('弹出的样子：失物按贵不贵重给登记的分钟数，冒充者在做完的那间房弹出；每次新建对象', () => {
-    const params = PARAMS.standard;
+    const params = HAND_PARAMS.standard;
     const lost = { type: 'lostProperty', room: 1204, valuable: true } as const;
     expect(eventPrompt(lost, 35, 1204, params)).toStrictEqual({
       key: 'lostProperty:1204',
@@ -648,7 +648,7 @@ describe('eventPrompt', () => {
   });
 
   it('失物的房号和做完的房间对不上时抛错，不悄悄弹出标识对不上的失物', () => {
-    expect(errorOf(() => eventPrompt({ type: 'lostProperty', room: 1204, valuable: false }, 35, 1203, PARAMS.standard))).toMatch(
+    expect(errorOf(() => eventPrompt({ type: 'lostProperty', room: 1204, valuable: false }, 35, 1203, HAND_PARAMS.standard))).toMatch(
       '失物掷在 1204，不是做完的 1203',
     );
   });

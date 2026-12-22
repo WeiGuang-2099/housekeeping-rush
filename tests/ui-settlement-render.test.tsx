@@ -39,7 +39,7 @@ import actionBarSource from '../src/ui/ActionBar.tsx?raw';
 import settlementSource from '../src/ui/SettlementScreen.tsx?raw';
 import shiftScreenSource from '../src/ui/ShiftScreen.tsx?raw';
 import { zhUi } from '../src/content/zh/ui';
-import { initial, observe, PARAMS, toClock, type Action, type LogEntry, type Minute, type Params } from '../src/engine';
+import { initial, observe, toClock, type Action, type LogEntry, type Minute, type Params } from '../src/engine';
 import { ActionBar } from '../src/ui/ActionBar';
 import { busResult, type BusStamp } from '../src/ui/bus';
 import { FIRST_CARD, type Card } from '../src/ui/card';
@@ -148,10 +148,10 @@ import {
   waitsIn,
   wordsIn,
 } from './helpers/settlementPage';
-import { controlledWorld, stayover } from './helpers/world';
+import { controlledWorld, HAND_PARAMS, stayover } from './helpers/world';
 
 const text = zhUi.settlement;
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 
 function render(node: ReactNode): string {
   return renderToStaticMarkup(node);

@@ -11,12 +11,12 @@
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），13 楼 1301 到 1307 在门位 1 到 4；
  * 服务间是 12 楼门位 0。同层每个门位 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。打扫分钟：退房房 30，续住房和请勿打扰房 15
- * （普通脏乱，灾难档乘 1.6）；退房房要 2 份布草，续住房 1 份。打电话 2 分钟，补货和收工还车是走回服务间再加 5 分钟，
+ * （普通脏乱，灾难档乘 1.6）；退房房要 2 份布草，续住房 1 份。打电话 2 分钟（HAND_PARAMS），补货和收工还车是走回服务间再加 5 分钟，
  * 休息是走回服务间再加 30 分钟，每次最多等 5 分钟。时刻从 08:30 起算：120 是 10:30，150 是 11:00，360 是 14:30，510 是 17:00。
  *
  * "全知：事件"一组的受控世界还写明掷好的事件（controlledWorld 的 events），全知事先都知道（src/policies/oracle.ts 开头第 8 条）。
  * 事件的分钟数（标准档）：淋浴声 1 分钟、20 分钟以后才能再来；客人说请稍后再来，30 分钟以后才能再来；前台催房的时限是催的时刻
- * 加 75 分钟（几个催房的用例换成 45 分钟，见 RUSH45）；加送毛巾停 2 分钟、给 1 份布草；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。
+ * 加 75 分钟（几个催房的用例换成 45 分钟，见 RUSH45）；加送毛巾停 2 分钟、给 1 份布草；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟（HAND_PARAMS）；拒绝冒充者 1 分钟。
  * 每个用例都用 apply 照做计划，成绩必须和计划给出的相同；还要确认计划来自束搜索：模型推演错了、算出来的成绩偏大时，
  * 新手的走法会顶替它（oracle.ts 开头第 5 条），错就被盖住了。
  */
@@ -33,7 +33,7 @@ import { oracle, oraclePlan, type OraclePlan } from '../src/policies/oracle';
 import { act, errorOf, last, play, progress, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -103,20 +103,20 @@ describe('全知：打电话', () => {
     expect(noviceScore(world, start).penalties.vipLate).toBe(30);
   });
 
-  it('ODD_PARAMS：打电话 3 分钟、每次最多等 4 分钟，都从 params 读：57 打、60 挂断', () => {
+  it('ODD_PARAMS：打电话 4 分钟、每次最多等 4 分钟，都从 params 读：57 打、61 挂断', () => {
     // 501 在 5 楼门位 1，从服务间（5 楼门位 0）走 2 分钟；退房房普通脏乱 40 × 1.25 = 50 分钟。
-    // 60 挂断，62 到门口，112 做完，正好赶上时限 112。之后走回服务间 114（不早于 100）休息 20 分钟，收工还车 7 分钟。
-    const world = controlledWorld({ 501: departure({ availableFrom: 60, vipDeadline: 112 }) }, { params: ODD_PARAMS });
+    // 61 挂断，63 到门口，113 做完，正好赶上时限 113。之后走回服务间 115（不早于 100）休息 20 分钟，收工还车 7 分钟。
+    const world = controlledWorld({ 501: departure({ availableFrom: 61, vipDeadline: 113 }) }, { params: ODD_PARAMS });
     const start = initial(world);
     const plan = planOf(world, start);
     expect(leadingWait(plan)).toBe(57);
     expect(plan.actions.every((action) => action.type !== 'wait' || action.minutes <= 4)).toBe(true);
     const { final, entries } = replay(world, start, plan);
     const call = entries.find((entry) => entry.action.type === 'call');
-    expect([call?.start, call?.end]).toStrictEqual([57, 60]);
-    expect(progress(final, 501).doneAt).toBe(112);
-    expect(plan.equivalentFinish).toBe(141);
-    expect(score(world, final).equivalentFinish).toBe(141);
+    expect([call?.start, call?.end]).toStrictEqual([57, 61]);
+    expect(progress(final, 501).doneAt).toBe(113);
+    expect(plan.equivalentFinish).toBe(142);
+    expect(score(world, final).equivalentFinish).toBe(142);
   });
 
   it('一通电话只标记挂断以前退房的退房房：1201 在 60、1202 在 100 退房，分两次打，各掐在退房的时刻', () => {
@@ -484,8 +484,8 @@ describe('全知：新手的走法也是候选，束宽从 params 读', () => {
  * 现在的时限由带事件的性质测试（tests/oracle.property.test.ts）跑到。
  */
 const RUSH45: Params = {
-  ...PARAMS.standard,
-  events: { ...PARAMS.standard.events, rushRequest: { ...PARAMS.standard.events.rushRequest, minutesAllowed: 45 } },
+  ...HAND_PARAMS.standard,
+  events: { ...HAND_PARAMS.standard.events, rushRequest: { ...HAND_PARAMS.standard.events.rushRequest, minutesAllowed: 45 } },
 };
 
 describe('全知：事件', () => {

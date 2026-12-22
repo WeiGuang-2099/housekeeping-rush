@@ -254,6 +254,12 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     expectBusFits(params.bus);
   });
 
+  it('打给主管 3 分钟；捡到贵重物品要登记再打一通电话，分钟数正好是两样加起来：电话的价钱改了，它要跟着改', () => {
+    const { minutes, valuableMinutes } = params.events.lostProperty;
+    expect(params.callMinutes).toBe(3);
+    expect(valuableMinutes).toBe(minutes + params.callMinutes);
+  });
+
   it('最晚的强制休息也在 17:00 之前结束：按现有参数是 457（16:07）', () => {
     const { breakLatest, breakMinutes, hardStop } = params.shift;
     const service = params.layout.servicePoint;
@@ -267,7 +273,7 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     const farthestToService = max(positions.map((from) => walkMinutes(from, service, params)));
     // 最长的打扫：灾难级退房房 30 × 1.6 = 48。
     const longestClean = max(KINDS.flatMap((kind) => MESS_LEVELS.map((mess) => cleanMinutes(kind, mess, params))));
-    // 最长的单个非休息动作：max(12 + 48, 12 + 1, 8 + 5, 2, 5) = 60。
+    // 最长的单个非休息动作：max(12 + 48, 12 + 1, 8 + 5, 3, 5) = 60。
     const longestAction = max([
       farthestToRoom + longestClean,
       farthestToRoom + params.knockRefusedMinutes,
@@ -282,12 +288,12 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     expect(toClock(latestBreakEnd)).toBe('16:07');
   });
 
-  it('算上事件，最晚的强制休息也在 17:00 之前结束：按现有参数是 467（16:17）', () => {
-    // 457 再加：加送毛巾 2 分钟，做完报修 2 分钟，接着回应贵重失物 5 分钟和冒充者 1 分钟，457 + 2 + 2 + 5 + 1 = 467。
+  it('算上事件，最晚的强制休息也在 17:00 之前结束：按现有参数是 468（16:18）', () => {
+    // 457 再加：加送毛巾 2 分钟，做完报修 2 分钟，接着回应贵重失物 6 分钟和冒充者 1 分钟，457 + 2 + 2 + 6 + 1 = 468。
     const end = latestBreakEndWithEvents(params);
     expect(end).toBeLessThan(params.shift.hardStop);
-    expect(end).toBe(467);
-    expect(toClock(end)).toBe('16:17');
+    expect(end).toBe(468);
+    expect(toClock(end)).toBe('16:18');
   });
 });
 
@@ -354,8 +360,8 @@ function latestBreakEndWithEvents(params: Params): Minute {
 }
 
 describe('性质测试用的 ODD_PARAMS', () => {
-  it('算上事件，最晚的强制休息也在 17:00（480）之前结束：444（tests/helpers/params.ts 里写的数）', () => {
-    expect(latestBreakEndWithEvents(ODD_PARAMS)).toBe(444);
+  it('算上事件，最晚的强制休息也在 17:00（480）之前结束：445（tests/helpers/params.ts 里写的数）', () => {
+    expect(latestBreakEndWithEvents(ODD_PARAMS)).toBe(445);
     expect(latestBreakEndWithEvents(ODD_PARAMS)).toBeLessThan(ODD_PARAMS.shift.hardStop);
   });
 

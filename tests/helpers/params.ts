@@ -30,7 +30,7 @@ import { PARAMS, type Params } from '../../src/engine/params';
  * generateEvents 的概率和时段没从传入的参数读，tests/generate-events.test.ts 里 ODD_PARAMS 的统计和时段检查就会失败。
  * 最晚的强制休息：任意位置到任意房间最远是 {3, 3} 到 {5, 5}，(3 + 5) × 2 + 3 = 19 分钟；最长的打扫是 40 × 1.5 = 60；
  * 回服务间 {5, 0} 最远是 {5, 5}，5 × 2 = 10 分钟。(300 - 1) + (19 + 60) + 10 + 20 = 408，仍在 480 之前结束。
- * 算上事件：途中加送毛巾 5 分钟、做完报修 8 分钟，再回应贵重失物 12 分钟和冒充者 11 分钟，408 + 5 + 8 + 12 + 11 = 444，
+ * 算上事件：途中加送毛巾 5 分钟、做完报修 8 分钟，再回应贵重失物 13 分钟和冒充者 11 分钟，408 + 5 + 8 + 13 + 11 = 445，
  * 也在 480 之前结束。
  */
 export const ODD_PARAMS: Params = {
@@ -58,7 +58,7 @@ export const ODD_PARAMS: Params = {
   rooms: { departure: { baseMinutes: 40, linen: 3 }, stayover: { baseMinutes: 20, linen: 2 } },
   messMultiplier: { tidy: 0.75, normal: 1.25, disaster: 1.5 },
   cart: { capacity: 7, restockMinutes: 4 },
-  callMinutes: 3,
+  callMinutes: 4,
   knockRefusedMinutes: 2,
   waitStepMinutes: 4,
   // 08:30 是当天第 510 分钟，能被 10 整除。
@@ -94,7 +94,7 @@ export const ODD_PARAMS: Params = {
     rushRequest: { chancePerShift: 0.6, from: 120, to: 280, minutesAllowed: 50 },
     extraTowels: { chancePerShift: 0.4, from: 20, to: 400, minutes: 5, linen: 2 },
     maintenance: { chancePerRoom: 0.08, minutes: 8 },
-    lostProperty: { chancePerDeparture: 0.25, minutes: 9, valuableShare: 0.4, valuableMinutes: 12 },
+    lostProperty: { chancePerDeparture: 0.25, minutes: 9, valuableShare: 0.4, valuableMinutes: 13 },
     impostor: { chancePerShift: 0.5, from: 60, to: 420, minutes: 11 },
   },
 };

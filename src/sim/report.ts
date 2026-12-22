@@ -4,8 +4,10 @@
  *
  * 1. 成绩是 score 的等效下班时间：还车完成的时刻加全部罚时，越早越好。单位是分钟，从 08:30 起算；钟点由 toClock 换算，
  *    四舍五入到分钟。
- * 2. 每档、每个跑了的幽灵：平均等效下班时间；等效下班时间不晚于目标下班时间（params.shift.targetFinish，16:00，恰好 16:00
- *    也算）的局数比例；等效下班时间的总体标准差（除以局数），也就是同一个幽灵在不同种子之间的运气幅度；
+ * 2. 每档、每个跑了的幽灵：平均等效下班时间；赶上今天那班车的局数比例（每一局有自己的一班，见 run.ts 开头第 5 条；没跑老手就
+ *    没定车，不写这一行）；等效下班时间不晚于 16:00（params.shift.targetFinish，恰好 16:00 也算）的局数比例和被 17:00 强制下班的
+ *    局数比例，这两行只作记录，看班次的轻重：活多了，要赶的车跟着变晚，赶上的比例看不出来；
+ *    等效下班时间的总体标准差（除以局数），也就是同一个幽灵在不同种子之间的运气幅度；
  *    调参看的诊断，都是每班平均：错过的贵宾时限、超时的催房、未完成的房间、步行分钟、发生的事件。跑了全知时，每个别的幽灵还有平均落后全知的
  *    分钟数（每一局这个幽灵减全知，取平均）；千里眼老手的这个数就是算力的价格（src/sim/clairvoyant.ts 开头第 2 条）。
  * 3. 新手落后全知：每一局新手减全知的等效下班时间，取平均。全知不如新手的局数也列出来：全知是束搜索的近似，
@@ -15,13 +17,14 @@
  *    全知至少 30 分钟，这一档才算过；三档都过才算过关。报告按档判断过没过，最后给总结论（judgeGate）：三档都跑了、
  *    每档都是 1000 个种子、新手和全知都跑了时才下结论，否则写明缺什么，按这次的数说一句，只作参考。
  *    关口还要求测试全部通过，那一条不归模拟器判断，报告里提醒用 npm test 另查。
- * 5. 指标（TARGETS，docs/DESIGN.md 的"平衡与评测"）：跑了老手时，每一档写完成度（老手不晚于 16:00 的比例）、基础深度（新手
+ * 5. 指标（TARGETS，docs/DESIGN.md 的"平衡与评测"）：跑了老手时，每一档写完成度（老手赶上今天那班车的比例）、基础深度（新手
  *    落后老手）、不知情的代价（老手落后全知）和决策含金量，各自的目标，达没达到。缺哪个幽灵，那一项就不写。
  * 6. 纯函数，不读系统时间：同样的结果给出同样的文本。
  */
 
 import { toClock, type Minute, type Tier } from '../engine';
 import {
+  BUS_PACE,
   CLAIRVOYANT_BASES,
   SIM_GHOSTS,
   SIM_TIERS,
@@ -41,7 +44,7 @@ export const GATE = { tiers: SIM_TIERS, seeds: 1000, gapMinutes: 30 } as const;
 
 /** 四个指标的目标范围，两端都算达到（文件开头第 5 条）。比例是 0 到 1，别的是分钟。 */
 export const TARGETS = {
-  onTarget: { from: 0.7, to: 0.9 },
+  caught: { from: 0.7, to: 0.9 },
   depth: { from: 25, to: Number.POSITIVE_INFINITY },
   notKnowing: { from: 8, to: 20 },
   telling: { from: 1 / 3, to: 1 },
@@ -67,8 +70,12 @@ export interface GhostStats {
   readonly meanFinish: Minute;
   /** 等效下班时间的总体标准差，分钟。 */
   readonly sdFinish: number;
-  /** 等效下班时间不晚于目标下班时间的局数比例，0 到 1。 */
+  /** 等效下班时间不晚于今天那班车的局数比例，0 到 1；没跑老手、没定车时为 null。 */
+  readonly caughtShare: number | null;
+  /** 等效下班时间不晚于 16:00（params.shift.targetFinish）的局数比例，0 到 1。 */
   readonly onTargetShare: number;
+  /** 被 17:00 强制下班的局数比例，0 到 1。 */
+  readonly forcedShare: number;
   /** 每班平均错过的贵宾时限个数。 */
   readonly lateVips: number;
   /** 每班平均超时的催房房间数。 */
@@ -86,8 +93,10 @@ export interface TierSummary {
   readonly tier: Tier;
   /** 局数。 */
   readonly shifts: number;
-  /** 目标下班时间，params.shift.targetFinish。 */
+  /** 16:00，params.shift.targetFinish。 */
   readonly targetFinish: Minute;
+  /** 17:00，params.shift.hardStop。 */
+  readonly hardStop: Minute;
   /** 这次跑了哪几个幽灵，按 SIM_GHOSTS 的顺序。 */
   readonly ran: readonly SimGhost[];
   /** 跑了的幽灵各自的统计。 */
@@ -113,12 +122,13 @@ export function summarize(results: readonly TierResult[]): TierSummary[] {
   return results.map((result): TierSummary => {
     const { shifts, tier, ghosts: ran } = result;
     if (shifts.length === 0) throw new Error(`report: ${tier} 一局都没有`);
-    const targetFinish = result.params.shift.targetFinish;
+    const { targetFinish, hardStop } = result.params.shift;
     const finishesOf = (ghost: SimGhost): number[] => shifts.map((shift) => ghostOf(shift, ghost).score.equivalentFinish);
     const ghosts: Partial<Record<SimGhost, GhostStats>> = {};
     for (const ghost of ran) {
       ghosts[ghost] = statsOf(
         shifts.map((shift) => ghostOf(shift, ghost)),
+        shifts.map((shift) => shift.line),
         targetFinish,
       );
     }
@@ -153,6 +163,7 @@ export function summarize(results: readonly TierResult[]): TierSummary[] {
       tier,
       shifts: shifts.length,
       targetFinish,
+      hardStop,
       ran,
       ghosts,
       behindOracle,
@@ -189,7 +200,7 @@ export function formatReport(results: readonly TierResult[]): string {
       `${ran.map((ghost) => GHOST_NAMES[ghost]).join('、')}各做一班。成绩是等效下班时间（含罚时），越早越好。`,
   ];
   for (const summary of summaries) lines.push('', ...tierSection(summary));
-  lines.push('', ...gateSection(summaries), '', ...definitions(summaries));
+  lines.push('', ...gateSection(summaries), '', ...definitions(results, summaries));
   return `${lines.join('\n')}\n`;
 }
 
@@ -203,13 +214,16 @@ function tierSection(summary: TierSummary): string[] {
     if (stats === undefined) throw new Error(`report: ${summary.tier} 没有 ${ghost} 的统计`);
     return cell(stats);
   };
+  const percent = (value: number): string => `${fixed(value * 100, 1)}%`;
   const lines = [
     `## ${TIER_NAMES[summary.tier]}（${summary.shifts} 局）`,
     '',
     `| 指标 | ${ran.map((ghost) => GHOST_NAMES[ghost]).join(' | ')} |`,
     `| --- | ${ran.map(() => '---').join(' | ')} |`,
     row('平均等效下班时间', stat((stats) => `${toClock(stats.meanFinish)}（${fixed(stats.meanFinish, 1)} 分钟）`)),
-    row(`不晚于 ${toClock(summary.targetFinish)} 的比例`, stat((stats) => `${fixed(stats.onTargetShare * 100, 1)}%`)),
+    ...(hasLine(summary) ? [row('赶上今天那班车的比例', stat(({ caughtShare }) => (caughtShare === null ? '-' : percent(caughtShare))))] : []),
+    row(`不晚于 ${toClock(summary.targetFinish)} 的比例`, stat((stats) => percent(stats.onTargetShare))),
+    row(`被 ${toClock(summary.hardStop)} 强制下班的比例`, stat((stats) => percent(stats.forcedShare))),
     row('标准差（运气幅度）', stat((stats) => `${fixed(stats.sdFinish, 1)} 分钟`)),
     row('每班错过的贵宾时限', stat((stats) => `${fixed(stats.lateVips, 2)} 个`)),
     row('每班超时的催房', stat((stats) => `${fixed(stats.lateRushes, 2)} 间`)),
@@ -260,7 +274,7 @@ function targetLines(summary: TierSummary): string[] {
     return [`- ${name}：${show(value)}，目标${goal}，${value >= from && value <= to ? '达到' : '没达到'}。`];
   };
   return [
-    ...line('完成度', summary.ghosts.veteran?.onTargetShare, TARGETS.onTarget, percent),
+    ...line('完成度', summary.ghosts.veteran?.caughtShare, TARGETS.caught, percent),
     ...line('基础深度', summary.depth, TARGETS.depth, minutes),
     ...line('不知情的代价', summary.behindOracle.veteran, TARGETS.notKnowing, minutes),
     ...line('决策含金量', summary.tellingShare, TARGETS.telling, percent),
@@ -337,8 +351,10 @@ function tierNames(tiers: readonly Tier[]): string {
 }
 
 /** 口径一节（文件开头第 1 到 3 条）。 */
-function definitions(summaries: readonly TierSummary[]): string[] {
-  const targets = [...new Set(summaries.map((summary) => toClock(summary.targetFinish)))].join('、');
+function definitions(results: readonly TierResult[], summaries: readonly TierSummary[]): string[] {
+  const each = (show: (result: TierResult) => string): string => [...new Set(results.map(show))].join('、');
+  const targets = each(({ params }) => toClock(params.shift.targetFinish));
+  const stops = each(({ params }) => toClock(params.shift.hardStop));
   const ran = new Set(summaries.flatMap((summary) => summary.ran));
   // 只写印出来了的那几行：新手落后全知那一句要新手和全知都跑了，平均落后全知那一行要跑了全知和别的幽灵（tierSection）。
   const judged = summaries.some((summary) => summary.gap !== null);
@@ -348,9 +364,20 @@ function definitions(summaries: readonly TierSummary[]): string[] {
     '## 口径',
     '',
     '- 成绩是 score 的等效下班时间：还车完成的时刻加全部罚时。分钟从 08:30 起算，钟点四舍五入到分钟。平均是这一档全部局的算术平均。',
-    `- 不晚于 ${targets} 的比例：等效下班时间不晚于目标下班时间（params.shift.targetFinish）的局数占这一档局数的比例，恰好 ${targets} 也算。`,
-    '- 标准差是等效下班时间的总体标准差（除以局数），说明同一个幽灵在不同种子之间成绩差多少，也就是运气幅度。',
   ];
+  if (summaries.some(hasLine)) {
+    const shares = each(({ params }) => `${fixed(params.bus.share[BUS_PACE] * 100, 0)}%`);
+    lines.push(
+      '- 赶上今天那班车的比例：等效下班时间不晚于这一班要赶的车的局数占这一档局数的比例，恰好那个钟点也算。车每局各定各的，' +
+        `和游戏里定的是同一班：开工时照任务单抽一批可能的世界，照手写规则各做到下班，至少 ${shares} 赶得上的最早一班` +
+        '（src/policies/odds.ts，松紧用第一张考勤卡的）。幽灵都按规矩做事，不会因为违规不算。',
+    );
+  }
+  lines.push(
+    `- 不晚于 ${targets} 的比例：等效下班时间不晚于 ${targets}（params.shift.targetFinish）的局数占这一档局数的比例，恰好 ${targets} 也算。` +
+      `被 ${stops} 强制下班的比例：到了 ${stops} 还没收工、之后只能还车的局数占这一档局数的比例。这两行没有目标，只记下班次的轻重。`,
+    '- 标准差是等效下班时间的总体标准差（除以局数），说明同一个幽灵在不同种子之间成绩差多少，也就是运气幅度。',
+  );
   if (judged) {
     lines.push('- 新手落后全知：每一局新手减全知的等效下班时间，取平均。平均落后全知那一行对每个幽灵也这样算。');
   } else if (behindRow) {
@@ -372,7 +399,7 @@ function definitions(summaries: readonly TierSummary[]): string[] {
   if (ran.has('veteran')) {
     lines.push(
       '- 老手：只看 View，每一步抽一批和已知信息对得上的世界，把每个合法动作各推演到下班（src/policies/veteran.ts）。' +
-        `完成度是老手不晚于 ${targets} 的比例；基础深度是每一局新手减老手，取平均；不知情的代价是每一局老手减全知，取平均；` +
+        `完成度是老手赶上今天那班车的比例；基础深度是每一局新手减老手，取平均；不知情的代价是每一局老手减全知，取平均；` +
         `决策含金量是有两个以上候选的决定里，最好的候选比第二好的平均早 ${TELLING_MINUTES} 分钟以上的占几成。目标见 docs/DESIGN.md 的"平衡与评测"。`,
     );
   }
@@ -390,14 +417,25 @@ function verdict(summary: TierSummary): string {
   return summary.passesGate ? '过' : '没过';
 }
 
-/** 一个幽灵在一档里的统计（文件开头第 2 条）。runs 不能是空的。 */
-function statsOf(runs: readonly GhostShift[], targetFinish: Minute): GhostStats {
+/** 这一档定了要赶的车，有"赶上今天那班车的比例"。 */
+function hasLine(summary: TierSummary): boolean {
+  return Object.values(summary.ghosts).some((stats) => stats.caughtShare !== null);
+}
+
+/** 一个幽灵在一档里的统计（文件开头第 2 条）。runs 不能是空的，lines 是同样那些局各自要赶的车，有一局没定就都不算。 */
+function statsOf(runs: readonly GhostShift[], lines: readonly (Minute | null)[], targetFinish: Minute): GhostStats {
   const finishes = runs.map((run) => run.score.equivalentFinish);
   const meanFinish = mean(finishes);
+  const caught = finishes.map((finish, index) => {
+    const line = lines[index] ?? null;
+    return line === null ? null : finish <= line;
+  });
   return {
     meanFinish,
     sdFinish: Math.sqrt(mean(finishes.map((value) => (value - meanFinish) ** 2))),
+    caughtShare: caught.includes(null) ? null : caught.filter((value) => value === true).length / finishes.length,
     onTargetShare: finishes.filter((value) => value <= targetFinish).length / finishes.length,
+    forcedShare: runs.filter((run) => run.forced).length / runs.length,
     lateVips: mean(runs.map((run) => run.lateVips)),
     lateRushes: mean(runs.map((run) => run.lateRushes)),
     unfinishedRooms: mean(runs.map((run) => run.unfinishedRooms)),

@@ -45,7 +45,7 @@ import { quietWorld, readyAt } from './helpers/bus';
 import { act, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, TIERS } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 type Widget = (props: { view: View; params: Params }) => ReactElement;
 
@@ -232,7 +232,7 @@ describe('任务单', () => {
   });
 
   it('那一组空了就不写：唯一的请勿打扰房打电话得知摘牌以后，摘牌时段那一行没有了', () => {
-    const rooms = Object.fromEntries(allRooms(PARAMS.standard).map((id) => [id, stayover()]));
+    const rooms = Object.fromEntries(allRooms(HAND_PARAMS.standard).map((id) => [id, stayover()]));
     const only = controlledWorld({ ...rooms, 1205: dnd({ dndLiftsAt: 0 }) });
     const start = initial(only);
     expect(sheetRowsIn(render(TaskSheet, only, start))).toContain('lift');
@@ -244,14 +244,14 @@ describe('任务单', () => {
   });
 
   it('钟点从 params.dnd 读：摘牌时段换成 120 到 300，写 10:30 到 13:30', () => {
-    const params: Params = { ...PARAMS.standard, dnd: { ...PARAMS.standard.dnd, liftFrom: 120, liftTo: 300 } };
+    const params: Params = { ...HAND_PARAMS.standard, dnd: { ...HAND_PARAMS.standard.dnd, liftFrom: 120, liftTo: 300 } };
     const custom = controlledWorld({ 1201: stayover() }, { params });
     const html = render(TaskSheet, custom, initial(custom));
     expect(html).toContain(`<td colSpan="5" class="ts-lift">${zhUi.taskSheet.liftWindow('10:30', '13:30')}</td>`);
     expect(html).not.toContain('11:00 到 14:00');
   });
 
-  it('ODD_PARAMS：打电话 3 分钟，挂断的时刻从日志来', () => {
+  it('ODD_PARAMS：打电话 4 分钟，挂断的时刻从日志来', () => {
     const odd = controlledWorld({ 301: departure() }, { params: ODD_PARAMS });
     const called = play(odd, initial(odd), act.call());
     expect(called.minute).toBe(ODD_PARAMS.callMinutes);
@@ -270,7 +270,7 @@ describe('任务单', () => {
     expect(title).toBe(zhUi.taskSheet.summary(1204, zhUi.kind.departure, zhUi.clue.oneNight, facts, null));
     expect(title).toBe('1204 退房 住一晚：延迟退房，12:00 退，还没报已退');
     // 改成 12:30（240）：任务单和提示文字都写 12:30，不再写 12:00。
-    const base = PARAMS.standard;
+    const base = HAND_PARAMS.standard;
     const params: Params = { ...base, checkout: { ...base.checkout, lateCheckout: { ...base.checkout.lateCheckout, at: 240 } } };
     const custom = controlledWorld({ 1204: departure({ lateCheckout: true, availableFrom: 240 }) }, { params });
     const customRow = rowOf(render(TaskSheet, custom, initial(custom)), 1204);

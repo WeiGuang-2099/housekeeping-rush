@@ -38,7 +38,7 @@ import { earliestFinish, expectedMinutes, liftOdds, slackChange, type Earliest }
 import { act, last, play, progress, waitUntil } from './helpers/drive';
 import { BUS_PARAMS } from './helpers/params';
 import { deepFreeze, TIERS } from './helpers/play';
-import { controlledWorld, departure, dnd, hotel, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, hotel, stayover, type RoomSetup } from './helpers/world';
 
 const { standard } = PARAMS;
 
@@ -445,6 +445,7 @@ describe('到 17:00 做不完的几间：照没做完的罚，17:00 以前不许
 
 describe('真实的班次：新手走到这一步，最早几点', () => {
   // 种子照 npm run sim 的写法，都是改 17:00 那一条时量出来的，错的那几分钟写在后面。没列出的房间都做完了，或者今天不会摘牌了。
+  // 参数用 HAND_PARAMS：调参改了电话的分钟数，新手走到同一步就晚两分钟，第三局正好不再分得出漏没漏那 3 分钟。
   it.each<[seed: string, tier: Tier, step: number, how: string, minute: Minute, left: RoomId[], Earliest]>([
     [
       'sim-177',
@@ -474,7 +475,7 @@ describe('真实的班次：新手走到这一步，最早几点', () => {
       { at: 510 + 5 + 45 + 30, parts: { clean: 0, walk: 8, rest: 0, restock: 0, back: 5, wait: 34, fine: 75 } },
     ],
   ])('%s（%s 档）第 %i 步：%s', (seed, tier, step, _how, minute, left, expected) => {
-    const world = generate(seed, PARAMS[tier]);
+    const world = generate(seed, HAND_PARAMS[tier]);
     const state = runShift(world, { kind: 'view', policy: novice }).states[step];
     if (state === undefined) throw new Error(`${seed} 没有第 ${step} 步`);
     // 先确认还是那个局面：生成或者规则改了，这里先失败。

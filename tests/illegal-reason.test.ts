@@ -12,7 +12,7 @@
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），13 楼 1301 到 1307 在门位 1 到 4；
  * 服务间是 12 楼门位 0。同层每个门位 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。打扫分钟（普通脏乱）：退房房 30，
- * 续住房和请勿打扰房 15。敲门被拒花 1 分钟，回来时间按 15 分钟向上取整。补货 5 分钟，电话 2 分钟，休息 30 分钟，
+ * 续住房和请勿打扰房 15。敲门被拒花 1 分钟，回来时间按 15 分钟向上取整。补货 5 分钟，电话 2 分钟（HAND_PARAMS），休息 30 分钟，
  * 每次最多等 5 分钟。时刻从 08:30 起算：120 是 10:30，360 是 14:30，510 是 17:00。
  */
 
@@ -26,7 +26,7 @@ import type { Action, IllegalReason, IllegalReasonCode, State, View, World } fro
 import { act, errorOf, expectIllegal, expectLegal, play, progress, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -36,8 +36,8 @@ const DANCE = { type: 'dance' } as unknown as Action;
 
 /** 标准档的两层倒过来列：13 楼在前，world.rooms 以 1301 开头，和房号的顺序不同。几何不变，服务间仍是 12 楼门位 0。 */
 const REVERSED: Params = {
-  ...PARAMS.standard,
-  layout: { ...PARAMS.standard.layout, floors: [...PARAMS.standard.layout.floors].reverse() },
+  ...HAND_PARAMS.standard,
+  layout: { ...HAND_PARAMS.standard.layout, floors: [...HAND_PARAMS.standard.layout.floors].reverse() },
 };
 
 /**
@@ -416,7 +416,7 @@ describe('每个编号：按 View 判定的原因、legalActions 和 apply 的�
 
 describe('数据从传入的参数读（ODD_PARAMS：17:00 是 480，14:30 是 300，10:30 是 100，退房房 3 份布草，续住房 2 份，等待上限 4）', () => {
   // ODD_PARAMS 的几何：服务间是 5 楼门位 0；5 楼 501 到 510 在门位 1 到 5，每个门位 2 分钟。
-  // 普通脏乱的续住房 20 × 1.25 = 25 分钟；电话 3 分钟，补货 4 分钟，敲门被拒 2 分钟，回来时间按 10 分钟向上取整，休息 20 分钟。
+  // 普通脏乱的续住房 20 × 1.25 = 25 分钟；电话 4 分钟，补货 4 分钟，敲门被拒 2 分钟，回来时间按 10 分钟向上取整，休息 20 分钟。
 
   it('开工：等 5 分钟超过上限 4；休息要等到 10:10', () => {
     const world = controlledWorld({}, { params: ODD_PARAMS });
@@ -432,14 +432,14 @@ describe('数据从传入的参数读（ODD_PARAMS：17:00 是 480，14:30 是 3
   });
 
   it('布草：做完三间续住房剩 1 份，退房房要 3 份，续住房要 2 份', () => {
-    // 开工打电话，3 挂断，标记 501。502（门位 1）5 到门口、30 做完，503（门位 2）32 到、57 做完，504（门位 2）82 做完，
+    // 开工打电话，4 挂断，标记 501。502（门位 1）6 到门口、31 做完，503（门位 2）33 到、58 做完，504（门位 2）83 做完，
     // 7 - 3 × 2 = 1 份。
     const world = controlledWorld(
       { 501: departure(), 502: stayover(), 503: stayover(), 504: stayover(), 505: stayover() },
       { params: ODD_PARAMS },
     );
     const state = play(world, initial(world), act.call(), act.service(502), act.service(503), act.service(504));
-    expect(state.minute).toBe(82);
+    expect(state.minute).toBe(83);
     expect(state.cart).toBe(1);
     expectReason(world, state, act.service(501), { code: 'linenShort', room: 501, needed: 3, cart: 1 }, ['要 3 份', '只剩 1 份']);
     expectReason(world, state, act.service(505), { code: 'linenShort', room: 505, needed: 2, cart: 1 }, ['要 2 份', '只剩 1 份']);
@@ -462,12 +462,12 @@ describe('数据从传入的参数读（ODD_PARAMS：17:00 是 480，14:30 是 3
     const rest = play(world, waitUntil(world, initial(world), 100), act.break());
     const at476 = waitUntil(world, rest, 476);
     expectNoReason(world, at476, act.restock());
+    expectNoReason(world, at476, act.call());
     expectReason(world, at476, act.service(510), { code: 'cannotReachInTime', room: 510, hardStop: 480 }, ['510', '16:30']);
     const at477 = waitUntil(world, at476, 477);
     expectReason(world, at477, act.restock(), { code: 'restockTooLate', hardStop: 480 }, ['16:30']);
-    expectNoReason(world, at477, act.call());
+    expectReason(world, at477, act.call(), { code: 'callTooLate', hardStop: 480 }, ['16:30']);
     const at478 = waitUntil(world, at477, 478);
-    expectReason(world, at478, act.call(), { code: 'callTooLate', hardStop: 480 }, ['16:30']);
     expectReason(world, at478, act.wait(3), { code: 'badWait', limit: 2 }, ['1 到 2']);
     const at480 = waitUntil(world, at478, 480);
     expectReason(world, at480, act.wait(1), { code: 'afterHardStop', hardStop: 480 }, ['16:30']);

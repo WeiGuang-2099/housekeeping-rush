@@ -8,7 +8,7 @@
  * （把一间没开过门的房间的脏乱定成某一档），和抽不到时报错。随机流由任务单派生，所以结果是确定的。
  *
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房，线索是商务客人（tests/helpers/world.ts）。标准档的几何和耗时：
- * 12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，每个门位 1 分钟。打电话 2 分钟，敲门被拒
+ * 12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，每个门位 1 分钟。打电话 2 分钟（HAND_PARAMS），敲门被拒
  * 1 分钟，补货 5 分钟，休息 30 分钟（120 起），等待每次最多 5 分钟。退房房普通脏乱打扫 30 分钟；续住房和请勿打扰房
  * 整洁 12、普通 15、灾难 24 分钟。510 是 17:00。
  */
@@ -147,8 +147,8 @@ describe('退房的时刻', () => {
       { 501: departure({ availableFrom: 125 }), 502: departure({ availableFrom: 140 }) },
       { params: ODD_PARAMS, events: [{ type: 'rushRequest', room: 501, at: 130 }] },
     );
-    // 117 打电话，120 挂断，两间都没报；130 前台催 501，等到 132 时知道。
-    const called = play(world, waitUntil(world, initial(world), 117), act.call());
+    // 116 打电话，120 挂断，两间都没报；130 前台催 501，等到 132 时知道。
+    const called = play(world, waitUntil(world, initial(world), 116), act.call());
     const worlds = sampled(world, waitUntil(world, called, 132));
     expect(leaves(worlds, 501)).toEqual(minutes(121, 130));
     expect(leaves(worlds, 502)).toEqual(minutes(121, 149));
@@ -156,8 +156,8 @@ describe('退房的时刻', () => {
     // 所以可能是 (10 / 2) / (10 / 2 + 19) = 5 / 24，不看这一层会是 10 / 29。
     expectShare(worlds, 5 / 24, (sample) => truthOf(sample, 502).availableFrom <= 130);
 
-    // 换成 128 再打一通，131 挂断：130 催的已经算知道了，这通电话只报别的，502 没报。
-    const again = sampled(world, play(world, waitUntil(world, called, 128), act.call()));
+    // 换成 127 再打一通，131 挂断：130 催的已经算知道了，这通电话只报别的，502 没报。
+    const again = sampled(world, play(world, waitUntil(world, called, 127), act.call()));
     expect(leaves(again, 501)).toEqual(minutes(121, 130));
     expect(leaves(again, 502)).toEqual(minutes(132, 149));
   });

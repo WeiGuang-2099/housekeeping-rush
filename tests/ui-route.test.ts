@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { cleanMinutes, initial, PARAMS, type LogEntry, type Params, type Place, type RoomId } from '../src/engine';
+import { cleanMinutes, initial, type LogEntry, type Params, type Place, type RoomId } from '../src/engine';
 import { floorGeometry, placePoint, type FloorGeometry, type RoomBox } from '../src/ui/floorGeometry';
 import {
   CROSS_GAP,
@@ -39,9 +39,9 @@ import { act, errorOf, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, objectsIn } from './helpers/play';
 import { cutGame, refusedGame } from './helpers/settlement';
-import { controlledWorld, stayover } from './helpers/world';
+import { controlledWorld, HAND_PARAMS, stayover } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 const SERVICE: Place = STANDARD.layout.servicePoint;
 /** 图上可能有的每一条线：你，和四个对手。 */
 const LINES: readonly RouteSide[] = ['you', ...RIVALS];

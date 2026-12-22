@@ -9,13 +9,14 @@
  *    不要。它们互相当对手。
  */
 
-import { PARAMS, initial, runShift, type Action, type Minute, type State, type World } from '../../src/engine';
+import { initial, runShift, type Action, type Minute, type State, type World } from '../../src/engine';
 import { novice } from '../../src/policies/novice';
 import { rulebook } from '../../src/policies/rulebook';
 import { writeMoves } from '../../src/ui/moves';
 import { lastRunOf, type ScoreCard } from '../../src/ui/settlement';
 import { act, play } from './drive';
 import { lastOf, playShift, policyChooser } from './play';
+import { HAND_PARAMS } from './world';
 
 /** 你做完的一班的成绩单（文件开头第 1 条）；判负的没有成绩，抛错。 */
 export function cardOf(world: World, state: State): ScoreCard {
@@ -30,7 +31,7 @@ export function cardAfter(world: World, ...actions: readonly Action[]): ScoreCar
 }
 
 /** 从 from 等到 to 的那几步，每一步至多 waitStepMinutes（标准档 5 分钟）。 */
-export function waits(from: Minute, to: Minute, step: Minute = PARAMS.standard.waitStepMinutes): Action[] {
+export function waits(from: Minute, to: Minute, step: Minute = HAND_PARAMS.standard.waitStepMinutes): Action[] {
   const actions: Action[] = [];
   for (let minute = from; minute < to; minute += step) actions.push(act.wait(Math.min(step, to - minute)));
   return actions;

@@ -643,13 +643,23 @@ describe('parseBook：以前的格式照读', () => {
     expect(parseBook(written)).toEqual(bookOf([sample({ plays: 4, last: V }), ...others]));
   });
 
-  it('线上那一版记下的 e89g7k 标准档，现在打开还是同一个版本：首页照样比，要赶的车当场算', () => {
+  it.each([
+    ['格式 2（赶车以前）', V2.replace('k7m2qx', 'e89g7k').replace('1.0000abcd', '1.ec0f24ea'), null],
+    [
+      '格式 3（赶车那一版）',
+      stored([sample({ seed: 'e89g7k', version: '1.ec0f24ea' })], RECORDS_FORMAT, { card: cardOf(R1, R2), notes: [] }),
+      cardOf(R1, R2),
+    ],
+  ] as const)('电话还是 2 分钟的那几版记下的 e89g7k 标准档（%s）：现在打开是旧版本，不拿来比，要赶的车当场算；考勤卡接着用', (_label, raw, card) => {
     const key = recordKey(startShift('e89g7k', 'standard'));
-    const raw = V2.replace('k7m2qx', 'e89g7k').replace('1.0000abcd', '1.ec0f24ea');
     const store = memoryStore({ [RECORDS_KEY]: raw });
-    expect(readHome(store, key)).toEqual({ kind: 'shift', plays: 3, first: R1, best: best(R2, 2) });
+    expect(readHome(store, key)).toEqual({ kind: 'stale' });
     expect(readDuty(store, key, STANDARD)).toEqual({ line: null, pace: 'normal' });
-    expect(readHomeCard(store)).toBeNull();
+    expect(readHomeCard(store)).toEqual(card);
+    // 再玩一次算第一次，照样打在原来那张卡上；没有上一次的走法可比。
+    const { outcome } = recordIn(store, key, R3);
+    expect(outcome).toMatchObject({ play: 1, first: R3, previousBest: null, stale: true, previousMoves: null });
+    expect(outcome.card.punches).toHaveLength((card?.punches.length ?? 0) + 1);
   });
 });
 
@@ -1162,33 +1172,33 @@ const PINS: readonly {
     label: '新手的走法',
     seed: 'e89g7k',
     tier: 'standard',
-    version: '1.ec0f24ea',
+    version: '1.890283cc',
     moves:
       's1202 s1203 s1204 s1206 s1202 xrefuse s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b s1302 c r s1207 xregister s1303 s1307 c f',
-    finish: 498,
+    finish: 501,
   },
   {
     label: '新手的走法',
     seed: 'sim-0',
     tier: 'tight',
-    version: '1.03b0d2b4',
-    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 s1304 r s1203 s1208 s1301 s1306 r b s1207 c s1205 s1202 r s1305 c f',
-    finish: 463,
+    version: '1.5c1d4902',
+    moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 s1304 r s1203 s1208 s1301 s1306 b r s1207 c s1205 s1202 r s1305 c f',
+    finish: 466,
   },
   {
     label: '新手的走法',
     seed: 'sim-0',
     tier: 'weekend',
-    version: '1.5d5df8dd',
+    version: '1.902c9f47',
     moves: 's1204 s1206 s1207 s1301 s1303 s1304 s1306 c s1302 s1304 r s1203 s1204 s1208 s1301 r s1306 b s1207 s1305 c s1202 r s1205 c f',
-    finish: 502,
+    finish: 505,
   },
   {
     label: '走到休息再等到 17:00 以后',
     seed: 'e89g7k',
     tier: 'standard',
-    version: '1.ec0f24ea',
-    moves: `s1202 s1203 s1204 s1206 s1202 xrefuse s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b ${'w5 '.repeat(43)}w3 f`,
+    version: '1.890283cc',
+    moves: `s1202 s1203 s1204 s1206 s1202 xrefuse s1301 s1305 s1306 c s1304 r s1205 s1208 s1301 b ${'w5 '.repeat(43)}w2 f`,
     finish: 725,
   },
 ];

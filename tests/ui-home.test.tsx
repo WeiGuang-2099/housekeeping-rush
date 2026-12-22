@@ -453,14 +453,14 @@ describe('怎么玩（Guide）', () => {
 
   it('三种房间的那几句钉住中文（标准档）；ODD_PARAMS 的分钟数和份数都换了', () => {
     expect(guideRoomText('departure', PARAMS.standard, zhUi)).toBe(
-      '打给主管，说退了才能进，一通电话 2 分钟。写着延迟退房的，客人 12:00 才走，过了点也要问。打扫 24 到 48 分钟，用 2 份布草。',
+      '打给主管，说退了才能进，一通电话 3 分钟。写着延迟退房的，客人 12:00 才走，过了点也要问。打扫 24 到 48 分钟，用 2 份布草。',
     );
     expect(guideRoomText('stayover', PARAMS.standard, zhUi)).toBe(
       '直接去敲门。客人在就会说几点以后再来，被拒算 1 分钟。打扫 12 到 24 分钟，用 1 份布草。',
     );
     expect(guideRoomText('dnd', PARAMS.standard, zhUi)).toBe(zhUi.guide.dnd);
     expect(guideRoomText('departure', ODD_PARAMS, zhUi)).toBe(
-      zhUi.guide.departure(3, '12:00', 30, 60, 3),
+      zhUi.guide.departure(4, '12:00', 30, 60, 3),
     );
     expect(guideRoomText('stayover', ODD_PARAMS, zhUi)).toBe(zhUi.guide.stayover(2, 15, 30, 2));
   });

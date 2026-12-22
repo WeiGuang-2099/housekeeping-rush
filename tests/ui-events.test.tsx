@@ -21,7 +21,7 @@
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，同层每个门位 1 分钟。
  * 退房房普通 30 分钟、2 份布草，主管电话报了已退才能进（开工时打一通，2 分钟）；续住房普通 15 分钟、1 份。
  * 事件的分钟数：淋浴声 1 分钟、20 分钟以后再来，客人回来请你 30 分钟以后再来，催房的时限从 params 读，加送毛巾 2 分钟、1 份，
- * 报修 2 分钟，失物登记 3 分钟（贵重的 5 分钟），拒绝开门 1 分钟。
+ * 报修 2 分钟，失物登记 3 分钟（贵重的 5 分钟，HAND_PARAMS），拒绝开门 1 分钟。
  * 没写到的房间是整班不摘牌的请勿打扰房。
  */
 
@@ -33,7 +33,6 @@ import {
   illegalReasonForView,
   initial,
   observe,
-  PARAMS,
   recall,
   toClock,
   type Action,
@@ -61,7 +60,7 @@ import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
 import { callInRender, elementsIn, missingWiring, propsOf } from './helpers/probe';
 import { chineseIn } from './helpers/source';
-import { controlledWorld, departure, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
 const E = zhUi.events;
 const DESCRIBED = 'stayover.business.normal.1';
@@ -211,22 +210,22 @@ describe('回应：动作栏里的事件', () => {
     expect(E.reportPlan('09:08')).toBe('09:08 报完；这通电话只报失物，不问房态');
   });
 
-  it('分钟数取自选项：ODD_PARAMS 的失物登记 9 分钟、贵重的 12 分钟，拒绝开门 11 分钟', () => {
-    // ODD_PARAMS：电话 3 分钟；服务间在 5 楼门位 0，501 在门位 1，走 2 分钟，普通的退房房 50 分钟，做完是 55（09:25）。
+  it('分钟数取自选项：ODD_PARAMS 的失物登记 9 分钟、贵重的 13 分钟，拒绝开门 11 分钟', () => {
+    // ODD_PARAMS：电话 4 分钟；服务间在 5 楼门位 0，501 在门位 1，走 2 分钟，普通的退房房 50 分钟，做完是 56（09:26）。
     for (const [valuable, minutes, label] of [
       [false, 9, E.register(9)],
-      [true, 12, E.report(12)],
+      [true, 13, E.report(13)],
     ] as const) {
       const world = controlledWorld({ 501: departure() }, { params: ODD_PARAMS, events: [{ type: 'lostProperty', room: 501, valuable }] });
       const state = play(world, initial(world), act.call(), act.service(501));
       expect(barHtml(world, state)).toContain(`data-option="register">${label}</button>`);
       const lines = barHtml(world, state, act.respond('register'));
-      expect(lines).toContain(toClock(55 + minutes));
+      expect(lines).toContain(toClock(56 + minutes));
     }
     const world = controlledWorld({ 501: departure() }, { params: ODD_PARAMS, events: [{ type: 'impostor', at: 0 }] });
     const state = play(world, initial(world), act.call(), act.service(501));
     expect(barHtml(world, state)).toContain(`data-option="refuse">${E.refuse(11)}</button>`);
-    expect(barHtml(world, state, act.respond('refuse'))).toContain(E.refusePlan(toClock(66)));
+    expect(barHtml(world, state, act.respond('refuse'))).toContain(E.refusePlan(toClock(67)));
   });
 
   describe('有人请你开门', () => {
@@ -606,7 +605,7 @@ describe('结果句：每种事件', () => {
   });
 
   it('时限比一步短时（参数里改短）：这一步做完了却超了时，写才做完、超时了；还没做、已经过了时限，写已经超时了', () => {
-    const { standard } = PARAMS;
+    const { standard } = HAND_PARAMS;
     const short = { ...standard, events: { ...standard.events, rushRequest: { ...standard.events.rushRequest, minutesAllowed: 5 } } };
     const setup = { 1201: departure(), 1205: stayover(), 1207: stayover() };
     const rush: ScheduledEvent[] = [{ type: 'rushRequest', room: 1201, at: 10 }];
@@ -623,7 +622,7 @@ describe('结果句：每种事件', () => {
   });
 
   it('催房两种说法的边界：正好在时限做完算赶上；这一步正好在时限结束、还没做完算超时，晚一分钟的时限照常叫人去做', () => {
-    const { standard } = PARAMS;
+    const { standard } = HAND_PARAMS;
     const allowing = (minutesAllowed: number) => ({
       ...standard,
       events: { ...standard.events, rushRequest: { ...standard.events.rushRequest, minutesAllowed } },

@@ -1,18 +1,18 @@
 /**
  * rules 的单元测试：补货、休息、等待、收工还车，以及 17:00 前后的规则。
  *
- * 标准档的数值：补货 5 分钟，休息 30 分钟，还车 5 分钟，敲门被拒 1 分钟，打电话 2 分钟，单次等待最多 5 分钟。
+ * 标准档的数值：补货 5 分钟，休息 30 分钟，还车 5 分钟，敲门被拒 1 分钟，打电话 2 分钟（HAND_PARAMS），单次等待最多 5 分钟。
  * 休息窗口：到达服务间的时刻不早于 10:30（120）才能休息；14:30（360）起还没休息就只能休息。
  * 17:00 是 510。服务间是 12 楼门位 0；从 12 楼门位 d 走回去 d 分钟，从 13 楼门位 d 走回去 d + 4 分钟。
  */
 
 import { describe, expect, it } from 'vitest';
 import { placeOf, walkMinutes } from '../src/engine/layout';
-import { PARAMS, type Params, type Tier } from '../src/engine/params';
+import type { Params, Tier } from '../src/engine/params';
 import { apply, initial, legalActions } from '../src/engine/rules';
 import type { Place, State, World } from '../src/engine/types';
 import { act, expectIllegal, expectLegal, freshProgress, last, play, progress, waitUntil } from './helpers/drive';
-import { controlledWorld, departure, dnd, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
 const TIERS: Tier[] = ['standard', 'tight', 'weekend'];
 
@@ -394,7 +394,7 @@ describe('17:00 之前的时间限制', () => {
 
   it('敲门被拒改成 3 分钟（自定义参数）：被拒耗时 3 分钟；到门口加 3 分钟不晚于 17:00 才能打扫', () => {
     // 按现有参数（敲门 1 分钟），"到门口加敲门不晚于 17:00"和"17:00 前到门口"分不出来，所以把敲门改成 3 分钟。
-    const params: Params = { ...PARAMS.standard, knockRefusedMinutes: 3 };
+    const params: Params = { ...HAND_PARAMS.standard, knockRefusedMinutes: 3 };
     // 1201（门位 1）的客人开工前已出门；1203（门位 2）的客人 200 才出门（长住）。
     const world = controlledWorld({ 1201: stayover(), 1203: stayover({ clue: 'longStay', availableFrom: 200 }) }, { params });
     // 120 在服务间休息到 150。去 1203：走 2 分钟，152 到门口，客人还在（152 < 200），被拒 3 分钟，155 结束；
@@ -528,7 +528,7 @@ describe('17:00 之后', () => {
   it('17:00 到了还没休息：只能还车，不要求已休息；这条规则排在强制休息之前', () => {
     // 故意把休息窗口的上界改到 16:50（500），才能走到"17:00 到了、还没休息、也过了上界"的状态。
     // 现有参数下走不到这种状态（参数测试保证最晚的强制休息 16:07 就结束）。
-    const params: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 500 } };
+    const params: Params = { ...HAND_PARAMS.standard, shift: { ...HAND_PARAMS.standard.shift, breakLatest: 500 } };
     const world = controlledWorld({ 1201: departure({ mess: 'disaster' }) }, { params });
     // 开工打电话标记 1201，在服务间等到 499：还不到 500，不用强制休息，打扫和休息都合法。
     let state = play(world, initial(world), act.call());

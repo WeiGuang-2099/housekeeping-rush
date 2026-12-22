@@ -60,7 +60,7 @@ import {
   veteranFirstGame,
   type Game,
 } from './helpers/settlement';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 三类都没罚过。 */
 const NO_ROOMS = { vipLate: [], rushLate: [], unfinished: [] };
@@ -612,14 +612,14 @@ function expectMess(settlement: ScoredSettlement, rooms: number, actual: number,
 
 /** 标准档换了两种线索的脏乱权重、加起来不是 1：商务续住 2:1:1（和 4），住一晚退房 0.1:0.1:0.2（和 0.4）。 */
 const SKEWED: Params = {
-  ...PARAMS.standard,
+  ...HAND_PARAMS.standard,
   stayClues: {
-    ...PARAMS.standard.stayClues,
-    business: { ...PARAMS.standard.stayClues.business, mess: { tidy: 2, normal: 1, disaster: 1 } },
+    ...HAND_PARAMS.standard.stayClues,
+    business: { ...HAND_PARAMS.standard.stayClues.business, mess: { tidy: 2, normal: 1, disaster: 1 } },
   },
   departureClues: {
-    ...PARAMS.standard.departureClues,
-    oneNight: { ...PARAMS.standard.departureClues.oneNight, mess: { tidy: 0.1, normal: 0.1, disaster: 0.2 } },
+    ...HAND_PARAMS.standard.departureClues,
+    oneNight: { ...HAND_PARAMS.standard.departureClues.oneNight, mess: { tidy: 0.1, normal: 0.1, disaster: 0.2 } },
   },
 };
 

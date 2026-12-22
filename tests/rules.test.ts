@@ -35,7 +35,7 @@ import {
   waitUntil,
 } from './helpers/drive';
 import { deepFreeze } from './helpers/play';
-import { BEFORE_START, controlledWorld, departure, dnd, patchWorld, stayover, type RoomSetup } from './helpers/world';
+import { BEFORE_START, controlledWorld, departure, dnd, HAND_PARAMS, patchWorld, stayover, type RoomSetup } from './helpers/world';
 
 const TIERS: Tier[] = ['standard', 'tight', 'weekend'];
 
@@ -542,8 +542,8 @@ describe('按 world.rooms 的顺序，不按房号：楼层倒过来列的自定
   // 标准档的两层倒过来列：13 楼在前，world.rooms 以 1301 开头，房号顺序和 world.rooms 的顺序不再一致。
   // 几何不变：服务间仍是 12 楼门位 0，从服务间到 13 楼门位 d 要走 d + 4 分钟。
   const reversed: Params = {
-    ...PARAMS.standard,
-    layout: { ...PARAMS.standard.layout, floors: [...PARAMS.standard.layout.floors].reverse() },
+    ...HAND_PARAMS.standard,
+    layout: { ...HAND_PARAMS.standard.layout, floors: [...HAND_PARAMS.standard.layout.floors].reverse() },
   };
 
   /** 楼层倒过来的受控世界，并确认 world.rooms 确实先列 13 楼。 */

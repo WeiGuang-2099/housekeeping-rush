@@ -35,15 +35,15 @@ import { act, errorOf, last, play, progress, serviceTargets, waitUntil } from '.
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze } from './helpers/play';
 import { PLACE_KEYS, ROOM_VIEW_KEYS, VIEW_KEYS } from './helpers/view';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
 
 /** 标准档的两层倒过来列：13 楼在前，world.rooms 以 1301 开头。几何不变，服务间仍是 12 楼门位 0。 */
 const REVERSED: Params = {
-  ...PARAMS.standard,
-  layout: { ...PARAMS.standard.layout, floors: [...PARAMS.standard.layout.floors].reverse() },
+  ...HAND_PARAMS.standard,
+  layout: { ...HAND_PARAMS.standard.layout, floors: [...HAND_PARAMS.standard.layout.floors].reverse() },
 };
 
 /**
@@ -51,8 +51,8 @@ const REVERSED: Params = {
  * 房型数量按 8 间改（generate 要求合计等于房间数），2 个贵宾时限不多于 3 间退房房。
  */
 const FLOOR_12_ONLY: Params = {
-  ...PARAMS.standard,
-  layout: { ...PARAMS.standard.layout, floors: PARAMS.standard.layout.floors.slice(0, 1) },
+  ...HAND_PARAMS.standard,
+  layout: { ...HAND_PARAMS.standard.layout, floors: HAND_PARAMS.standard.layout.floors.slice(0, 1) },
   mix: { departures: 3, stayovers: 3, dnd: 2 },
 };
 
@@ -61,10 +61,10 @@ const FLOOR_12_ONLY: Params = {
  * 都和标准档相同，只有下标 2、3 上的房号不同。只比数量、第一间或最后一间的检查都看不出它和标准档对不上。
  */
 const SWAPPED_12: Params = {
-  ...PARAMS.standard,
+  ...HAND_PARAMS.standard,
   layout: {
-    ...PARAMS.standard.layout,
-    floors: PARAMS.standard.layout.floors.map((plan) =>
+    ...HAND_PARAMS.standard.layout,
+    floors: HAND_PARAMS.standard.layout.floors.map((plan) =>
       plan.floor === 12 ? { ...plan, rooms: [1201, 1202, 1204, 1203, 1205, 1206, 1207, 1208] } : plan,
     ),
   },

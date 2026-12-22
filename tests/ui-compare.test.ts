@@ -9,20 +9,20 @@
  *
  * 随机的走法、加起来正好、换个方向符号相反在 tests/ui-compare.property.test.ts；写成句子在 tests/ui-format.test.ts。
  *
- * 标准档的数值：门位间步行 1 分钟，退房房 30 分钟，续住房 15 分钟，打电话 2 分钟，补货 5 分钟，敲门被拒 1 分钟，淋浴声 1 分钟，
+ * 标准档的数值：门位间步行 1 分钟，退房房 30 分钟，续住房 15 分钟，打电话 2 分钟（HAND_PARAMS），补货 5 分钟，敲门被拒 1 分钟，淋浴声 1 分钟，
  * 送毛巾 2 分钟，报修 2 分钟，登记失物 3 分钟，120 起休息 30 分钟，还车 5 分钟，贵宾超时罚 30 分钟，催房给 75 分钟、超时罚 20 分钟，
  * 没做完一间罚 45 分钟。
  */
 
 import { describe, expect, it } from 'vitest';
-import { PARAMS, type Minute, type World } from '../src/engine';
+import type { Minute, World } from '../src/engine';
 import { COMPARE_PARTS, compareRuns, partsOf, type ComparePart } from '../src/ui/compare';
 import { act } from './helpers/drive';
 import { cardAfter, cardOf, waits } from './helpers/race';
 import { cutGame, evenGame, leadGame, refusedGame, refusedThenWaitGame } from './helpers/settlement';
-import { controlledWorld, departure, stayover } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 
 /** 没写的项是 0。 */
 function parts(given: Partial<Record<ComparePart, Minute>>): Record<ComparePart, Minute> {

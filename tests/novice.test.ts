@@ -8,20 +8,20 @@
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），13 楼 1301 到 1307 在门位 1 到 4；
  * 服务间是 12 楼门位 0。同层每个门位 1 分钟，跨层先走到门位 0，乘电梯 4 分钟。
  * 打扫分钟：退房房 30，续住房和请勿打扰房 15（普通脏乱）；退房房要 2 份布草，续住房 1 份。敲门被拒花 1 分钟，
- * 回来时间按 15 分钟向上取整。打电话 2 分钟，补货和收工还车是走回服务间再加 5 分钟，休息是走回服务间再加 30 分钟。
+ * 回来时间按 15 分钟向上取整。打电话 2 分钟（HAND_PARAMS），补货和收工还车是走回服务间再加 5 分钟，休息是走回服务间再加 30 分钟。
  * 时刻从 08:30 起算：120 是 10:30，240 是 12:30（新手的休息时刻），360 是 14:30，510 是 17:00。
  */
 
 import { describe, expect, it } from 'vitest';
 import { observe } from '../src/engine/observe';
-import { PARAMS, type Params } from '../src/engine/params';
+import type { Params } from '../src/engine/params';
 import { initial, legalActions } from '../src/engine/rules';
 import type { Action, State, World } from '../src/engine/types';
 import { novice } from '../src/policies/novice';
 import { act, errorOf, last, play, progress, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { at, deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 中文字符，用来确认报错消息是中文。 */
 const CHINESE = /[一-鿿]/;
@@ -32,15 +32,15 @@ function decide(world: World, state: State): Action {
 }
 
 /** 标准档，布草车只装 3 份：做两间续住房就只剩 1 份，不够一间退房房。 */
-const CART3: Params = { ...PARAMS.standard, cart: { ...PARAMS.standard.cart, capacity: 3 } };
+const CART3: Params = { ...HAND_PARAMS.standard, cart: { ...HAND_PARAMS.standard.cart, capacity: 3 } };
 
 /**
  * 只有 12 楼的四间房：1201、1202 在门位 1，1203、1204 在门位 2。两间退房房、两间续住房，没有请勿打扰房，没有贵宾。
  * 退房房都标记了以后，打电话就问不出任何新消息。
  */
 const SMALL: Params = {
-  ...PARAMS.standard,
-  layout: { ...PARAMS.standard.layout, floors: [{ floor: 12, rooms: [1201, 1202, 1203, 1204] }] },
+  ...HAND_PARAMS.standard,
+  layout: { ...HAND_PARAMS.standard.layout, floors: [{ floor: 12, rooms: [1201, 1202, 1203, 1204] }] },
   mix: { departures: 2, stayovers: 2, dnd: 0 },
   vipDeadlines: [],
 };
@@ -50,12 +50,12 @@ const SMALL: Params = {
  * 用来区分"按 view.rooms 的顺序"和"按房号大小"。
  */
 const SWAPPED_12: Params = {
-  ...PARAMS.standard,
+  ...HAND_PARAMS.standard,
   layout: {
-    ...PARAMS.standard.layout,
+    ...HAND_PARAMS.standard.layout,
     floors: [
       { floor: 12, rooms: [1201, 1202, 1204, 1203, 1205, 1206, 1207, 1208] },
-      at(PARAMS.standard.layout.floors, 1),
+      at(HAND_PARAMS.standard.layout.floors, 1),
     ],
   },
 };
@@ -347,7 +347,7 @@ describe('新手：17:00 和班次结束', () => {
   });
 
   it('17:00 起没休息也只能还车：自定义参数把"只能休息"推到 17:00 以后（三档不会这样），新手照样收工还车，不去休息', () => {
-    const lateBreak: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 600 } };
+    const lateBreak: Params = { ...HAND_PARAMS.standard, shift: { ...HAND_PARAMS.standard.shift, breakLatest: 600 } };
     const world = controlledWorld({ 1201: stayover() }, { params: lateBreak });
     const state = waitUntil(world, initial(world), 510);
     expect(state.breakTaken).toBe(false);

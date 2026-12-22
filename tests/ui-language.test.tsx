@@ -47,7 +47,7 @@ import {
 } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
 import { App, AppView } from '../src/App';
-import { initial, observe, PARAMS, type Action, type Params, type State, type World } from '../src/engine';
+import { initial, observe, type Action, type Params, type State, type World } from '../src/engine';
 import { ActionBar } from '../src/ui/ActionBar';
 import { busResult, type BusBar as Bar, type BusResult } from '../src/ui/bus';
 import { BusBar, type BusBarProps } from '../src/ui/BusBar';
@@ -108,7 +108,7 @@ import {
   type Game,
 } from './helpers/settlement';
 import { chineseIn, stripComments } from './helpers/source';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 存储现在记着的全部内容。 */
 function contentsOf(store: ReturnType<typeof memoryStore>): Record<string, string> {
@@ -907,7 +907,7 @@ function failedGame(): Game {
 type Page = readonly [string, string];
 
 describe('赶车的几块也从 context 取字：主界面那一条、慢开的门、回放、考勤卡、留言卡、和上一局比、结算页的新句子、声音开关', () => {
-  const STANDARD = PARAMS.standard;
+  const STANDARD = HAND_PARAMS.standard;
 
   /** 主界面那一条的每种写法，数是手写的。 */
   function barPages(): Page[] {

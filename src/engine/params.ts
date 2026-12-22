@@ -31,7 +31,7 @@ export interface Params {
      * RoomTruth.availableFrom 记为它。具体取值不影响玩法，只要求早于开工。
      */
     beforeStart: Minute;
-    /** 目标下班时间，16:00。 */
+    /** 原来的目标下班时间，16:00。现在每一班有自己要赶的车（bus），规则、计分和界面都不读它，只有评测表拿它记一行（src/sim/report.ts）。 */
     targetFinish: Minute;
     /** 强制下班时间，17:00。 */
     hardStop: Minute;
@@ -207,7 +207,8 @@ const STANDARD: Params = {
 
   cart: { capacity: 8, restockMinutes: 5 },
 
-  callMinutes: 2,
+  // 原来是 2 分钟：电话近乎白送，"先打一通再说"几乎总是第二好的走法，2026-12-22 调参时改成 3（docs/DESIGN.md 的"平衡与评测"）。
+  callMinutes: 3,
   knockRefusedMinutes: 1,
   waitStepMinutes: 5,
   comeBackRounding: 15,
@@ -238,16 +239,17 @@ const STANDARD: Params = {
 
   vipDeadlines: [270, 330],
 
-  // 事件没有进过原型试算。标了"待调"的数值设计文档里没有定，是占位的初始值。
+  // 事件没有进过原型试算。概率和时段先照初值写，2026-12-22 调参时量过评测的几个指标，都在目标里，就定下来了。
   events: {
     showerNoise: { chancePerStayover: 0.05, minutes: 1, retryAfter: 20 },
-    guestReturns: { chancePerStayover: 0.05 /* 待调 */, continueChance: 0.5 /* 待调 */, comeBackAfter: 30 },
+    guestReturns: { chancePerStayover: 0.05, continueChance: 0.5, comeBackAfter: 30 },
     // 催房的时限原来是 45 分钟：玩家要到那一步做完才看到催房，常常一知道就赶不上，2026-12-20 改成 75（docs/DESIGN.md 的"事件"）。
-    rushRequest: { chancePerShift: 0.7 /* 待调 */, from: 150, to: 300, minutesAllowed: 75 },
+    rushRequest: { chancePerShift: 0.7, from: 150, to: 300, minutesAllowed: 75 },
     // 加送毛巾和冒充者的时段都是 09:00 到 16:00（2026-12-15 定的初值）。
-    extraTowels: { chancePerShift: 0.5 /* 待调 */, from: 30, to: 450, minutes: 2, linen: 1 },
+    extraTowels: { chancePerShift: 0.5, from: 30, to: 450, minutes: 2, linen: 1 },
     maintenance: { chancePerRoom: 0.05, minutes: 2 },
-    lostProperty: { chancePerDeparture: 0.15, minutes: 3, valuableShare: 0.3 /* 待调 */, valuableMinutes: 5 },
+    // 贵重物品是登记（minutes）再打一通电话（callMinutes），两样加起来就是 valuableMinutes。
+    lostProperty: { chancePerDeparture: 0.15, minutes: 3, valuableShare: 0.3, valuableMinutes: 6 },
     impostor: { chancePerShift: 1 / 3, from: 30, to: 450, minutes: 1 },
   },
 

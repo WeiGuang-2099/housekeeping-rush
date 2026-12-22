@@ -6,7 +6,7 @@
  *
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。标准档：同层每个门位 1 分钟，跨层先走到
  * 门位 0，乘电梯 4 分钟；退房房整洁、普通、灾难 24、30、48 分钟，用 2 份布草；续住房 12、15、24 分钟，用 1 份；
- * 敲门被拒 1 分钟，打电话 2 分钟，补货 5 分钟，休息 30 分钟，还车 5 分钟，等待每次最多 5 分钟。服务间是 12 楼门位 0。
+ * 敲门被拒 1 分钟，打电话 2 分钟（HAND_PARAMS），补货 5 分钟，休息 30 分钟，还车 5 分钟，等待每次最多 5 分钟。服务间是 12 楼门位 0。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,6 @@ import {
   illegalReasonForView,
   initial,
   observe,
-  PARAMS,
   type Action,
   type Params,
   type State,
@@ -36,7 +35,7 @@ import {
 import { act, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 function previewAt(world: World, state: State, action: Action): Preview {
   return previewAction(observe(world, state), world.params, action);
@@ -203,7 +202,7 @@ describe('打扫', () => {
   it('之后只能休息：17:00 起只能收工还车，先于只能休息；一定做不完（停在 17:00）就不会，可能做不完只是可能', () => {
     // 三档和 ODD_PARAMS 里，还没休息时出发的打扫最晚也在 17:00 前很久做完（tests/helpers/params.ts 算过），走不到截断。
     // 这里把 breakLatest 挪到 500（16:50）才走得到：还没休息、16:50 以前出发，做到 17:00 被截断。
-    const params: Params = { ...PARAMS.standard, shift: { ...PARAMS.standard.shift, breakLatest: 500 } };
+    const params: Params = { ...HAND_PARAMS.standard, shift: { ...HAND_PARAMS.standard.shift, breakLatest: 500 } };
     const world = controlledWorld({ 1201: departure() }, { params });
     const called = play(world, initial(world), act.call());
     // 16:40 出发：走 1 分钟，491 到，515 到 539 都晚于 17:00，停在 17:00。

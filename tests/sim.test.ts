@@ -4,16 +4,16 @@
  *
  * 1. 冒烟：三档各跑几个种子，六个幽灵都跑。每一局另外不经驱动函数、直接用 apply 逐步做一遍（新手、手写规则和老手每一步拿
  *    深度冻结的 observe 结果和 world.params，全知和千里眼老手拿深度冻结的 world 和 state），score 和模拟器给的完全相同；
- *    错过时限的贵宾房和未完成的房间另按定义数一遍，老手的决定也另数一遍。报告的统计等于按口径从逐局成绩直接算出的数，
- *    报告文本里写的也是这些数；千里眼老手不比自己的基础策略差。进度回调按局数调用。
- * 2. 不选幽灵时只跑新手和全知；选的幽灵按 SIM_GHOSTS 的顺序排，每一局只有选了的幽灵。同样的选项跑两次，结果和报告文本
- *    完全相同；种子是 sim-0 起的一串，各档相同。
- * 3. 口径的边界（手工写的逐局成绩）：恰好在目标下班时间算不晚于；标准差是总体标准差；差距恰好是关口算过，差一点不算；
+ *    错过时限的贵宾房、未完成的房间和强制下班另按定义数一遍，老手的决定也另数一遍；今天要赶的车和界面开工时定的是同一班。
+ *    报告的统计等于按口径从逐局成绩直接算出的数，报告文本里写的也是这些数；千里眼老手不比自己的基础策略差。进度回调按局数调用。
+ * 2. 不选幽灵时只跑新手和全知；选的幽灵按 SIM_GHOSTS 的顺序排，每一局只有选了的幽灵；没跑老手就不定要赶的车。同样的选项
+ *    跑两次，结果和报告文本完全相同；种子是 sim-0 起的一串，各档相同。
+ * 3. 口径的边界（手工写的逐局成绩）：恰好在 16:00 算不晚于，恰好在车开的钟点算赶上，每一局比自己的那班；标准差是总体标准差；差距恰好是关口算过，差一点不算；
  *    全知比新手晚的局数；平均落后全知那一行；千里眼老手比基础策略晚的局数；四个指标恰好在目标的边上算达到，缺了幽灵就不写。
  * 4. 关口的总结论（手工写的逐局成绩）：三档各 1000 个种子、三档都过才算过关；有一档没过就没过关；少跑一档、种子数
  *    不是 1000、或者没跑新手或全知时不下结论，写明缺什么。
  * 5. 选项不合法时抛错。
- * 用到的数值从 params 读：目标下班时间是 params.shift.targetFinish，每间的罚时是 params.penalties。
+ * 用到的数值从 params 读：16:00 是 params.shift.targetFinish，每间的罚时是 params.penalties。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -24,12 +24,13 @@ import { observe } from '../src/engine/observe';
 import { PARAMS, type Tier } from '../src/engine/params';
 import { apply, initial } from '../src/engine/rules';
 import { score } from '../src/engine/score';
-import type { Action, Score, State, World } from '../src/engine/types';
+import type { Action, MessLevel, Score, State, World } from '../src/engine/types';
 import { novice } from '../src/policies/novice';
 import { oracle } from '../src/policies/oracle';
 import { rulebook } from '../src/policies/rulebook';
 import { veteran, veteranChoices } from '../src/policies/veteran';
 import {
+  BUS_PACE,
   CLAIRVOYANT_BASES,
   clairvoyant,
   DEFAULT_GHOSTS,
@@ -50,8 +51,10 @@ import {
   type SimGhost,
   type TierResult,
 } from '../src/sim';
+import { todaysBus } from '../src/ui/bus';
+import { FIRST_CARD } from '../src/ui/card';
 import { at, deepFreeze, TIMEOUT } from './helpers/play';
-import { controlledWorld, departure } from './helpers/world';
+import { controlledWorld, departure, hotel, stayover } from './helpers/world';
 
 /** 冒烟测试每档跑几个种子。 */
 const SEEDS = 3;
@@ -152,11 +155,14 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
   });
 
   it(
-    '每一局：直接用 apply 逐步做一遍，score 完全相同；错过时限的贵宾房和未完成的房间按定义另数一遍，也相同',
+    '每一局：要赶的车和界面开工时定的是同一班；直接用 apply 逐步做一遍，score 完全相同；错过时限的贵宾房、未完成的房间和强制下班按定义另数一遍，也相同',
     () => {
       for (const result of results) {
         for (const shift of result.shifts) {
           const world = generate(shift.seed, result.params);
+          expect(shift.line, `${result.tier} ${shift.seed}`).toBe(
+            todaysBus(observe(world, initial(world)), result.params, FIRST_CARD.pace),
+          );
           for (const ghost of SIM_GHOSTS) {
             const label = `${result.tier} ${shift.seed} ${ghost}`;
             const final = playByHand(world, BY_HAND[ghost]);
@@ -167,6 +173,8 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
             expect(got.lateRushes, label).toBe(lateRushesOf(final));
             expect(got.unfinishedRooms, label).toBe(expected.penalties.unfinished / world.params.penalties.unfinished);
             expect(got.events, label).toBe(final.fired.length);
+            // 收工还车那一步是 17:00 以后才开始的。
+            expect(got.forced, label).toBe((final.log.at(-1)?.start ?? 0) >= world.params.shift.hardStop);
             expect(got.decisions, label).toEqual(ghost === 'veteran' ? decisionsOf(world) : null);
           }
         }
@@ -185,9 +193,10 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
     expect(text).toContain(`${SIM_GHOSTS.map((ghost) => GHOST_NAMES[ghost]).join('、')}各做一班`);
     results.forEach((result, index) => {
       const summary = at(summaries, index);
-      const { targetFinish } = result.params.shift;
+      const { targetFinish, hardStop } = result.params.shift;
       expect(summary.shifts).toBe(SEEDS);
       expect(summary.targetFinish).toBe(targetFinish);
+      expect(summary.hardStop).toBe(hardStop);
       expect(summary.ran).toEqual([...SIM_GHOSTS]);
       const finishesOf = (ghost: SimGhost): number[] =>
         result.shifts.map((shift) => ghostOf(shift, ghost).score.equivalentFinish);
@@ -200,7 +209,9 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
         const expected = {
           meanFinish: mean(finishes),
           sdFinish: populationSd(finishes),
+          caughtShare: finishes.filter((finish, i) => finish <= (at(result.shifts, i).line ?? Number.NaN)).length / finishes.length,
           onTargetShare: finishes.filter((finish) => finish <= targetFinish).length / finishes.length,
+          forcedShare: runs.filter((run) => run.forced).length / runs.length,
           lateVips: mean(runs.map((run) => run.lateVips)),
           lateRushes: mean(runs.map((run) => run.lateRushes)),
           unfinishedRooms: mean(runs.map((run) => run.unfinishedRooms)),
@@ -215,7 +226,9 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
         else expect(summary.behindOracle[ghost], `${result.tier} ${ghost} 落后全知`).toBeCloseTo(behind, 9);
         cells.set(ghost, [
           `${toClock(expected.meanFinish)}（${expected.meanFinish.toFixed(1)} 分钟）`,
+          `${(expected.caughtShare * 100).toFixed(1)}%`,
           `${(expected.onTargetShare * 100).toFixed(1)}%`,
+          `${(expected.forcedShare * 100).toFixed(1)}%`,
           `${expected.sdFinish.toFixed(1)} 分钟`,
           `${expected.lateVips.toFixed(2)} 个`,
           `${expected.lateRushes.toFixed(2)} 间`,
@@ -246,7 +259,9 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
       // 这一档的表格：每一行的六格，按 SIM_GHOSTS 的顺序。
       const labels = [
         '平均等效下班时间',
+        '赶上今天那班车的比例',
         `不晚于 ${toClock(targetFinish)} 的比例`,
+        `被 ${toClock(hardStop)} 强制下班的比例`,
         '标准差（运气幅度）',
         '每班错过的贵宾时限',
         '每班超时的催房',
@@ -266,10 +281,10 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
 
   it(
     '错过时限的贵宾房和未完成的房间（冒烟的几局里没有未完成的房间，所以另用受控世界）：15 间都是灾难档的退房房，' +
-      '两间贵宾房的时限早到谁也赶不上，每个幽灵都既有错过的时限、又有做不完的房间；runGhost 数出来的和按定义数的相同',
+      '两间贵宾房的时限早到谁也赶不上，每个幽灵都既有错过的时限、又有做不完的房间，都是 17:00 强制下班；runGhost 数出来的和按定义数的相同',
     () => {
       const params = PARAMS.standard;
-      // 打扫一间要 30 × 1.6 = 48 分钟，打电话标记已退至少 2 分钟：时限 40 谁也赶不上；15 间要 720 分钟，17:00 前做不完。
+      // 打扫一间要 30 × 1.6 = 48 分钟，打电话标记已退至少 3 分钟：时限 41 谁也赶不上；15 间要 720 分钟，17:00 前做不完。
       const deadline = params.callMinutes + params.rooms.departure.baseMinutes * params.messMultiplier.disaster - 10;
       const ids = allRooms(params);
       const vips = new Set(ids.slice(0, 2));
@@ -290,10 +305,24 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
         expect(result.unfinishedRooms, ghost).toBe(final.rooms.filter((room) => room.doneAt === null).length);
         expect(result.lateVips, ghost).toBe(vips.size);
         expect(result.unfinishedRooms, ghost).toBeGreaterThan(0);
+        expect(result.forced, ghost).toBe(true);
       }
     },
     TIMEOUT,
   );
+
+  it('强制下班看的是几点动身去还车：16:54 动身、正好 17:00 还完的不算，17:00 整才动身的算', () => {
+    /** 只有 1201 一间续住房（门位 1，走 1 分钟），客人 leaves 才出门：全知掐着那一刻到门口，做完走回去还车（5 分钟）。 */
+    const run = (leaves: number, mess: MessLevel): { finishMinute: number; forced: boolean } => {
+      const setup = stayover({ clue: 'longStay', mess, availableFrom: leaves });
+      const { score: result, forced } = runGhost(controlledWorld({ 1201: setup }, { params: hotel([1201]) }), 'oracle');
+      return { finishMinute: result.finishMinute, forced };
+    };
+    // 16:30（480）进门，灾难 24 分钟，16:54（504）做完就动身。
+    expect(run(480, 'disaster')).toEqual({ finishMinute: 510, forced: false });
+    // 16:45（495）进门，普通 15 分钟，17:00（510）整做完再动身。
+    expect(run(495, 'normal')).toEqual({ finishMinute: 516, forced: true });
+  });
 
   it(
     '同样的选项跑两次，结果和报告文本完全相同',
@@ -307,12 +336,15 @@ describe('冒烟：三档各跑几个种子，六个幽灵都跑', () => {
 });
 
 describe('选哪几个幽灵', () => {
-  it('不选时只跑新手和全知；结果、每一局和报告的列都只有这两个', () => {
+  it('不选时只跑新手和全知；结果、每一局和报告的列都只有这两个；没跑老手，不定要赶的车，报告里也没有那一行和它的口径', () => {
     expect(DEFAULT_GHOSTS).toEqual(['novice', 'oracle']);
     const results = runSim({ tiers: ['standard'], seeds: 2 });
     for (const result of results) {
       expect(result.ghosts).toEqual(['novice', 'oracle']);
-      for (const shift of result.shifts) expect(Object.keys(shift.ghosts)).toEqual(['novice', 'oracle']);
+      for (const shift of result.shifts) {
+        expect(Object.keys(shift.ghosts)).toEqual(['novice', 'oracle']);
+        expect(shift.line).toBeNull();
+      }
     }
     const text = formatReport(results);
     expect(text).toContain('| 指标 | 新手 | 全知 |');
@@ -322,6 +354,13 @@ describe('选哪几个幽灵', () => {
     expect(text).toContain('- 全知不如新手的局数：');
     expect(text).not.toContain('千里眼');
     expect(text).not.toContain('手写规则');
+    expect(text).not.toContain('那班车');
+    expect(text).toContain('| 不晚于 16:00 的比例 | ');
+    expect(text).toContain('| 被 17:00 强制下班的比例 | ');
+  });
+
+  it('定要赶的车用的松紧，就是玩家第一张考勤卡的（src/ui/card.ts）', () => {
+    expect(BUS_PACE).toBe(FIRST_CARD.pace);
   });
 
   it('选的幽灵按 SIM_GHOSTS 的顺序排，和写的顺序无关；结果和按顺序选的完全相同', () => {
@@ -375,7 +414,15 @@ function fakeScore(equivalentFinish: number, walkedMinutes = 0): Score {
 }
 
 function fakeGhost(equivalentFinish: number, lateVips = 0, unfinishedRooms = 0): GhostShift {
-  return { score: fakeScore(equivalentFinish), lateVips, lateRushes: 0, unfinishedRooms, events: 0, decisions: null };
+  return {
+    score: fakeScore(equivalentFinish),
+    lateVips,
+    lateRushes: 0,
+    unfinishedRooms,
+    events: 0,
+    forced: false,
+    decisions: null,
+  };
 }
 
 /** 手工写的一档：每一项是 [新手的等效下班时间, 全知的等效下班时间]。 */
@@ -383,6 +430,7 @@ function fakeTier(tier: Tier, finishes: readonly (readonly [number, number])[]):
   const shifts = finishes.map(
     ([noviceFinish, oracleFinish], index): ShiftResult => ({
       seed: `sim-${index}`,
+      line: null,
       ghosts: { novice: fakeGhost(noviceFinish), oracle: fakeGhost(oracleFinish) },
     }),
   );
@@ -394,6 +442,7 @@ function fakeTierOf(tier: Tier, ghosts: readonly SimGhost[], finishes: readonly 
   const shifts = finishes.map(
     (row, index): ShiftResult => ({
       seed: `sim-${index}`,
+      line: null,
       ghosts: Object.fromEntries(ghosts.map((ghost, i) => [ghost, fakeGhost(at(row, i))])),
     }),
   );
@@ -403,7 +452,7 @@ function fakeTierOf(tier: Tier, ghosts: readonly SimGhost[], finishes: readonly 
 describe('口径的边界', () => {
   const target = PARAMS.standard.shift.targetFinish;
 
-  it('恰好在目标下班时间算不晚于，晚 1 分钟不算；标准差除以局数（总体标准差）', () => {
+  it('恰好在 16:00 算不晚于，晚 1 分钟不算；标准差除以局数（总体标准差）', () => {
     // 新手：target - 10、target + 10，平均 target，总体标准差 10（除以局数减 1 会是 14.1）。
     // 全知：target、target + 1，恰好 target 的那一局算。
     const [summary] = summarize([
@@ -417,6 +466,34 @@ describe('口径的边界', () => {
     expect(summary.ghosts.novice?.sdFinish).toBe(10);
     expect(summary.ghosts.novice?.onTargetShare).toBe(0.5);
     expect(summary.ghosts.oracle?.onTargetShare).toBe(0.5);
+  });
+
+  it('赶上今天那班车：每一局比自己的那班，恰好那个钟点算，晚 1 分钟不算；强制下班的另数一行；有一局没定车就不写赶上的比例', () => {
+    /** 三局，各赶各的车，都不是 16:00：老手三局的下班时间，和强制下班了的是哪几局。 */
+    const tierWith = (lines: readonly (number | null)[], finishes: readonly number[], forced: readonly number[]): TierResult => ({
+      tier: 'standard',
+      params: PARAMS.standard,
+      ghosts: ['veteran'],
+      shifts: finishes.map(
+        (finish, index): ShiftResult => ({
+          seed: `sim-${index}`,
+          line: at(lines, index),
+          ghosts: { veteran: { ...fakeGhost(finish), forced: forced.includes(index) } },
+        }),
+      ),
+    });
+    // 赶 430 的恰好 430，赶 470 的 471（晚 1 分钟），赶 490 的 485：赶上两局。三局里只有第一局不晚于 16:00（450）。
+    const result = tierWith([430, 470, 490], [430, 471, 485], [2]);
+    const [summary] = summarize([result]);
+    expect(summary?.ghosts.veteran?.caughtShare).toBe(2 / 3);
+    expect(summary?.ghosts.veteran?.onTargetShare).toBe(1 / 3);
+    expect(summary?.ghosts.veteran?.forcedShare).toBe(1 / 3);
+    const text = formatReport([result]);
+    expect(text).toContain('| 赶上今天那班车的比例 | 66.7% |\n| 不晚于 16:00 的比例 | 33.3% |\n| 被 17:00 强制下班的比例 | 33.3% |');
+    expect(text).toContain('照手写规则各做到下班，至少 40% 赶得上的最早一班');
+    const partly = tierWith([430, null, 490], [430, 471, 485], []);
+    expect(summarize([partly])[0]?.ghosts.veteran).toMatchObject({ caughtShare: null, onTargetShare: 1 / 3, forcedShare: 0 });
+    expect(formatReport([partly])).not.toContain('赶上今天那班车的比例 |');
   });
 
   it('差距恰好是关口算过，差半分钟不算；全知比新手晚的局数单独列出，一样的不算', () => {
@@ -498,19 +575,21 @@ describe('口径的边界', () => {
   });
 
   it('四个指标：恰好在目标的边上算达到，差一点就没达到；没跑老手一项也不写，缺了新手或全知就不写用到它的那一项', () => {
-    /** 十局里有 onTime 局老手恰好 16:00，别的晚 1 分钟；新手比老手晚 depth 分钟，全知早 behind 分钟；决定共 30 个，有含金量的 telling 个。 */
+    /** 十局都赶 16:20 的车（比 16:00 晚一班）。 */
+    const bus = target + 20;
+    /** 有 onTime 局老手恰好赶上，别的晚 1 分钟；新手比老手晚 depth 分钟，全知早 behind 分钟；决定共 30 个，有含金量的 telling 个。 */
     const tierWith = (onTime: number, depth: number, behind: number, telling: number, ran: readonly SimGhost[]): TierResult => ({
       tier: 'standard',
       params: PARAMS.standard,
       ghosts: ran,
       shifts: Array.from({ length: 10 }, (_, index): ShiftResult => {
-        const finish = index < onTime ? target : target + 1;
+        const finish = index < onTime ? bus : bus + 1;
         const all: Partial<Record<SimGhost, GhostShift>> = {
           novice: fakeGhost(finish + depth),
           veteran: { ...fakeGhost(finish), decisions: index === 0 ? { total: 21, telling } : { total: 1, telling: 0 } },
           oracle: fakeGhost(finish - behind),
         };
-        return { seed: `sim-${index}`, ghosts: Object.fromEntries(ran.map((ghost) => [ghost, all[ghost]])) };
+        return { seed: `sim-${index}`, line: bus, ghosts: Object.fromEntries(ran.map((ghost) => [ghost, all[ghost]])) };
       }),
     });
     const everyone: readonly SimGhost[] = ['novice', 'veteran', 'oracle'];
@@ -518,7 +597,7 @@ describe('口径的边界', () => {
       formatReport([result])
         .split('\n')
         .filter((line) => /^- (完成度|基础深度|不知情的代价|决策含金量)：/.test(line));
-    expect([TARGETS.onTarget, TARGETS.depth.from, TARGETS.notKnowing, TARGETS.telling.from]).toEqual([
+    expect([TARGETS.caught, TARGETS.depth.from, TARGETS.notKnowing, TARGETS.telling.from]).toEqual([
       { from: 0.7, to: 0.9 },
       25,
       { from: 8, to: 20 },

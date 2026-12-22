@@ -108,7 +108,7 @@ import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
 import { chineseIn } from './helpers/source';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 const CLUES: readonly Clue[] = ['business', 'tourist', 'family', 'longStay', 'oneNight', 'threeNightsPlus', 'partyOrFamily'];
 
@@ -636,7 +636,7 @@ describe('actionTitle', () => {
 });
 
 describe('planLines', () => {
-  const params = PARAMS.standard;
+  const params = HAND_PARAMS.standard;
   const world = controlledWorld({});
   const view = observe(world, initial(world));
 
@@ -860,7 +860,7 @@ describe('planLines', () => {
 });
 
 describe('cannotText', () => {
-  const params = PARAMS.standard;
+  const params = HAND_PARAMS.standard;
   // 同上一条：1205、1206、1208 今天不会摘牌了，1201 到 1204 和 13 楼的还说不准。
   const world = controlledWorld({ 1207: stayover() });
   const view = observe(world, play(world, waitUntil(world, initial(world), 326), act.service(1207)));
@@ -1899,7 +1899,7 @@ describe('和上一局比的几句（compareLines）', () => {
 
 /**
  * 首页和"怎么玩"：用测试语言查取的是哪一条、交进去的数从哪儿来（中文的样子在 tests/ui-home.test.tsx）。ODD_PARAMS 的数都和标准档
- * 不同：3、5 楼 6 加 10 间，布草车 7 份，补货 4 分钟，电梯 3 分钟，服务间在 5 楼，休息 20 分钟，打电话 3 分钟，敲门被拒 2 分钟，
+ * 不同：3、5 楼 6 加 10 间，布草车 7 份，补货 4 分钟，电梯 3 分钟，服务间在 5 楼，休息 20 分钟，打电话 4 分钟，敲门被拒 2 分钟，
  * 退房 40 分钟 3 份、续住 20 分钟 2 份，脏乱系数 0.75 到 1.5，罚时 35、25、50。
  */
 describe('首页和"怎么玩"：取哪一条，数从哪儿来', () => {
@@ -1943,7 +1943,7 @@ describe('首页和"怎么玩"：取哪一条，数从哪儿来', () => {
 
   it('guideRoomText：三种房间各一句，分钟数是最整洁到最乱', () => {
     const lateCheckout = toClock(ODD_PARAMS.checkout.lateCheckout.at);
-    expect(guideRoomText('departure', ODD_PARAMS, TEST_UI)).toBe(`[guide.departure 3 ${lateCheckout} 30 60 3]`);
+    expect(guideRoomText('departure', ODD_PARAMS, TEST_UI)).toBe(`[guide.departure 4 ${lateCheckout} 30 60 3]`);
     expect(guideRoomText('stayover', ODD_PARAMS, TEST_UI)).toBe('[guide.stayover 2 15 30 2]');
     expect(guideRoomText('dnd', ODD_PARAMS, TEST_UI)).toBe('[guide.dnd]');
   });
@@ -1992,7 +1992,7 @@ describe('首页和"怎么玩"：取哪一条，数从哪儿来', () => {
 });
 
 describe('换成测试语言包：文字全都取自传进来的表', () => {
-  const params = PARAMS.standard;
+  const params = HAND_PARAMS.standard;
   const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
   const cleaned = play(world, initial(world), act.service(1207));
   const view = observe(world, cleaned);

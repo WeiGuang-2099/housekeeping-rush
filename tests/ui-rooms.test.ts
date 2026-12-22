@@ -6,7 +6,7 @@
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。起始状态一律由 initial 加一串合法动作
  * 推出来，再 observe 成 View，界面只拿 View 和 params。标准档的几何：12 楼 1201 到 1208 在门位 1 到 4
  * （每两间一个门位，前一间在上排），13 楼 1301 到 1307 在门位 1 到 4；服务间是 12 楼门位 0。同层每个门位 1 分钟。
- * 退房房普通 30 分钟、灾难 48 分钟，续住房普通 15 分钟；打电话 2 分钟，敲门被拒 1 分钟，补货 5 分钟，休息 30 分钟。
+ * 退房房普通 30 分钟、灾难 48 分钟，续住房普通 15 分钟；打电话 2 分钟（HAND_PARAMS），敲门被拒 1 分钟，补货 5 分钟，休息 30 分钟。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -46,7 +46,7 @@ import {
 import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, stayover } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, stayover } from './helpers/world';
 
 /** 这一刻的 View。 */
 function viewAt(world: World, state: State): View {
@@ -164,7 +164,7 @@ describe('已知信息', () => {
   });
 
   it('延迟退房几点走从参数读：改成 12:30（240）就写 240；报了已退、做完以后照样写在最前面；不是延迟退房的不写', () => {
-    const base = PARAMS.standard;
+    const base = HAND_PARAMS.standard;
     const params: Params = { ...base, checkout: { ...base.checkout, lateCheckout: { ...base.checkout.lateCheckout, at: 240 } } };
     const world = controlledWorld(
       { 1204: departure({ lateCheckout: true, availableFrom: 240 }), 1201: departure({ availableFrom: 240 }) },
@@ -252,7 +252,7 @@ describe('已知信息', () => {
     const world = controlledWorld({ 301: departure() }, { params: ODD_PARAMS });
     const done = play(world, initial(world), act.call(), act.service(301));
     const expected = cleanMinutes('departure', 'normal', ODD_PARAMS);
-    expect(expected).not.toBe(cleanMinutes('departure', 'normal', PARAMS.standard));
+    expect(expected).not.toBe(cleanMinutes('departure', 'normal', HAND_PARAMS.standard));
     expect(factsAt(world, done, 301)).toContainEqual({ code: 'mess', level: 'normal', minutes: expected });
   });
 
@@ -268,7 +268,7 @@ describe('已知信息', () => {
 
 describe('今天不会摘牌了', () => {
   // 标准档摘牌只在 [150, 330) 里的某一分钟，最后一分钟是 329（13:59）。
-  const params = PARAMS.standard;
+  const params = HAND_PARAMS.standard;
 
   it('hungForGood：确认仍挂牌的时刻不早于摘牌时段的最后一分钟才算，差一分钟还不算', () => {
     expect(params.dnd.liftTo).toBe(330);
@@ -279,8 +279,8 @@ describe('今天不会摘牌了', () => {
   });
 
   it('hungForGood 和定义逐个对照：时段里已经没有晚于确认时刻的分钟；时段从参数读，三档、ODD_PARAMS 和改过的时段都对', () => {
-    const shifted: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
-    const single: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 240, liftTo: 241 } };
+    const shifted: Params = { ...HAND_PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
+    const single: Params = { ...HAND_PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 240, liftTo: 241 } };
     for (const candidate of [PARAMS.standard, PARAMS.tight, PARAMS.weekend, ODD_PARAMS, shifted, single]) {
       const { liftFrom, liftTo } = candidate.dnd;
       for (let confirmedAt = -60; confirmedAt <= 600; confirmedAt++) {
@@ -333,7 +333,7 @@ describe('今天不会摘牌了', () => {
   });
 
   it('时段从参数读：摘牌时段改到 200 结束，199 挂断的电话就够了', () => {
-    const shifted: Params = { ...PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
+    const shifted: Params = { ...HAND_PARAMS.standard, dnd: { liftChance: 0.5, liftFrom: 60, liftTo: 200 } };
     const world = controlledWorld({}, { params: shifted });
     const called = play(world, waitUntil(world, initial(world), 197), act.call());
     expect(factsAt(world, called, 1301)).toEqual([{ code: 'hungForGood', confirmedAt: 199 }]);

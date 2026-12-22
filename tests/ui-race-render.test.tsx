@@ -18,7 +18,7 @@ import { useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { zhUi } from '../src/content/zh/ui';
-import { PARAMS, toClock } from '../src/engine';
+import { toClock } from '../src/engine';
 import { FloorBase } from '../src/ui/FloorBase';
 import { floorGeometry } from '../src/ui/floorGeometry';
 import { raceText, replayLineText, versusText } from '../src/ui/format';
@@ -32,9 +32,9 @@ import { parseMarkup, selectAll, type MarkupElement } from './helpers/markup';
 import { callInRender, elementsIn, missingWiring, onlyElement, propsOf, withClass } from './helpers/probe';
 import { cardAfter, cardOf, waits } from './helpers/race';
 import { evenGame, leadGame, refusedGame } from './helpers/settlement';
-import { controlledWorld, stayover } from './helpers/world';
+import { controlledWorld, HAND_PARAMS, stayover } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 const GEOMETRY = floorGeometry(STANDARD);
 const VIPS: readonly VipRoom[] = [{ room: 1307, deadline: 40 }];
 /** 今天的车：14:30，两边都早还完车，不会说车的事。 */

@@ -28,7 +28,7 @@ import {
 import { deedsOf, notesFor, VIP_SPARE, type Deed } from '../src/ui/notes';
 import { act, last, play, progress, waitUntil } from './helpers/drive';
 import { deepFreeze } from './helpers/play';
-import { controlledWorld, departure, dnd, hotel, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, dnd, HAND_PARAMS, hotel, stayover, type RoomSetup } from './helpers/world';
 
 /** 一层楼八间房的小酒店：1201、1202 在门位 1，1203、1204 在门位 2，照此往后。没写明的房间整班不摘牌，不用管。 */
 const HOTEL = hotel([1201, 1202, 1203, 1204, 1205, 1206, 1207, 1208]);
@@ -108,7 +108,7 @@ describe('deedsOf：送了毛巾', () => {
   });
 
   it('在哪一层被叫住就写哪一层，不是服务间那一层', () => {
-    const ended = shift({ 1301: stayover() }, [{ type: 'extraTowels', at: 0 }], [act.service(1301)], PARAMS.standard);
+    const ended = shift({ 1301: stayover() }, [{ type: 'extraTowels', at: 0 }], [act.service(1301)], HAND_PARAMS.standard);
     expect(deedsIn(ended)).toEqual([{ kind: 'towels', floor: 13, minutes: 2 }]);
   });
 
@@ -149,13 +149,13 @@ describe('deedsOf：自称客人的人请你开门', () => {
 
   it('没给开：写做完的那间房在哪一层、花了几分钟', () => {
     // 1201 在 1 到 16 分做完，还没到 20；做完 1301（走 6 分钟）时才碰上。
-    const ended = shift(rooms, events, [act.service(1201), act.service(1301), act.respond('refuse')], PARAMS.standard);
+    const ended = shift(rooms, events, [act.service(1201), act.service(1301), act.respond('refuse')], HAND_PARAMS.standard);
     expect(deedsIn(ended)).toEqual([{ kind: 'impostor', floor: 13, minutes: 1 }]);
   });
 
   it('开了门就判负：什么都没有，哪怕前面送过毛巾、报过修', () => {
     const world = controlledWorld(rooms, {
-      params: PARAMS.standard,
+      params: HAND_PARAMS.standard,
       events: [...events, { type: 'extraTowels', at: 0 }, { type: 'maintenance', room: 1201 }],
     });
     const state = play(world, initial(world), act.service(1201), act.service(1301), act.respond('open'));

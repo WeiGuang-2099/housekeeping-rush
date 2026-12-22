@@ -8,7 +8,7 @@
  *
  * 标准档的几何和数值（同 tests/events.test.ts）：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，
  * 同层每个门位 1 分钟。退房房 30 分钟，续住房 15 分钟（灾难 24）。淋浴声 1 分钟、20 分钟以后再来；客人回来说请稍后再来是
- * 30 分钟以后；加送毛巾停 2 分钟、给 1 份；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟；拒绝冒充者 1 分钟。0 是 08:30，
+ * 30 分钟以后；加送毛巾停 2 分钟、给 1 份；报修 2 分钟；失物登记 3 分钟，贵重的 5 分钟（HAND_PARAMS）；拒绝冒充者 1 分钟。0 是 08:30，
  * 510 是 17:00。没写到的房间是整班不摘牌的请勿打扰房（受控世界的约定）。
  * 事件的时刻都在 generate 会掷的时段里（加送毛巾、冒充者 30 到 450，催房 150 到 300）：结算要跑老手，老手照公开的分布抽
  * 可能的世界，掷不出来的事对不上，抽样会抛错。
@@ -35,7 +35,6 @@ import { AppView } from '../src/App';
 import { zhUi } from '../src/content/zh/ui';
 import {
   initial,
-  PARAMS,
   score,
   toClock,
   type EventKey,
@@ -117,9 +116,9 @@ import {
   switchIn,
   wordsIn,
 } from './helpers/settlementPage';
-import { controlledWorld, departure, stayover, type RoomSetup } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, stayover, type RoomSetup } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 const EV = STANDARD.events;
 const HARD_STOP = STANDARD.shift.hardStop;
 const text = zhUi.settlement;

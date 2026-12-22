@@ -14,15 +14,22 @@
  *    （state.fired 的个数：到点没催的催房、没去的房间上的事件不算），调事件的概率时看。
  *    老手另数决定（GhostShift 的 decisions）：有两个以上候选的一步算一个决定，其中最好的候选比第二好的平均早
  *    TELLING_MINUTES 分钟以上的有几个。这就是 docs/DESIGN.md 的"决策含金量"；多半选什么都差不多的话，玩起来就没什么可想。
- * 5. 这里只返回结果，不打印、不计时、不读命令行参数，那些在 scripts/sim.mjs 里。这里的代码不用 Node 的 API，
+ *    每个幽灵还记着是不是被 17:00 强制下班（state.ended 是 'hardStop'），看班次的轻重时用。
+ * 5. 今天要赶的车（ShiftResult 的 line）：完成度数的是老手赶没赶上它。它和界面上定的是同一班（src/policies/odds.ts 的 busLine，
+ *    照开工的 View 定，松紧用第一张考勤卡的 BUS_PACE），不看真实的世界。定一次要推演 params.bus.scenarios 遍，每局多十几毫秒，
+ *    所以跑了老手才定，默认的新手和全知用不着它。
+ * 6. 这里只返回结果，不打印、不计时、不读命令行参数，那些在 scripts/sim.mjs 里。这里的代码不用 Node 的 API，
  *    在浏览器里也能跑。没有随机数，不读系统时间：同样的选项给出同样的结果。
  */
 
 import {
   generate,
+  initial,
+  observe,
   PARAMS,
   runShift,
   score,
+  type BusPace,
   type Ghost,
   type Minute,
   type Params,
@@ -33,6 +40,7 @@ import {
   type World,
 } from '../engine';
 import { novice } from '../policies/novice';
+import { busLine, finishes } from '../policies/odds';
 import { oracle } from '../policies/oracle';
 import { rulebook } from '../policies/rulebook';
 import { bestChoice, veteran, veteranChoices, type Choice } from '../policies/veteran';
@@ -85,6 +93,12 @@ export interface SimOptions {
 /** 最好的候选比第二好的平均早这么多分钟以上，这个决定才算有含金量（docs/DESIGN.md 的"平衡与评测"）。 */
 export const TELLING_MINUTES = 2;
 
+/**
+ * 定今天要赶的车用的松紧（文件开头第 5 条）：玩家的第一张考勤卡，也就是 src/ui/card.ts 的 FIRST_CARD。这里不导入界面，
+ * 两边一样由 tests/sim.test.ts 查。
+ */
+export const BUS_PACE: BusPace = 'normal';
+
 /** 老手一班做的决定（文件开头第 4 条）。 */
 export interface Decisions {
   /** 有两个以上候选的步数。 */
@@ -104,6 +118,8 @@ export interface GhostShift {
   readonly unfinishedRooms: number;
   /** 这一班发生的事件个数（state.fired 的长度）。 */
   readonly events: number;
+  /** 被 17:00 强制下班：到了 17:00 还没收工，之后只能还车。 */
+  readonly forced: boolean;
   /** 老手这一班的决定；别的幽灵不比较候选，为 null。 */
   readonly decisions: Decisions | null;
 }
@@ -111,6 +127,8 @@ export interface GhostShift {
 /** 一局：一个种子在一档里，选的每个幽灵各做一班。没选的幽灵没有这个键。 */
 export interface ShiftResult {
   readonly seed: string;
+  /** 今天要赶的那班车的钟点（文件开头第 5 条）；没跑老手就不定，为 null。 */
+  readonly line: Minute | null;
   readonly ghosts: Readonly<Partial<Record<SimGhost, GhostShift>>>;
 }
 
@@ -140,7 +158,11 @@ export function runSim(options: SimOptions): TierResult[] {
     const params = PARAMS[tier];
     const shifts = seeds.map((seed): ShiftResult => {
       const world = generate(seed, params);
-      const result: ShiftResult = { seed, ghosts: Object.fromEntries(ghosts.map((ghost) => [ghost, runGhost(world, ghost)])) };
+      const result: ShiftResult = {
+        seed,
+        line: ghosts.includes('veteran') ? lineOf(world) : null,
+        ghosts: Object.fromEntries(ghosts.map((ghost) => [ghost, runGhost(world, ghost)])),
+      };
       done += 1;
       options.onProgress?.(done, total);
       return result;
@@ -167,13 +189,24 @@ function checkOptions(options: SimOptions): { tiers: readonly Tier[]; seeds: str
   return { tiers, seeds: simSeeds(seeds), ghosts: SIM_GHOSTS.filter((ghost) => ghosts.includes(ghost)) };
 }
 
+/** 今天要赶的那班车（文件开头第 5 条）：照开工的 View 定，和真实的世界无关。 */
+function lineOf(world: World): Minute {
+  return busLine(finishes(observe(world, initial(world)), world.params), world.params, BUS_PACE);
+}
+
 /** 一局里的一个幽灵：从开工做到班次结束，计分，再数出诊断用的间数（文件开头第 3、4 条）。 */
 export function runGhost(world: World, ghost: SimGhost): GhostShift {
   const leads: Minute[] = [];
   const { final } = runShift(world, ghost === 'veteran' ? watchedVeteran(leads) : GHOSTS[ghost]);
   const decisions =
     ghost === 'veteran' ? { total: leads.length, telling: leads.filter((lead) => lead >= TELLING_MINUTES).length } : null;
-  return { score: score(world, final), ...countRooms(world, final), events: final.fired.length, decisions };
+  return {
+    score: score(world, final),
+    ...countRooms(world, final),
+    events: final.fired.length,
+    forced: final.ended === 'hardStop',
+    decisions,
+  };
 }
 
 /** 老手，顺带把每个决定里最好的候选比第二好的平均早几分钟记进 leads。走法和 veteran 相同，只是不用为了数决定再推演一遍。 */

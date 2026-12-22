@@ -11,12 +11,12 @@
  * 钟点手算，写在用例里；两边的成绩单从走法推（tests/helpers/race.ts）。位置用轨迹图的 lanePoint（tests/ui-route.test.ts 管着）。
  * 随机的走法在 tests/ui-replay.property.test.ts，画出来在 tests/ui-race-render.test.tsx。
  *
- * 标准档的数值：门位间步行 1 分钟，退房房 30 分钟，续住房 15 分钟，打电话 2 分钟，敲门被拒 1 分钟，淋浴声 1 分钟，送毛巾 2 分钟，
+ * 标准档的数值：门位间步行 1 分钟，退房房 30 分钟，续住房 15 分钟，打电话 2 分钟（HAND_PARAMS），敲门被拒 1 分钟，淋浴声 1 分钟，送毛巾 2 分钟，
  * 报修 2 分钟，120 起休息 30 分钟，还车 5 分钟，催房给 75 分钟，贵宾超时罚 30 分钟，催房超时罚 20 分钟。
  */
 
 import { describe, expect, it } from 'vitest';
-import { PARAMS, type Action, type Minute, type RoomId, type World } from '../src/engine';
+import type { Action, Minute, RoomId, World } from '../src/engine';
 import { floorGeometry, type Point } from '../src/ui/floorGeometry';
 import {
   doneBy,
@@ -41,9 +41,9 @@ import type { ScoreCard, VipRoom } from '../src/ui/settlement';
 import { act } from './helpers/drive';
 import { cardAfter, cardOf, waits } from './helpers/race';
 import { cutGame, evenGame, refusedGame } from './helpers/settlement';
-import { controlledWorld, departure, hotel, stayover } from './helpers/world';
+import { controlledWorld, departure, HAND_PARAMS, hotel, stayover } from './helpers/world';
 
-const STANDARD = PARAMS.standard;
+const STANDARD = HAND_PARAMS.standard;
 const GEOMETRY = floorGeometry(STANDARD);
 /** 休息、收工：每一班的最后两步。 */
 const ENDING = [act.break(), act.finish()];
