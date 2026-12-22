@@ -1,8 +1,8 @@
 /**
  * 生成一个班次的世界：把全部隐藏信息一次掷好（docs/DESIGN.md，"隐藏信息与线索"）。
  *
- * 这是引擎里唯一使用随机数的地方。同一个种子、同一份 params 和同一份描述目录，生成的世界永远相同；
- * 不带目录时描述都是 null。玩家的动作影响不到这里。
+ * 引擎里只有这里按种子用随机数：每一项隐藏信息怎么抽写在 draws.ts，这里给每一项一条随机流，把抽到的拼成世界。
+ * 同一个种子、同一份 params 和同一份描述目录，生成的世界永远相同；不带目录时描述都是 null。玩家的动作影响不到这里。
  *
  * 几处约定：
  *
@@ -45,15 +45,31 @@
  *    给受控的房间掷事件。
  */
 
+import {
+  CHECKOUT_SEGMENTS,
+  MESS_LEVELS,
+  ON_TIME_SEGMENTS,
+  drawCheckout,
+  drawDndLift,
+  drawExtraTowels,
+  drawGuestLeaves,
+  drawGuestReturns,
+  drawImpostor,
+  drawLostProperty,
+  drawMaintenance,
+  drawMess,
+  drawRushMinute,
+  drawShowerNoise,
+  rushCandidates,
+} from './draws';
 import { allRooms, placeOf } from './layout';
-import type { MessDistribution, Params } from './params';
+import type { Params } from './params';
 import { createRng, type Rng } from './rng';
 import { cleanMinutes } from './rules';
 import type {
   DepartureClue,
   DescriptionEntry,
   DescriptionKind,
-  MessLevel,
   Minute,
   RoomId,
   RoomKind,
@@ -63,20 +79,11 @@ import type {
   World,
 } from './types';
 
-/**
- * 抽取时的固定顺序。顺序决定随机数映射到哪个结果，所以写死在这里，不依赖 params 里对象键的顺序。
- * 漏掉的项永远抽不到，会被 tests/generate.test.ts 的统计测试发现。
- */
-const MESS_LEVELS = ['tidy', 'normal', 'disaster'] as const satisfies readonly MessLevel[];
 /** 只用于参数检查，不参与抽取。 */
 const ROOM_KINDS = ['departure', 'stayover', 'dnd'] as const satisfies readonly RoomKind[];
+/** 线索的抽取顺序，写死的理由同 draws.ts 的 MESS_LEVELS。线索印在任务单上，不用采样，所以抽法留在这里。 */
 const STAY_CLUES = ['business', 'tourist', 'family', 'longStay'] as const satisfies readonly StayClue[];
 const DEPARTURE_CLUES = ['oneNight', 'threeNightsPlus', 'partyOrFamily'] as const satisfies readonly DepartureClue[];
-
-type CheckoutSegment = keyof Params['checkout'];
-const CHECKOUT_SEGMENTS = ['beforeStart', 'early', 'late', 'lateCheckout'] as const satisfies readonly CheckoutSegment[];
-/** 不含延迟退房的三段，补足贵宾候选时用。 */
-const ON_TIME_SEGMENTS = ['beforeStart', 'early', 'late'] as const satisfies readonly CheckoutSegment[];
 
 /**
  * 按 params 生成一个班次的世界。rooms 按楼层顺序（allRooms 的顺序）排列。descriptions 是描述目录，
@@ -101,7 +108,7 @@ export function generate(seed: string, params: Params, descriptions: readonly De
   const withVips = assignVipDeadlines(ensureVipCandidates(drawn, params, vipRng), params, vipRng);
   const rooms = describeRooms(withVips, descriptions, stream);
 
-  // 事件由 generateEvents 掷（见文件开头第 6 条），界面能显示、能回应事件以后再在这里调用。
+  // 事件由 generateEvents 掷（见文件开头第 6 条），只看种子、params 和掷好的房间。
   return { seed, params, rooms, events: generateEvents(seed, params, rooms) };
 }
 
@@ -114,50 +121,32 @@ export function generate(seed: string, params: Params, descriptions: readonly De
  */
 export function generateEvents(seed: string, params: Params, rooms: readonly RoomTruth[]): ScheduledEvent[] {
   const stream = (purpose: string): Rng => createRng(`${seed}:${purpose}`);
-  const ev = params.events;
   const events: ScheduledEvent[] = [];
 
   for (const room of rooms) {
     const roomStream = (type: ScheduledEvent['type']): Rng => stream(`room:${room.id}:${type}`);
     if (room.kind !== 'departure') {
-      if (roomStream('showerNoise').chance(ev.showerNoise.chancePerStayover)) {
-        events.push({ type: 'showerNoise', room: room.id });
-      }
-      const returns = roomStream('guestReturns');
-      const total = cleanMinutes(room.kind, room.mess, params);
-      if (returns.chance(ev.guestReturns.chancePerStayover) && total >= 2) {
-        const afterWork = returns.int(1, total - 1);
-        const outcome = returns.chance(ev.guestReturns.continueChance) ? 'continue' : 'comeBackLater';
-        events.push({ type: 'guestReturns', room: room.id, afterWork, outcome });
-      }
+      if (drawShowerNoise(roomStream('showerNoise'), params)) events.push({ type: 'showerNoise', room: room.id });
+      const back = drawGuestReturns(roomStream('guestReturns'), params, cleanMinutes(room.kind, room.mess, params));
+      if (back !== null) events.push({ type: 'guestReturns', room: room.id, ...back });
     }
-    if (roomStream('maintenance').chance(ev.maintenance.chancePerRoom)) {
-      events.push({ type: 'maintenance', room: room.id });
-    }
+    if (drawMaintenance(roomStream('maintenance'), params)) events.push({ type: 'maintenance', room: room.id });
     if (room.kind === 'departure') {
-      const lost = roomStream('lostProperty');
-      if (lost.chance(ev.lostProperty.chancePerDeparture)) {
-        events.push({ type: 'lostProperty', room: room.id, valuable: lost.chance(ev.lostProperty.valuableShare) });
-      }
+      const lost = drawLostProperty(roomStream('lostProperty'), params);
+      if (lost !== null) events.push({ type: 'lostProperty', room: room.id, ...lost });
     }
   }
 
   const rush = stream('rushRequest');
-  if (rush.chance(ev.rushRequest.chancePerShift)) {
-    const at = minuteIn(rush, ev.rushRequest.from, ev.rushRequest.to);
-    const candidates = rooms.filter(
-      (room) => room.kind === 'departure' && room.vipDeadline === null && room.availableFrom <= at,
-    );
-    if (candidates.length > 0) events.push({ type: 'rushRequest', room: rush.pick(candidates).id, at });
+  const rushAt = drawRushMinute(rush, params);
+  if (rushAt !== null) {
+    const candidates = rushCandidates(rooms, rushAt);
+    if (candidates.length > 0) events.push({ type: 'rushRequest', room: rush.pick(candidates).id, at: rushAt });
   }
-  const towels = stream('extraTowels');
-  if (towels.chance(ev.extraTowels.chancePerShift)) {
-    events.push({ type: 'extraTowels', at: minuteIn(towels, ev.extraTowels.from, ev.extraTowels.to) });
-  }
-  const impostor = stream('impostor');
-  if (impostor.chance(ev.impostor.chancePerShift)) {
-    events.push({ type: 'impostor', at: minuteIn(impostor, ev.impostor.from, ev.impostor.to) });
-  }
+  const towelsAt = drawExtraTowels(stream('extraTowels'), params);
+  if (towelsAt !== null) events.push({ type: 'extraTowels', at: towelsAt });
+  const impostorAt = drawImpostor(stream('impostor'), params);
+  if (impostorAt !== null) events.push({ type: 'impostor', at: impostorAt });
   return events;
 }
 
@@ -236,56 +225,6 @@ function drawRoom(id: RoomId, kind: RoomKind, params: Params, stream: (aspect: s
 /** 按 share 抽一条线索。 */
 function pickByShare<K extends string>(rng: Rng, order: readonly K[], table: Record<K, { share: number }>): K {
   return rng.pick(order, order.map((key) => table[key].share));
-}
-
-function drawMess(rng: Rng, mess: MessDistribution): MessLevel {
-  return rng.pick(MESS_LEVELS, MESS_LEVELS.map((level) => mess[level]));
-}
-
-/** 在时间窗 [from, to) 里等概率抽一个整数分钟。 */
-function minuteIn(rng: Rng, from: Minute, to: Minute): Minute {
-  if (!(Number.isInteger(from) && Number.isInteger(to) && from < to)) {
-    throw new Error(`generate: 时间窗 [${from}, ${to}) 必须是非空的整数分钟区间`);
-  }
-  return rng.int(from, to - 1);
-}
-
-/** 退房房的退房时刻（availableFrom）：按 segments 里各段的 share 选一段，再在段内抽时刻。 */
-function drawCheckout(
-  rng: Rng,
-  params: Params,
-  segments: readonly CheckoutSegment[],
-): Pick<RoomTruth, 'availableFrom' | 'lateCheckout'> {
-  const { checkout } = params;
-  const segment = rng.pick(segments, segments.map((name) => checkout[name].share));
-  switch (segment) {
-    case 'beforeStart':
-      return { availableFrom: params.shift.beforeStart, lateCheckout: false };
-    case 'early':
-    case 'late':
-      return { availableFrom: minuteIn(rng, checkout[segment].from, checkout[segment].to), lateCheckout: false };
-    case 'lateCheckout':
-      return { availableFrom: checkout.lateCheckout.at, lateCheckout: true };
-  }
-}
-
-/**
- * 续住房和请勿打扰房的客人出门时刻（availableFrom）。
- * 请勿打扰房实际最早可进的时刻是 max(dndLiftsAt, availableFrom)，摘牌不等于客人已出门。
- * 以 min(1, inRoomAtStart + inRoomBoost) 的概率开工时人在房内，出门时刻在线索的时间窗里抽，
- * 再整体推迟 leaveDelay；否则客人开工前已出门。周末档的这个做法和 prototype/README.md 一致。
- */
-function drawGuestLeaves(rng: Rng, params: Params, clue: StayClue): Minute {
-  const { inRoomAtStart, leaveFrom, leaveTo } = params.stayClues[clue];
-  const { inRoomBoost, leaveDelay } = params.guests;
-  if (!rng.chance(Math.min(1, inRoomAtStart + inRoomBoost))) return params.shift.beforeStart;
-  return minuteIn(rng, leaveFrom + leaveDelay, leaveTo + leaveDelay);
-}
-
-/** 请勿打扰房的摘牌时刻；null 表示整班不摘。 */
-function drawDndLift(rng: Rng, params: Params): Minute | null {
-  const { liftChance, liftFrom, liftTo } = params.dnd;
-  return rng.chance(liftChance) ? minuteIn(rng, liftFrom, liftTo) : null;
 }
 
 function isVipCandidate(room: RoomTruth): boolean {

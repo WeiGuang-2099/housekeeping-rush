@@ -4,7 +4,7 @@
  * 硬约束：随机数只允许在 generate（生成世界）里使用。
  * rules、observe、score 和所有策略的"规则部分"都不得调用它，
  * 这样同一个种子加同一串动作，结果永远相同。
- * （老手策略采样"可能的世界"时可以用它，但必须用自己的种子。）
+ * （老手策略采样"可能的世界"时可以用它，但必须用自己的种子：由 View 派生，见 src/policies/sampling.ts。）
  */
 
 /** 把任意字符串种子变成 32 位无符号整数（xmur3）。 */
@@ -34,9 +34,33 @@ export interface Rng {
   shuffle<T>(items: readonly T[]): T[];
 }
 
-/** mulberry32：小、快、够用，周期 2^32。 */
+/** 能换起点的随机流：seek 一次，就从 seed 起重新开始一条。采样时一个世界要上百条流，每条新建一个对象太慢。 */
+export interface SeekableRng extends Rng {
+  seek(seed: number): void;
+}
+
+/** 从字符串种子起的随机流。 */
 export function createRng(seed: string): Rng {
-  let a = hashSeed(seed);
+  const rng = createSeekableRng();
+  rng.seek(hashSeed(seed));
+  return rng;
+}
+
+/** 把一个 32 位的种子和第几条搅成另一个 32 位无符号整数，当那一条随机流的起点。种子相同时，不同的 index 得到不同的起点。 */
+export function mixSeed(seed: number, index: number): number {
+  let h = seed ^ Math.imul(index, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** mulberry32：小、快、够用，周期 2^32。用之前先 seek。 */
+export function createSeekableRng(): SeekableRng {
+  let a = 0;
+
+  const seek = (seed: number): void => {
+    a = seed | 0;
+  };
 
   const next = (): number => {
     a = (a + 0x6d2b79f5) | 0;
@@ -81,5 +105,5 @@ export function createRng(seed: string): Rng {
     return out;
   };
 
-  return { next, range, int, chance, pick, shuffle };
+  return { seek, next, range, int, chance, pick, shuffle };
 }

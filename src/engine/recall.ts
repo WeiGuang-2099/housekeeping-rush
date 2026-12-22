@@ -59,16 +59,17 @@ export function recall(view: View, params: Params): Recall {
 }
 
 /** 一次门位观察：在 place 这个门位、minute 这一分钟看了一次。 */
-interface Sighting {
+export interface Sighting {
   place: Place;
   minute: Minute;
 }
 
 /**
  * 一条日志里的门位观察：步行途中到达每个门位（含起点和终点）的那一分钟，以及结束时在所在门位的那一次。
- * 加送毛巾停下的门位以后，到达时刻往后挪停下的分钟数（文件开头第 6 条）。
+ * 加送毛巾停下的门位以后，到达时刻往后挪停下的分钟数（文件开头第 6 条）。结束时的那一次总在最后一项，前面的都是步行途中
+ * 到达的（不走路的动作只有起点一项，不算到达，见文件开头第 4 条）。老手抽"可能的世界"时也用它（src/policies/sampling.ts）。
  */
-function sightingsOf(entry: LogEntry, params: Params): Sighting[] {
+export function sightingsOf(entry: LogEntry, params: Params): Sighting[] {
   const towels = entry.events.find(
     (event): event is Extract<EventRecord, { type: 'extraTowels' }> => event.type === 'extraTowels',
   );
