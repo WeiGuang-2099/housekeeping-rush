@@ -4,7 +4,7 @@ import { allRooms, placeOf, walkMinutes } from '../src/engine/layout';
 import { PARAMS, tierForWeekday, type MessDistribution, type Params, type Tier } from '../src/engine/params';
 import { cleanMinutes } from '../src/engine/rules';
 import type { MessLevel, Minute, RoomKind } from '../src/engine/types';
-import { ODD_PARAMS } from './helpers/params';
+import { BUS_PARAMS, ODD_PARAMS } from './helpers/params';
 import { objectsIn } from './helpers/play';
 
 const TIERS: Tier[] = ['standard', 'tight', 'weekend'];
@@ -241,6 +241,19 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
     expect(deviateErrors).toBeGreaterThanOrEqual(0);
   });
 
+  it('赶车的几个数：20 分钟一班，抽 600 个世界，松紧四档是五、四、三、两成，3% 以内算定了，差四成算定成败（先拿 120 个看一眼），五班里赶上三班', () => {
+    expect(params.bus).toEqual({
+      every: 20,
+      scenarios: 600,
+      share: { loose: 0.5, normal: 0.4, tight: 0.3, hard: 0.2 },
+      settled: 0.03,
+      decides: 0.4,
+      glance: { scenarios: 120, short: 0.15 },
+      card: { rounds: 5, need: 3 },
+    });
+    expectBusFits(params.bus);
+  });
+
   it('最晚的强制休息也在 17:00 之前结束：按现有参数是 457（16:07）', () => {
     const { breakLatest, breakMinutes, hardStop } = params.shift;
     const service = params.layout.servicePoint;
@@ -278,6 +291,41 @@ describe.each(TIERS)('params 的时间：%s 档', (tier) => {
   });
 });
 
+/** 赶车的几个数（params.bus）要守的约束。三档和性质测试用的 ODD_PARAMS 都查。 */
+function expectBusFits({ every, scenarios, share, settled, decides, glance, card }: Params['bus']): void {
+  // 车从整点数起：一小时排得下整数班，每个整点才都有一班。不大于 0 的话，往前往后找车的循环停不下来。
+  expect(Number.isInteger(every), 'every').toBe(true);
+  expect(every, 'every').toBeGreaterThan(0);
+  expect(60 % every, 'every').toBe(0);
+  expect(Number.isInteger(scenarios), 'scenarios').toBe(true);
+  expect(scenarios, 'scenarios').toBeGreaterThan(0);
+  // 从松到紧，要赶的那班赶得上的把握越来越小，都在 0 和 1 之间。
+  const { loose, normal, tight, hard } = share;
+  expect(loose, 'loose').toBeLessThan(1);
+  expect(normal, 'normal').toBeLessThan(loose);
+  expect(tight, 'tight').toBeLessThan(normal);
+  expect(hard, 'hard').toBeLessThan(tight);
+  expect(hard, 'hard').toBeGreaterThan(0);
+  // 两头的界线在四档以外：刚定下来的那班车，不会一开工就写赶不上了或者稳了。
+  expect(settled, 'settled').toBeGreaterThan(0);
+  expect(settled, 'settled').toBeLessThan(hard);
+  expect(1 - settled, '1 - settled').toBeGreaterThan(loose);
+  expect(decides, 'decides').toBeGreaterThan(0);
+  expect(decides, 'decides').toBeLessThanOrEqual(1);
+  // 先看一眼用的世界要比全部的少，不然白看；放宽的那一点要小于 decides，不然哪扇门都过得了这一眼。
+  expect(Number.isInteger(glance.scenarios), 'glance.scenarios').toBe(true);
+  expect(glance.scenarios, 'glance.scenarios').toBeGreaterThan(0);
+  expect(glance.scenarios, 'glance.scenarios').toBeLessThan(scenarios);
+  expect(glance.short, 'glance.short').toBeGreaterThan(0);
+  expect(glance.short, 'glance.short').toBeLessThan(decides);
+  // 赶上几班就过，不能多过一张卡的班数。
+  for (const [name, value] of Object.entries(card)) {
+    expect(Number.isInteger(value), name).toBe(true);
+    expect(value, name).toBeGreaterThan(0);
+  }
+  expect(card.need, 'need').toBeLessThanOrEqual(card.rounds);
+}
+
 /**
  * 算上事件以后，最晚的强制休息结束的时刻：14:29 开始最长的动作，做完回应弹出来的事件，再从最远处走回服务间休息。
  * 打扫做完还要报修；淋浴声和敲门被拒都比打扫完短，客人回来只会让动作提前结束，前台催房不花时间。
@@ -309,6 +357,11 @@ describe('性质测试用的 ODD_PARAMS', () => {
   it('算上事件，最晚的强制休息也在 17:00（480）之前结束：444（tests/helpers/params.ts 里写的数）', () => {
     expect(latestBreakEndWithEvents(ODD_PARAMS)).toBe(444);
     expect(latestBreakEndWithEvents(ODD_PARAMS)).toBeLessThan(ODD_PARAMS.shift.hardStop);
+  });
+
+  it('赶车的几个数换掉以后，约束照样守着（BUS_PARAMS 用的是同一份）', () => {
+    expectBusFits(ODD_PARAMS.bus);
+    expect(BUS_PARAMS.bus).toBe(ODD_PARAMS.bus);
   });
 });
 
@@ -346,6 +399,11 @@ describe('难度档之间的差别', () => {
     expect(PARAMS.weekend.veteran).toBe(PARAMS.standard.veteran);
   });
 
+  it('赶车的数值三档相同：紧档和周末档共用标准档的那个对象', () => {
+    expect(PARAMS.tight.bus).toBe(PARAMS.standard.bus);
+    expect(PARAMS.weekend.bus).toBe(PARAMS.standard.bus);
+  });
+
   it('难度随星期递增', () => {
     expect([1, 2, 3].map(tierForWeekday)).toEqual(['standard', 'standard', 'standard']);
     expect([4, 5].map(tierForWeekday)).toEqual(['tight', 'tight']);
@@ -378,6 +436,9 @@ describe('PARAMS 深度冻结', () => {
       PARAMS.weekend.oracle,
       PARAMS.weekend.rulebook,
       PARAMS.weekend.veteran,
+      PARAMS.weekend.bus,
+      PARAMS.weekend.bus.share,
+      PARAMS.weekend.bus.card,
     ];
     for (const sample of samples) expect(objects.has(sample)).toBe(true);
     expect([...objects].filter((object) => !Object.isFrozen(object))).toEqual([]);

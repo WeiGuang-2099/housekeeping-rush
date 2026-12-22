@@ -15,6 +15,7 @@
 
 import type { Clue, IllegalReasonCode, MessLevel, RoomId, RoomKind, Score, Tier } from '../engine';
 import type { DescriptionId } from './descriptions';
+import type { NoteDeed, NoteId } from './notes';
 
 /** 一种语言：界面文字（含房间描述），加上写进 <html lang> 的语言标签。 */
 export interface LanguagePack {
@@ -23,7 +24,7 @@ export interface LanguagePack {
   readonly ui: UiText;
 }
 
-/** 一条房间描述的正文。draft 为 true 的是草稿，以后逐条改写（界面不读这个标记）。 */
+/** 一条房间描述或者一张留言卡的正文。draft 为 true 的是草稿，以后逐条改写（界面不读这个标记）。 */
 export interface DescriptionText {
   readonly text: string;
   readonly draft: boolean;
@@ -34,10 +35,10 @@ export interface UiText {
   /** 游戏名，主界面顶上。 */
   readonly title: string;
   /**
-   * 主界面页头下面常驻的一句：目标和计分。vipLate、rushLate、unfinished 是 params.penalties 里贵宾超时、前台催房超时、
-   * 收工时没做完的每间罚多少分钟。
+   * 主界面页头下面常驻的一句：目标和计分。clock 是今天要赶的那班车；vipLate、rushLate、unfinished 是 params.penalties 里
+   * 贵宾超时、前台催房超时、收工时没做完的每间罚多少分钟。
    */
-  readonly goal: (vipLate: number, rushLate: number, unfinished: number) => string;
+  readonly goal: (clock: string, vipLate: number, rushLate: number, unfinished: number) => string;
   /** 难度档的名字，主界面顶上。 */
   readonly tier: Readonly<Record<Tier, string>>;
   /** 房型的全称，任务单上用。 */
@@ -61,12 +62,21 @@ export interface UiText {
   readonly link: LinkText;
   readonly challenge: ChallengeText;
   readonly shortcuts: ShortcutsText;
+  /** 页头的声音开关，按现在开没开写。 */
+  readonly sound: { readonly on: string; readonly off: string };
+  readonly bus: BusText;
   readonly settlement: SettlementText;
+  readonly replay: ReplayText;
+  readonly card: CardText;
+  readonly compare: CompareText;
   readonly records: RecordsText;
   readonly home: HomeText;
   readonly guide: GuideText;
   /** 房间描述的正文，按描述目录（descriptions.ts）的编号，开门以后在任务单、平面图的提示文字和动作栏里显示。 */
   readonly descriptions: Readonly<Record<DescriptionId, DescriptionText>>;
+  readonly note: NoteUiText;
+  /** 留言卡的正文，按目录（notes.ts）的编号。 */
+  readonly notes: Readonly<Record<NoteId, DescriptionText>>;
 }
 
 /** 页头的复制链接（docs/DESIGN.md 技术架构的"网址"）。 */
@@ -84,21 +94,33 @@ export interface LinkText {
  */
 export interface ChallengeText extends LinkText {
   /**
-   * 复制出去的一段话加链接。tier 是档名；finish 是你的等效下班时间（钟点）；violation 是这一次记了违规，要在成绩后面写明；
-   * novice、oracle 是和新手、全知比的半句，由界面拼好（同结算页的"比新手早 12 分钟""离全知还差 30 分钟"）；play 是这是
-   * 你第几次玩完这一班，大于 1 是练习，要写明；href 是这一班的链接（只带 seed 和 tier），放在最后。
+   * 赶车的半句，放在复制出去的话的开头：clock 是要赶的那班车，没赶上另写差几分钟。对方那张考勤卡的松紧可能不一样，打开同一班
+   * 要赶的就可能是另一班车，所以要写明。
+   */
+  readonly bus: {
+    readonly caught: (clock: string) => string;
+    readonly missed: (clock: string, minutes: number) => string;
+    readonly violation: (clock: string) => string;
+    readonly failed: (clock: string) => string;
+  };
+  /**
+   * 复制出去的一段话加链接。tier 是档名；bus 是赶车的半句（上面那几种之一）；finish 是你的等效下班时间（钟点）；rating 是
+   * 几颗星（"二星"），记了违规的是"违规，不计星"；veteran、oracle 是和老手、全知比的半句，由界面拼好（同结算页的"比老手早
+   * 12 分钟""离全知还差 30 分钟"）；play 是这是你第几次玩完这一班，大于 1 是练习，要写明；href 是这一班的链接（只带 seed 和
+   * tier），放在最后。
    */
   readonly text: (
     tier: string,
+    bus: string,
     finish: string,
-    violation: boolean,
-    novice: string,
+    rating: string,
+    veteran: string,
     oracle: string,
     play: number,
     href: string,
   ) => string;
-  /** 这一次判负了（没有成绩）：tier、play、href 同 text。 */
-  readonly failedText: (tier: string, play: number, href: string) => string;
+  /** 这一次判负了（没有成绩）：tier、bus、play、href 同 text。 */
+  readonly failedText: (tier: string, bus: string, play: number, href: string) => string;
 }
 
 /** 键盘的快捷键（src/ui/shortcuts.ts）：正在预览时 Enter 确认、Esc 取消。写在动作栏确认、取消按钮的提示文字（title）里。 */
@@ -107,11 +129,82 @@ export interface ShortcutsText {
   readonly cancel: string;
 }
 
+/** 句子里有一个大字的数：数前面、后面各写什么。 */
+export interface AroundNumber {
+  readonly before: string;
+  readonly after: string;
+}
+
 /**
- * 结算页（docs/DESIGN.md 的屏幕清单）：班次结束以后，你、新手和全知的成绩，离全知还差多少（遗憾值），事后看，加上轨迹图。
- * 结论（h2）照旧和新手比；全知和事后看是关口以后的第 2 批加的（2026-12-14），星级和老手等阶段 2。判负、违规和事后看里事件
- * 的说法是事件进界面时加的（阶段 2 事件一项的第三步）。钟点由界面用 clock.ts 换好再传进来；"你""新手""全知"的字由界面
- * 从这一节取了再传进句子（who、rival）。
+ * 主界面贴顶的那一条（src/ui/BusBar.tsx）：大字写余量，小字写把握。clock 是今天要赶的那班车；今天那班定了以后改说别的一班，
+ * next 是那一班。tenths 是几成把握，1 到 9（lost 的那一班可以是 10，稳了）。
+ */
+export interface BusBarText {
+  /** 这一条的无障碍名称。 */
+  readonly label: string;
+  /** 今天那班定了以后，大字前面写说的是哪一班（窄屏上不写，小字里有）。 */
+  readonly towards: (clock: string) => string;
+  /** 余量：还有几分钟，一分钟都没有了，照预想要晚几分钟。 */
+  readonly spare: AroundNumber;
+  readonly exact: string;
+  readonly short: AroundNumber;
+  /** 刚才这一步余量多了（正数）、少了（负数）几分钟：写在带正负号的数前面的字，和提示文字。 */
+  readonly change: string;
+  readonly changeTitle: (minutes: number) => string;
+  /** 小字：今天那班还说不准；稳了（safeNext 是前面还有一班说不准的）；赶不上了，往后看哪一班。 */
+  readonly open: (clock: string, tenths: number) => string;
+  readonly safe: (clock: string) => string;
+  readonly safeNext: (clock: string, next: string, tenths: number) => string;
+  readonly lost: (clock: string, next: string, tenths: number) => string;
+  /** 违规了：写在大字的位置，不写余量和把握。 */
+  readonly violation: string;
+  /**
+   * 大字的提示文字，"最早"是怎么加出来的：now 是现在，items 是加的几项（下面几句，是 0 的不写），clock 是最早几点。wait 是等
+   * 客人，或者有房间做不完、等到 17:00 才许收工。
+   */
+  readonly sum: (now: string, items: readonly string[], clock: string) => string;
+  readonly items: Readonly<
+    Record<'clean' | 'walk' | 'rest' | 'restock' | 'back' | 'wait' | 'fine', (minutes: number) => string>
+  >;
+}
+
+/** 每班赶一班车（docs/DESIGN.md 的"成败"）的文字。clock 都是钟点。 */
+export interface BusText {
+  readonly bar: BusBarText;
+  /**
+   * 结算页最上面的章：盖的字，按赶上、没赶上、违规、判负。章的前面写等效下班时间（判负的没有），后面跟一句：正好踩着点、
+   * 早了几班、车几分钟前开走了、违规和判负的不算赶上；一般的赶上后面不跟。
+   */
+  readonly stamp: Readonly<Record<'caught' | 'missed' | 'violation' | 'failed', string>>;
+  readonly caughtJust: string;
+  readonly caughtEarly: (buses: number) => string;
+  readonly missedBy: (minutes: number) => string;
+  readonly violationNote: string;
+  readonly failedNote: string;
+  /** 章下面一句：今天要赶的是几点的车。 */
+  readonly line: (clock: string) => string;
+  /** 接着一句，老手赶没赶上：finish 是它的等效下班时间，alike 是和你一样（都赶上或者都没赶上）。 */
+  readonly veteran: (finish: string, caught: boolean, alike: boolean) => string;
+  /** 定成败的那扇门（src/ui/door.ts）。tenths 是几成把握：0 是赶不上了，10 是稳了。 */
+  readonly door: {
+    /** 牌子上，房号、房型和线索后面的一句。 */
+    readonly stake: string;
+    /** 牌子右上角：每一档下面写的几成是什么。clock 是今天要赶的车。 */
+    readonly legend: (clock: string) => string;
+    /** 门还没开时动作栏里的一句。 */
+    readonly knocking: (room: RoomId) => string;
+    /** 牌子上每一档下面的把握。 */
+    readonly chance: (tenths: number) => string;
+    /** 揭晓以后动作栏里的一句：mess 是脏乱档位，minutes 是打扫的分钟数，others 是另外两档各还有几成（otherwise 各一句）。 */
+    readonly told: (mess: string, minutes: number, others: readonly string[]) => string;
+    readonly otherwise: (mess: string, tenths: number) => string;
+  };
+}
+
+/**
+ * 结算页（docs/DESIGN.md 的屏幕清单）：班次结束以后，你、老手、新手和全知的成绩，星级，离全知还差多少（遗憾值），事后看，
+ * 加上回放和轨迹图。判负、违规和事后看里事件的说法是事件进界面时加的（阶段 2 事件一项的第三步）。钟点由界面用 clock.ts 换好
+ * 再传进来；"你""老手"这些字由界面从这一节取了再传进句子（who、rival）。
  */
 export interface SettlementText {
   /** 页头的"结算"。 */
@@ -119,25 +212,43 @@ export interface SettlementText {
   /** 班次结束后主界面动作栏里去结算页的按钮；结算页回到主界面的按钮。 */
   readonly open: string;
   readonly back: string;
-  /** 三边的名字：成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。 */
+  /**
+   * 每一边的名字：成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。last 是上一局的你（同一个种子重玩过才有），只当
+   * 对手，不进成绩表。
+   */
   readonly you: string;
+  readonly last: string;
+  readonly veteran: string;
   readonly novice: string;
   readonly oracle: string;
-  /** 结论：比新手早、晚多少分钟，一样。minutes 不是负数。 */
-  readonly ahead: (minutes: number) => string;
-  readonly behind: (minutes: number) => string;
-  readonly even: string;
-  /** 结论下面一句：三边的等效下班时间（钟点）。 */
-  readonly headline: (you: string, novice: string, oracle: string) => string;
+  /** 和 who（老手、新手……）比：早、晚多少分钟，一样。minutes 不是负数。 */
+  readonly ahead: (who: string, minutes: number) => string;
+  readonly behind: (who: string, minutes: number) => string;
+  readonly even: (who: string) => string;
+  /** 罚过时的班次，章下面一句：returned 是还完车的钟点，penalty 是一共罚几分钟，finish 是等效下班时间（钟点）。 */
+  readonly penalised: (returned: string, penalty: number, finish: string) => string;
   /**
-   * 再下面一句，遗憾值（你的等效下班时间减全知的）：比全知晚几分钟、一样、比全知还早几分钟（全知是近似的）。
-   * minutes 不是负数。
+   * 星级（settlement.ts 的 StarRating）写成一句：stars 是几颗星的说法；why 是凭什么，三星是 threeStarWhy（limit 是
+   * params.stars.threeStarRegret），别的是和老手、新手比的那一句。nextStar 是再早几分钟就多一颗。违规的不计星，写 noStars。
+   */
+  readonly stars: Readonly<Record<0 | 1 | 2 | 3, string>>;
+  readonly rating: (stars: string, why: string) => string;
+  readonly threeStarWhy: (limit: number) => string;
+  readonly nextStar: (minutes: number, stars: string) => string;
+  readonly noStars: string;
+  /**
+   * 遗憾值（你的等效下班时间减全知的）：比全知晚几分钟、一样、比全知还早几分钟（全知是近似的）。minutes 不是负数。
    */
   readonly regretBehind: (minutes: number) => string;
   readonly regretEven: string;
   readonly regretAhead: (minutes: number) => string;
   /**
-   * 违规的班次（照常计分、照常比）：遗憾值下面一句，列出每一次违规。violation 按事件各一句（clock 是那次回应的钟点，room 是
+   * 两本账（docs/DESIGN.md 的"不知情的代价"）连成一段：regret 是上面三句里的一句，price 是老手离全知差几分钟，versus 是你
+   * 和老手比的那一句。also 是你自己也离全知差着，老手才说得上"也要差"；luck 是你比老手早（两边的运气都在里面，要说一声）。
+   */
+  readonly accounts: (regret: string, price: number, versus: string, more: { also: boolean; luck: boolean }) => string;
+  /**
+   * 违规的班次（照常计分、照常比）：两本账下面一句，列出每一次违规。violation 按事件各一句（clock 是那次回应的钟点，room 是
    * 哪间房，saved 是比按规矩做省了几分钟；有人请你开门的那一种选了就判负，不会走到这里，为了每种事件都有写法），violations
    * 把它们连成一句。0 分钟的违规选项让你显得早，这一句让人看得出早在哪儿。
    */
@@ -147,14 +258,16 @@ export interface SettlementText {
   };
   readonly violations: (items: readonly string[]) => string;
   /**
-   * 判负的班次（没有成绩）：结论（h2）写 failed；下面一句写原因（failure：clock 是帮人开门那次回应的钟点，room 是刚做完、
-   * 站在门口的那间）；再下面一句是新手和全知照常的等效下班时间（钟点）。不写早晚和遗憾值，没有事后看。
+   * 判负的班次（没有成绩）：章下面一句写原因（failure：clock 是帮人开门那次回应的钟点，room 是刚做完、站在门口的那间）；
+   * 再下面一句是三个对手照常的等效下班时间（钟点）。不写早晚、星级和遗憾值，没有事后看。
    */
-  readonly failed: string;
   readonly failure: (clock: string, room: RoomId) => string;
-  readonly failedHeadline: (novice: string, oracle: string) => string;
-  /** 再下面三句：等效下班时间怎么算；新手是谁；全知是谁（事先知道全部真相，成绩是搜出来的近似最好）。 */
+  readonly failedHeadline: (veteran: string, novice: string, oracle: string) => string;
+  /** 成绩表下面一句：等效下班时间怎么算。 */
   readonly formula: string;
+  /** 默认收起的"三个对手"：那一块的标题，老手、新手、全知各是谁（全知事先知道全部真相，成绩是搜出来的近似最好）。 */
+  readonly rivalsTitle: string;
+  readonly veteranAbout: string;
   readonly noviceAbout: string;
   readonly oracleAbout: string;
   /** 成绩表的标题（表格的 caption）。 */
@@ -165,14 +278,14 @@ export interface SettlementText {
   /** 罚时的三类，按引擎 Score.penalties 的键，漏写一类过不了类型检查。 */
   readonly penaltyKind: Readonly<Record<keyof Score['penalties'], string>>;
   /**
-   * 一类罚时的一格分两行：第一行这一类一共罚多少分钟，第二行罚在哪几间（按 world.rooms 的顺序）。三列的表一列很窄
-   * （375 像素宽的手机上约 65 像素），写成一句会在括号和逗号中间硬拆，所以分开，也不写间数（房号数一数就是）。
+   * 一类罚时的一格分两行：第一行这一类一共罚多少分钟，第二行罚在哪几间（按 world.rooms 的顺序）。四列的表一列很窄
+   * （手机上不到 60 像素），写成一句会在括号和逗号中间硬拆，所以分开，也不写间数（房号数一数就是）。
    */
   readonly penalty: (minutes: number) => string;
   readonly penaltyRooms: (rooms: readonly RoomId[]) => string;
   /** 这一类没罚过的那一格。 */
   readonly noPenalty: string;
-  /** 两边一类罚时都没有时，只列一行罚时，行头是它。 */
+  /** 谁都没有罚时的时候，只列一行罚时，行头是它。 */
   readonly penalties: string;
   /** 有没做完的房间时，表下的说明：请勿打扰房按真相算。 */
   readonly unfinishedNote: string;
@@ -274,7 +387,7 @@ export interface SettlementText {
   readonly shownYou: string;
   readonly shownRival: (who: string) => string;
   /**
-   * 图例：一条线（who 是你、新手或全知）；做完的结，数字是第几间做完的；到下班也没做完的虚线圈；白跑的叉（causes 是图上
+   * 图例：一条线（who 是你或者对手的名字）；做完的结，数字是第几间做完的；到下班也没做完的虚线圈；白跑的叉（causes 是图上
    * 画了的几种原因，取自 crossCause，按敲门被拒、听到淋浴声、布草不够、来不及敲门的顺序）；等待。
    */
   readonly line: (who: string) => string;
@@ -308,10 +421,149 @@ export interface SettlementText {
     readonly violation: string;
     readonly failed: string;
   };
-  /** 再玩这一局（同一个种子和难度档）、换一局（新的种子）、回首页（在那里换难度）。复制链接的字在 link 那一节。 */
+  /** 再玩这一局（同一个种子和难度档）、再来一班（新的种子）、回首页（在那里换难度）。复制链接的字在 link 那一节。 */
   readonly replay: string;
+  /** 再来一班；nextShift 是下一班已经挑好时的写法，带上它要赶的车。 */
   readonly newShift: string;
+  readonly nextShift: (clock: string) => string;
   readonly home: string;
+}
+
+/**
+ * 下班那一刻的回放（src/ui/replay.ts）：你和对手同时开工，照同一个钟走完一天。who 都是名字："你"或者对手的名字
+ * （settlement 那一节的 last、veteran、novice、oracle）。
+ */
+export interface ReplayText {
+  readonly title: string;
+  /** 回放那张图的无障碍名称。 */
+  readonly mapLabel: (rival: string) => string;
+  /** 一边做完几间，写在它那一行的后面；下班以后换成钟点。 */
+  readonly rooms: (count: number) => string;
+  /** 图上贵宾房写的一行（clock 是时限）；时限到了还没做完，罚几分钟。 */
+  readonly vip: (clock: string) => string;
+  readonly fine: (minutes: number) => string;
+  /** 两边比的那一句：同时开工；多做完几间、少做完几间、一样多；一边下班了，另一边还没有。 */
+  readonly together: string;
+  readonly ahead: (rival: string, rooms: number) => string;
+  readonly behind: (rival: string, rooms: number) => string;
+  readonly level: string;
+  readonly youBack: (rival: string) => string;
+  readonly rivalBack: (rival: string) => string;
+  /** 跳到结尾；再放一遍；拖到任意时刻的那根条；拖着看的时候回到整天的轨迹图。 */
+  readonly skip: string;
+  readonly again: string;
+  readonly scrub: string;
+  readonly whole: string;
+  /** 走到哪儿说的话（replay.ts 的 ReplayLine），deed 取自 deed 那一组。 */
+  readonly line: {
+    readonly start: (you: string, rivalName: string, rival: string | null) => string;
+    readonly split: (you: string, rivalName: string, rival: string) => string;
+    /** 赶在时限前做完：spare 是早了几分钟，close 是很险（replay.ts 的 BARELY）。 */
+    readonly onTime: (who: string, room: RoomId, kind: 'vip' | 'rush', spare: number, close: boolean) => string;
+    readonly late: (who: string, room: RoomId, kind: 'vip' | 'rush', minutes: number) => string;
+    readonly ahead: (who: string) => string;
+    readonly level: (who: string) => string;
+    /** 离今天那班车（clock）还有几分钟，你还剩几间；车开走了，你还没还完车。 */
+    readonly bus: (clock: string, spare: number, left: number) => string;
+    readonly gone: string;
+    /** 白跑一趟：敲门被拒；到了门口听到淋浴声，没敲门。 */
+    readonly wasted: Readonly<Record<'knockRefused' | 'showerNoise', (who: string, room: RoomId) => string>>;
+    readonly waited: (who: string, minutes: number) => string;
+    readonly last: (who: string, also: boolean) => string;
+    /** 两边同一分钟做完了各自的最后一间。 */
+    readonly lastTogether: string;
+  };
+  /** 两边都没赶上时限时的"谁"。 */
+  readonly both: string;
+  /** 一步做什么，接在"先""你"这些后面。 */
+  readonly deed: {
+    readonly service: (room: RoomId) => string;
+    readonly restock: string;
+    readonly call: string;
+    readonly break: string;
+    readonly wait: string;
+    readonly finish: string;
+  };
+}
+
+/** 考勤卡（src/ui/card.ts）：五班一张，赶上三班就过。 */
+export interface CardText {
+  readonly title: string;
+  /** 规则一句：rounds 班里赶上 need 班就过；tenths 是这张卡要赶的车，十次里至少几次赶得上。 */
+  readonly rule: (rounds: number, need: number, tenths: number) => string;
+  /** 表的四列：第几班、要赶、下班、结果。 */
+  readonly shift: string;
+  readonly bus: string;
+  readonly finish: string;
+  readonly result: string;
+  /** 第几班（从 1 数）。 */
+  readonly nth: (index: number) => string;
+  /** 一班的结果：赶上、早几班、差几分钟、违规、判负。 */
+  readonly caught: string;
+  readonly early: (buses: number) => string;
+  readonly missedBy: (minutes: number) => string;
+  readonly violation: string;
+  readonly failed: string;
+  /** 下一班那一行，下班那一格写的。 */
+  readonly next: string;
+  /**
+   * 表下一句：caught 班赶上，missed 班没赶上。卡还没定时按差几班说；过了、没过各一句，next 是下一张赶得紧一点（tighter）、
+   * 松一点（looser）还是照旧（same）。
+   */
+  readonly tally: (caught: number, missed: number, need: number) => string;
+  readonly passed: (caught: number, missed: number, next: 'tighter' | 'looser' | 'same') => string;
+  readonly lost: (caught: number, missed: number, next: 'tighter' | 'looser' | 'same') => string;
+  /** 重玩同一班是练习，不打卡。 */
+  readonly practice: string;
+}
+
+/** 客人的留言卡（src/ui/notes.ts）：标题、落款和下面写明为哪件事的一句。 */
+export interface NoteUiText {
+  readonly title: string;
+  /** 落款：哪一间房，哪一层的客人，前台，工程部。 */
+  readonly from: {
+    readonly room: (room: RoomId) => string;
+    readonly floor: (floor: number) => string;
+    readonly desk: string;
+    readonly engineering: string;
+  };
+  readonly why: NoteWhyText;
+}
+
+/** 为哪件事收到的，一件事一句：花了几分钟（没管失物的是省了几分钟），或者几点做完的、时限是几点。 */
+export interface NoteWhyText extends Record<
+  Exclude<NoteDeed, 'towels' | 'impostor' | 'askedLater' | 'shower' | 'vip' | 'rush'>,
+  (room: RoomId, minutes: number) => string
+> {
+  readonly towels: (floor: number, minutes: number) => string;
+  readonly impostor: (minutes: number) => string;
+  readonly askedLater: (room: RoomId, doneAt: string) => string;
+  readonly shower: (room: RoomId, doneAt: string) => string;
+  readonly vip: (room: RoomId, deadline: string, doneAt: string) => string;
+  readonly rush: (room: RoomId, deadline: string, doneAt: string) => string;
+}
+
+/** 和上一局比（src/ui/compare.ts）：同一个种子重玩，两局差的分钟落在哪几项，从哪一步起不一样。 */
+export interface CompareText {
+  readonly title: string;
+  /** 比上一局早（early）或者晚几分钟；两局一样早时的开头；一步都没改时只写这一句。 */
+  readonly versus: (early: boolean, minutes: number) => string;
+  readonly even: string;
+  readonly same: string;
+  /** 差在哪几项：每一项是 more 或 less，parts 连起来。 */
+  readonly parts: (items: readonly string[]) => string;
+  readonly more: (part: string, minutes: number) => string;
+  readonly less: (part: string, minutes: number) => string;
+  readonly part: Readonly<
+    Record<'walk' | 'clean' | 'wait' | 'call' | 'restock' | 'break' | 'wasted' | 'events' | 'finish' | 'penalties', string>
+  >;
+  /**
+   * 从第几步起不一样：step 从 1 数，clock 是那一步开始的钟点（两局相同），last、now 是上一局、这一局那一步做的事：
+   * replay.deed 那一组，加上等几分钟、按没按规矩回应事件。
+   */
+  readonly split: (step: number, clock: string, last: string, now: string) => string;
+  readonly waited: (minutes: number) => string;
+  readonly respond: (proper: boolean) => string;
 }
 
 /**
@@ -350,14 +602,14 @@ export interface RecordsText {
   readonly newBest: (best: string, bestPlay: number, minutes: number) => string;
   readonly tieBest: (best: string, bestPlay: number) => string;
   readonly belowBest: (best: string, bestPlay: number, minutes: number) => string;
-  /** 最后一句：成绩只存在这个浏览器里；这次没能存下（没有存储、读不出、写不进）。首页也用 local。 */
+  /** 最后一句：成绩只存在这个浏览器里；这次没能存下（没有存储、读不出、写不进）。首页的上次成绩下面也用这两句。 */
   readonly local: string;
   readonly notSaved: string;
   /**
    * 首页的上次成绩。这一班你玩过：plays 次，第一次怎么样 first（playScored 那三种说法之一），最好的一次的等效下班时间 best
    * （plays 为 1 时不用写；一次有成绩、没违规的都没有时为 null）；只在旧版本玩过这一班：那时的成绩不拿来比，不写；
-   * 没玩过这一班：上次玩完的那一班是 tier 档，last 是那一次怎么样（playScored 或 playViolation），novice、oracle 同
-   * ChallengeText 的那两个半句；那一次判负了的写 homeLastFailed。
+   * 没玩过这一班：上次玩完的那一班是 tier 档，last 是那一次怎么样（playScored 或 playViolation），novice、oracle 是和
+   * 新手、全知比的半句（"比新手早 12 分钟""离全知还差 30 分钟"）；那一次判负了的写 homeLastFailed。
    */
   readonly homeShift: (plays: number, first: string, best: string | null) => string;
   readonly homeStale: string;
@@ -378,7 +630,7 @@ export interface HomeText {
     readonly floors: RuleText<[floors: readonly number[]]>;
     readonly rooms: RuleText<[rooms: number]>;
     readonly clockIn: RuleText<[clock: string]>;
-    readonly clockOut: RuleText<[]>;
+    readonly clockOut: RuleText<[clock: string]>;
   };
   /** 表头下面那一段：开工时不知道什么，由你排什么，和谁比。 */
   readonly intro: string;
@@ -391,6 +643,8 @@ export interface HomeText {
   readonly tierNote: (capacity: number, vips: number, leaveDelay: number, moreInRoom: boolean) => string;
   /** 开工的按钮。 */
   readonly start: string;
+  /** 上次成绩下面的考勤卡：tally 是 card 一节的几比几那一句。 */
+  readonly card: (tally: string) => string;
 }
 
 /** 一条规矩：左边一个词，右边一两句。text 的参数是从 params 取好的数字。 */
@@ -413,10 +667,11 @@ export interface GuideText {
   readonly start: string;
   readonly lateCheckout: string;
   readonly vip: string;
-  readonly targetFinish: string;
+  readonly bus: string;
   readonly hardStop: string;
-  /** 竖的时间表里延迟退房那一条：比小旗上的字长，说清是客人走。 */
+  /** 竖的时间表里延迟退房、要赶的车那两条：比小旗上的字长，说清是客人走、是今天的车。 */
   readonly lateCheckoutLong: string;
+  readonly busLong: string;
   /** 时间轴下面可以休息的那一段：from 是最早几点，minutes 是休息几分钟。 */
   readonly restBand: (from: string, minutes: number) => string;
   /** 竖的时间表里最早能休息的那一条（钟点写在左边）。 */
@@ -451,7 +706,10 @@ export interface GuideText {
   readonly sameClues: string;
   /** 其余的规矩那一栏的标题。 */
   readonly notesTitle: string;
-  /** 其余的规矩，按这个顺序排。 */
+  /** 其余的规矩，按这个顺序排。赶车：every 是几分钟一班，考勤卡 rounds 班里赶上 need 班就过。 */
+  readonly catching: RuleText<[every: number, rounds: number, need: number]>;
+  /** 时间轴上面那一条的两样：还经得起耽误几分钟、十次里有几次赶得上，各是怎么算的（slack.ts、odds.ts）。 */
+  readonly spare: RuleText<[]>;
   readonly cleaning: RuleText<[]>;
   /** capacity 是车上最多几份，restockMinutes 是补一次货几分钟。 */
   readonly linen: RuleText<[capacity: number, restockMinutes: number]>;
@@ -715,15 +973,18 @@ export type IllegalTextCoversEveryCode = MustBeTrue<Exactly<keyof IllegalText, I
 export interface TimelineText {
   /** 整条时间轴的无障碍名称。 */
   readonly label: string;
-  /** 指针上方的当前时刻。 */
-  readonly now: (clock: string) => string;
+  /** 现在几点：主界面那一条最左边大字的钟点，下面写着"现在"（BusBar.tsx）。 */
+  readonly now: string;
+  /** 余量那一段的提示文字：一点不耽误最早几点还完车。 */
+  readonly earliest: (clock: string) => string;
   /** 浅色带的说明：从这时起可以开始休息（按到达服务间的时刻算）。 */
   readonly breakWindow: string;
   /** 14:30 那条线的说明：还没休息的话，从这里起只能休息。 */
   readonly breakLatest: string;
-  /** 16:00、17:00 两个刻度下面的说明：目标下班时间、强制下班时间。窄屏上不写。 */
-  readonly targetFinish: string;
+  /** 17:00 那个刻度下面的说明：强制下班时间。窄屏上不写。 */
   readonly hardStop: string;
+  /** 今天要赶的那班车的提示文字；gone 是过了它的钟点，开走了。 */
+  readonly busTitle: (clock: string, gone: boolean) => string;
   /** 已经休息过的那一段。 */
   readonly breakTaken: string;
   /** 小旗上房号后面的字：贵宾时限。窄屏上只留房号。 */
@@ -735,7 +996,7 @@ export interface TimelineText {
   readonly rushTitle: (room: RoomId, clock: string, overdue: boolean) => string;
   /** 回来时间那个小点的提示文字，按原因各一句（敲门被拒、听到淋浴声、客人回来）。 */
   readonly comeBackTitle: ByComeBackCause<(room: RoomId, clock: string) => string>;
-  /** 预览动作时，指针前方虚影的终点：最晚做完的时刻。 */
+  /** 预览动作时"现在"换成它：指针前方虚影的终点，最晚做完的时刻。 */
   readonly previewTo: (clock: string) => string;
 }
 

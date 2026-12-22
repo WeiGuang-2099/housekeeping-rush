@@ -7,16 +7,30 @@
  * 敲门被拒 1 分钟，休息 30 分钟，还车 5 分钟，等一次最多 5 分钟，回来时间按 15 分钟向上取整；10:30 是 120，17:00 是 510。
  * 服务间是 12 楼门位 0。受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）：不能打扫、不挡收工，
  * 也不算没做完。每个局面在途中用 expect 核对关键的时刻，规则或数值变了在这里先失败，免得后面的断言照着错的局面算。
- * 新手的走法不在这里写死，测试从 runShift 算（NOVICE_GHOST）。
+ * 新手和老手的走法不在这里写死，测试从 runShift 算（NOVICE_GHOST、VETERAN_GHOST）。
+ * 每个局面都是生成规则造得出来的：老手和今天那班车要按已知的事抽样（src/policies/sampling.ts），线索和几点出门对不上的世界抽不到，
+ * 会抛错。所以客人几点出门的房间，线索照公开的时段给（1203 在 100 出门，写成家庭；1208 在 210 出门，写成长住）。
  * endingMessages 是经 reducer（src/ui/shift.ts）的消息做完一班的写法，reducer 和 App 的测试用。
  * scoredSettle、asScored 把结算收窄到有成绩的那一种（事件进界面以后 Settlement 分有成绩和判负两种，这里的局面都没有事件，
  * 都有成绩），判负的抛错。
  */
 
 import { expect } from 'vitest';
-import { initial, runShift, type Action, type Ghost, type Params, type State, type World } from '../../src/engine';
+import {
+  generate,
+  initial,
+  PARAMS,
+  runShift,
+  score,
+  type Action,
+  type Ghost,
+  type Params,
+  type State,
+  type World,
+} from '../../src/engine';
 import { novice } from '../../src/policies/novice';
 import { oracle, oraclePlan } from '../../src/policies/oracle';
+import { veteran } from '../../src/policies/veteran';
 import { settle, type ScoredSettlement, type Settlement } from '../../src/ui/settlement';
 import type { ShiftMessage } from '../../src/ui/shift';
 import { act, last, play, progress, waitUntil } from './drive';
@@ -31,6 +45,8 @@ export interface Game {
 
 /** 新手幽灵，和 src/ui/settlement.ts 里的一样经 runShift 驱动。 */
 export const NOVICE_GHOST: Ghost = { kind: 'view', policy: novice };
+/** 老手幽灵，同上。每走一步要抽样推演，一班几十毫秒。 */
+export const VETERAN_GHOST: Ghost = { kind: 'view', policy: veteran };
 
 /**
  * 你比新手早：1201 续住房，1307 退房房带 40（09:10）的贵宾时限。
@@ -124,7 +140,7 @@ export function oddCutGame(): Game {
  * 105（10:15）以后再来；在门口等到 105 再做，120 做完；回服务间（走 2 分钟）122 开始休息，152 休息完，收工，157 还完车。
  */
 export function refusedGame(): Game {
-  const world = controlledWorld({ 1203: stayover({ availableFrom: 100 }) });
+  const world = controlledWorld({ 1203: stayover({ clue: 'family', availableFrom: 100 }) });
   let state = play(world, initial(world), act.service(1203));
   expect(last(state).outcome).toEqual({ type: 'knockRefused', room: 1203, comeBackAt: 105 });
   expect(last(state)).toMatchObject({ start: 0, end: 3, walk: 2 });
@@ -213,7 +229,10 @@ export function endingMessages(params: Params): ShiftMessage[] {
 // 的走法，是写这些局面时核对过的样子，用来解释为什么你比全知早或晚。
 // ---------------------------------------------------------------------------
 
-/** 全知幽灵：每一步从这一刻从头搜一份计划，做它的第一个动作，经 runShift 驱动（同 tests/ui-settlement.property.test.tsx）。 */
+/**
+ * 全知幽灵：每一步从这一刻从头搜一份计划，做它的第一个动作，经 runShift 驱动（同 tests/ui-settlement.property.test.tsx）。
+ * 结算页的全知是开工搜的那一份计划照做，新手或者老手的走法更早时用那一份（src/ui/settlement.ts 开头），不是这一个。
+ */
 export const ORACLE_GHOST: Ghost = { kind: 'oracle', policy: oracle };
 
 /** 从开工照全知那一份计划（oraclePlan(world, initial(world))）一步不差地做完。 */
@@ -221,6 +240,30 @@ export function followPlanGame(world: World): Game {
   const state = play(world, initial(world), ...oraclePlan(world, initial(world)).actions);
   expect(state.ended).not.toBeNull();
   return { world, state };
+}
+
+/** 老手的走法比全知自己搜的计划早的一班：世界，和老手做完的状态。 */
+let earlierVeteran: Game | null = null;
+
+/** 在这么多个固定的种子里找（标准档）。 */
+const VETERAN_SEEDS = 60;
+
+/**
+ * 全知是近似的，偶尔不如老手：老手的走法比它从开工搜的计划还早的一班，而且第一步做的就不一样（看得出用的是哪一份）。在固定的种子
+ * settle-0、settle-1……里找头一个，找不到就抛错：说明老手、全知或者生成器变了，要换一批种子。找一次要一两秒，记下来给后面用。
+ */
+export function veteranFirstGame(): Game {
+  if (earlierVeteran !== null) return earlierVeteran;
+  for (let n = 0; n < VETERAN_SEEDS; n++) {
+    const world = generate(`settle-${n}`, PARAMS.standard);
+    const { actions, final } = runShift(world, VETERAN_GHOST);
+    const plan = oraclePlan(world, initial(world));
+    if (score(world, final).equivalentFinish >= plan.equivalentFinish) continue;
+    if (JSON.stringify(actions[0]) === JSON.stringify(plan.actions[0])) continue;
+    earlierVeteran = { world, state: final };
+    return earlierVeteran;
+  }
+  throw new Error(`测试：settle-0 到 settle-${VETERAN_SEEDS - 1} 里没有老手比全知的计划早的一班，要换一批种子`);
 }
 
 /**
@@ -238,7 +281,7 @@ export function idleGame(world: World): Game {
 
 /** beatOracleGame 的世界：1207 请勿打扰房（12 楼门位 4）在 200 摘牌，1208 续住房（同一门位），客人 210 才出门。 */
 function beatOracleWorld(extra: Parameters<typeof controlledWorld>[0] = {}): World {
-  return controlledWorld({ 1207: dnd({ dndLiftsAt: 200 }), 1208: stayover({ availableFrom: 210 }), ...extra });
+  return controlledWorld({ 1207: dnd({ dndLiftsAt: 200 }), 1208: stayover({ clue: 'longStay', availableFrom: 210 }), ...extra });
 }
 
 /**
@@ -260,7 +303,8 @@ function knockAndWatch(world: World, rested: State): State {
 /**
  * 你比全知早 4 分钟（beatOracleWorld）：在服务间等到 120，休息到 150，照 knockAndWatch 做完两间（230），收工，走 4 分钟回去，
  * 239 还完车，没有罚时。全知不敲会被拒的门（src/policies/oracle.ts 文件开头第 6 条的近似），人到不了门位 4 等摘牌，
- * 只能 200 挂断电话再走过去：204 到 219 做 1207，234 做完 1208，243 还完车。
+ * 只能 200 挂断电话再走过去：204 到 219 做 1207，234 做完 1208，243 还完车。老手和新手在这个世界里都比 243 晚
+ * （tests/ui-settlement.test.ts 核对），所以结算页的全知就是这一份计划。
  */
 export function beatOracleGame(): Game {
   const world = beatOracleWorld();

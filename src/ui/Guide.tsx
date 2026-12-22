@@ -1,7 +1,8 @@
 /**
  * "怎么玩"：首页的主体（HomeScreen.tsx），主界面页头下面也能展开看（ShiftScreen.tsx）。内容是 2026-12-13 用户在三种样稿里
  * 选的"把一班画出来"；同一天改成派房单的样子：一张有框线的表，三行，每行左边一格竖着写这一行的标题（一班的时间、三种房间、
- * 须知），右边是内容。只读 params，不拿 View：开工前和班次进行中画出来一样，也不会漏出这一班的隐藏信息。
+ * 须知），右边是内容。只读 params 和今天要赶的那班车（line，App 从开工的 View 算好的），不拿 View：开工前和班次进行中画出来
+ * 一样，也不会漏出这一班的隐藏信息。
  *
  * 1. 一班的时间：画什么由 outline.ts 定。宽的时候画时间轴，像一把尺子：整点长刻度、半点短刻度；轴上面是小旗，下面是可以
  *    休息的一段、请勿打扰摘牌的时段（斜线）和 breakLatest 那条线；窄的时候画竖的时间表。两样都在页面里，index.css 按 Guide
@@ -66,15 +67,21 @@ export function sampleRooms(params: Params): readonly SampleRoom[] {
   ];
 }
 
-export function Guide({ params }: { readonly params: Params }) {
+export interface GuideProps {
+  readonly params: Params;
+  /** 今天要赶的那班车。 */
+  readonly line: Minute;
+}
+
+export function Guide({ params, line }: GuideProps) {
   const t = useText();
   return (
     <div className="guide">
       <section className="guide-row">
         <h2>{t.guide.timeTitle}</h2>
         <div className="guide-body">
-          <ShiftAxis params={params} />
-          <ShiftList params={params} />
+          <ShiftAxis params={params} line={line} />
+          <ShiftList params={params} line={line} />
         </div>
       </section>
 
@@ -133,9 +140,9 @@ export function Guide({ params }: { readonly params: Params }) {
 }
 
 /** 横的时间轴，只画给眼睛看（文件开头第 1 条）。 */
-function ShiftAxis({ params }: { readonly params: Params }) {
+function ShiftAxis({ params, line }: GuideProps) {
   const t = useText();
-  const outline = shiftOutline(params);
+  const outline = shiftOutline(params, line);
   const at = (minute: Minute): string => `${percentOf(minute, outline.end)}%`;
   const width = (from: Minute, to: Minute): string => `${percentOf(to, outline.end) - percentOf(from, outline.end)}%`;
   const axisY = outline.lanes * LANE + AXIS_GAP;
@@ -185,11 +192,11 @@ function ShiftAxis({ params }: { readonly params: Params }) {
 }
 
 /** 竖的时间表：窄的时候显示，读屏软件读的也是它（文件开头第 1 条）。 */
-function ShiftList({ params }: { readonly params: Params }) {
+function ShiftList({ params, line }: GuideProps) {
   const t = useText();
   return (
     <dl className="guide-list">
-      {shiftOutline(params).entries.map((entry) => (
+      {shiftOutline(params, line).entries.map((entry) => (
         <div key={entry.at} className="gl-entry">
           <dt className="mono">{toClock(entry.at)}</dt>
           {entry.kinds.map((kind) => (

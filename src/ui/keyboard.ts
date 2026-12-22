@@ -5,7 +5,7 @@
  * 1. 浏览器对象由参数传进来（KeyHost，默认是 document）。默认值在调用时才求，所以在 Node 里导入这个文件不出错；测试传一个
  *    假的。src/ui 和 App.tsx 里碰浏览器全局对象的只有几个胶水文件（tests/ui-boundary.test.ts 的第 7 条），这里是键盘的
  *    那一个。只在 effect 里调用（App.tsx），渲染时不调用。
- * 2. 只在主界面上听：App 在主界面上交进来这一刻的 View、params 和正在预览的动作（screenProps 的三样），首页和结算页上交
+ * 2. 只在主界面上听：App 在主界面上交进来这一刻的 screenProps（用到 View、params 和正在预览的动作），首页和结算页上交
  *    null，这时不挂监听器。model 一变 App 就重新订阅，监听器手里的预览总是这一刻的，不会拿着上一步的预览去确认。预览在按键
  *    时照 View 和 params 算（preview.ts 的 previewAction，和主界面画出来的是同一个）。
  * 3. 听的是冒泡阶段，在 React 之后：React 的事件挂在 #root 上，组件自己的 onKeyDown（平面图上的房间方块）先跑，它拦下的
@@ -18,6 +18,7 @@
  *    时刻之差，先算再记。memory 由调用的一方持有、每次订阅原样交进来（App 用 useRef）：打开预览的那一下 Enter 正是让 model
  *    变了、要重新订阅的那一下，记在监听器自己身上，重新订阅就丢了。不在主界面上不挂监听器，也就不记。时刻只用事件自己的
  *    timeStamp，不读系统时间（tests/ui-boundary.test.ts 的第 7 条）。
+ * 6. 结算页正在放回放时另听一个键（watchEscape）：Esc 跳到结尾，焦点在哪里都一样。
  */
 
 import { previewAction } from './preview';
@@ -84,12 +85,26 @@ export function watchKeys(
   return () => host.removeEventListener('keydown', listener);
 }
 
+/** 在 host 上听 Esc（文件开头第 6 条），返回取消监听的函数。带修饰键的、输入法正在组字的、别的处理函数拦下的不算。 */
+export function watchEscape(onEscape: () => void, host: KeyHost = document): () => void {
+  const listener = (event: KeyEvent): void => {
+    if (event.key !== 'Escape' || modified(event) || event.isComposing || event.defaultPrevented) return;
+    onEscape();
+  };
+  host.addEventListener('keydown', listener);
+  return () => host.removeEventListener('keydown', listener);
+}
+
+function modified(event: KeyEvent): boolean {
+  return event.ctrlKey || event.altKey || event.metaKey || event.shiftKey;
+}
+
 /** 这次按键的几样（KeyPress）：四个修饰键按着哪个都算带修饰键；sinceEnter 是离 lastEnter 过了几毫秒。 */
 function pressOf(event: KeyEvent, lastEnter: number | null): KeyPress {
   return {
     key: event.key,
     repeat: event.repeat,
-    modifiers: event.ctrlKey || event.altKey || event.metaKey || event.shiftKey,
+    modifiers: modified(event),
     composing: event.isComposing,
     handled: event.defaultPrevented,
     sinceEnter: lastEnter === null ? null : event.timeStamp - lastEnter,

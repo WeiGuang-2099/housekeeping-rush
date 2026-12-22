@@ -5,13 +5,13 @@
  *    都有；17:00 截断的结是到下班也没做完的（unfinished）；同一个门位整班的等待合成一项；打电话、补货、休息、还车不加记号；
  *    空日志；不首尾相接、步行分钟对不上的日志抛错；纯函数。事件（加送毛巾挪后到达、到了门口没进去的三种原因、回来接着做完、
  *    客人回来以后没再回去、回应不加记号、判负的路线停在那一刻）在 tests/ui-settlement-events.test.tsx。
- * 2. lanePoint：两条线怎么错开，关系钉死（docs/DESIGN.md 的"两条线错开"）：每个门位上你在上、新手在下，相隔至少 8，都在走廊里；
- *    门位 0 处你在左、新手在右，相隔至少 10，乘电梯的两段竖线分得开，都在电梯和门位 1 的房间之间；门位 1 起你在左、新手在右，
+ * 2. lanePoint：两条线怎么错开，关系钉死（docs/DESIGN.md 的"两条线错开"）：每个门位上你在上、对手在下，相隔至少 8，都在走廊里；
+ *    门位 0 处你在左、对手在右，相隔至少 10，乘电梯的两段竖线分得开，都在电梯和门位 1 的房间之间；门位 1 起你在左、对手在右，
  *    相隔超过两个结的半径（两个结碰不到），加上结的半径都不出这个门位的房间方块。标准档和 ODD_PARAMS 的每个门位都查。
+ *    四个对手（上一局的你、老手、新手、全知）的线一次只画一条，偏移相同：每个门位上 lanePoint 一样，所以上面几条拿老手查就够。
  * 3. routeDrawing：折线的点按 steps 的顺序；结在房间方块里、竖直居中；叉在门外 CROSS_GAP 处（上排、下排各一例）；
- *    结从 1 数；等待的圆点在门位的点上，半径是 waitRadius。标准档和 ODD_PARAMS 各一份。
- *    全知和新手两条对手的线不同时画，偏移相同：每个门位上 lanePoint 一样，同一条路线画出来一样。
- * 4. waitRadius；SIDES、RIVALS、ROUTE_SHOWN 的名单；shownSides（三种显示乘两种对手）。
+ *    结从 1 数；等待的圆点在门位的点上，半径是 waitRadius。标准档和 ODD_PARAMS 各一份。同一条路线，四个对手画出来一样。
+ * 4. waitRadius；SIDES、RIVALS、ROUTE_SHOWN 的名单；shownSides（三种显示乘四种对手）。
  *
  * 标准档的数值：门位间步行 1 分钟，电梯 4 分钟，续住房 15 分钟。坐标从 placePoint、lanePoint 和房间方块算，不写死数。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房。
@@ -32,8 +32,8 @@ import {
   SIDES,
   waitRadius,
   type Route,
+  type RouteSide,
   type RouteStep,
-  type Side,
 } from '../src/ui/route';
 import { act, errorOf, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
@@ -43,6 +43,8 @@ import { controlledWorld, stayover } from './helpers/world';
 
 const STANDARD = PARAMS.standard;
 const SERVICE: Place = STANDARD.layout.servicePoint;
+/** 图上可能有的每一条线：你，和四个对手。 */
+const LINES: readonly RouteSide[] = ['you', ...RIVALS];
 
 /** 一步走动。 */
 function walk(from: Place, to: Place, start: number, end: number): RouteStep {
@@ -212,67 +214,67 @@ describe('lanePoint：两条线怎么错开', () => {
     ['ODD_PARAMS', ODD_PARAMS],
   ] as const;
 
-  it.each(sets)('%s：每个门位上你在上、新手在下，相隔至少 8；两边都在走廊里（中线上下 20 以内）', (_name, params) => {
+  it.each(sets)('%s：每个门位上你在上、对手在下，相隔至少 8；两边都在走廊里（中线上下 20 以内）', (_name, params) => {
     const geometry = floorGeometry(params);
     const places = placesOf(geometry);
     expect(places.length).toBeGreaterThan(8);
     for (const place of places) {
       const you = lanePoint(geometry, place, 'you');
-      const novice = lanePoint(geometry, place, 'novice');
-      expect(novice.y - you.y, JSON.stringify(place)).toBeGreaterThanOrEqual(8);
+      const rival = lanePoint(geometry, place, 'veteran');
+      expect(rival.y - you.y, JSON.stringify(place)).toBeGreaterThanOrEqual(8);
       const corridor = placePoint(geometry, place).y;
-      for (const point of [you, novice]) expect(Math.abs(point.y - corridor), JSON.stringify(place)).toBeLessThan(20);
+      for (const point of [you, rival]) expect(Math.abs(point.y - corridor), JSON.stringify(place)).toBeLessThan(20);
     }
   });
 
-  it.each(sets)('%s：门位 0 处你在左、新手在右，相隔至少 10（乘电梯的两段竖线分得开）；都在电梯方块的右边和门位 1 的房间方块的左边之间', (_name, params) => {
+  it.each(sets)('%s：门位 0 处你在左、对手在右，相隔至少 10（乘电梯的两段竖线分得开）；都在电梯方块的右边和门位 1 的房间方块的左边之间', (_name, params) => {
     const geometry = floorGeometry(params);
     const liftRight = Math.max(...geometry.lift.map((segment) => segment.x + segment.width));
     const roomLeft = Math.min(...geometry.rooms.filter((box) => box.place.door === 1).map((box) => box.x));
     for (const band of geometry.floors) {
       const place = { floor: band.floor, door: 0 };
       const you = lanePoint(geometry, place, 'you');
-      const novice = lanePoint(geometry, place, 'novice');
-      expect(novice.x - you.x, String(band.floor)).toBeGreaterThanOrEqual(10);
-      for (const { x } of [you, novice]) {
+      const rival = lanePoint(geometry, place, 'veteran');
+      expect(rival.x - you.x, String(band.floor)).toBeGreaterThanOrEqual(10);
+      for (const { x } of [you, rival]) {
         expect(x).toBeGreaterThan(liftRight);
         expect(x).toBeLessThan(roomLeft);
       }
     }
   });
 
-  it.each(sets)('%s：门位 1 起你在左、新手在右，相隔超过两个结的半径（两个结碰不到）；加上结的半径都不出这个门位的房间方块', (_name, params) => {
+  it.each(sets)('%s：门位 1 起你在左、对手在右，相隔超过两个结的半径（两个结碰不到）；加上结的半径都不出这个门位的房间方块', (_name, params) => {
     const geometry = floorGeometry(params);
     for (const box of geometry.rooms) {
       const you = lanePoint(geometry, box.place, 'you');
-      const novice = lanePoint(geometry, box.place, 'novice');
-      expect(novice.x - you.x, String(box.id)).toBeGreaterThan(2 * KNOT_RADIUS);
-      for (const { x } of [you, novice]) {
+      const rival = lanePoint(geometry, box.place, 'veteran');
+      expect(rival.x - you.x, String(box.id)).toBeGreaterThan(2 * KNOT_RADIUS);
+      for (const { x } of [you, rival]) {
         expect(x - KNOT_RADIUS).toBeGreaterThan(box.x);
         expect(x + KNOT_RADIUS).toBeLessThan(box.x + box.width);
       }
     }
   });
 
-  it.each(sets)('%s：全知的偏移和新手的一样（两条对手的线不同时画）：每个门位上 lanePoint 相同，和你的不同', (_name, params) => {
+  it.each(sets)('%s：四个对手的偏移一样（对手的线一次只画一条）：每个门位上 lanePoint 相同，和你的不同', (_name, params) => {
     const geometry = floorGeometry(params);
     for (const place of placesOf(geometry)) {
-      const oracle = lanePoint(geometry, place, 'oracle');
-      expect(oracle, JSON.stringify(place)).toStrictEqual(lanePoint(geometry, place, 'novice'));
-      expect(oracle, JSON.stringify(place)).not.toStrictEqual(lanePoint(geometry, place, 'you'));
+      const veteran = lanePoint(geometry, place, 'veteran');
+      for (const rival of RIVALS) expect(lanePoint(geometry, place, rival), `${rival} ${JSON.stringify(place)}`).toStrictEqual(veteran);
+      expect(veteran, JSON.stringify(place)).not.toStrictEqual(lanePoint(geometry, place, 'you'));
     }
   });
 
-  it('同一条路线两边画出来：结心不重合（新手的在右边，隔开两个半径以上），走廊上的横段不共线（新手的在下面），竖段横坐标不同', () => {
+  it('同一条路线两边画出来：结心不重合（对手的在右边，隔开两个半径以上），走廊上的横段不共线（对手的在下面），竖段横坐标不同', () => {
     const world = controlledWorld({ 1201: stayover(), 1305: stayover({ availableFrom: 100 }) });
     const state = play(world, initial(world), act.service(1201), act.service(1305), act.restock());
     const geometry = floorGeometry(world.params);
     const route = routeOf(state.log, world.params);
     const you = routeDrawing(route, geometry, 'you');
-    const novice = routeDrawing(route, geometry, 'novice');
+    const rival = routeDrawing(route, geometry, 'veteran');
     expect(you.knots).toHaveLength(1);
     for (const [index, knot] of you.knots.entries()) {
-      const other = novice.knots[index];
+      const other = rival.knots[index];
       if (other === undefined) throw new Error('两边的结一样多');
       expect(other.center.x - knot.center.x).toBeGreaterThan(2 * KNOT_RADIUS);
       expect(other.center.y).toBe(knot.center.y);
@@ -280,7 +282,7 @@ describe('lanePoint：两条线怎么错开', () => {
     let horizontal = 0;
     let vertical = 0;
     for (let i = 1; i < you.points.length; i++) {
-      const [a, b, c, d] = [you.points[i - 1], you.points[i], novice.points[i - 1], novice.points[i]];
+      const [a, b, c, d] = [you.points[i - 1], you.points[i], rival.points[i - 1], rival.points[i]];
       if (a === undefined || b === undefined || c === undefined || d === undefined) throw new Error('两边的点一样多');
       if (a.y === b.y && a.x !== b.x) {
         horizontal++;
@@ -300,7 +302,7 @@ describe('lanePoint：两条线怎么错开', () => {
 });
 
 /** route 照规则画出来的折线：lanePoint(start)、每个走动的 lanePoint(to)，结和叉是 center 再回 lanePoint。 */
-function expectedPoints(route: Route, geometry: FloorGeometry, side: Side, centers: readonly { x: number; y: number }[]): { x: number; y: number }[] {
+function expectedPoints(route: Route, geometry: FloorGeometry, side: RouteSide, centers: readonly { x: number; y: number }[]): { x: number; y: number }[] {
   const points = [lanePoint(geometry, route.start, side)];
   let mark = 0;
   for (const step of route.steps) {
@@ -325,7 +327,7 @@ describe('routeDrawing', () => {
     const state = play(world, initial(world), act.wait(3), act.service(room), act.wait(2), act.wait(1), act.restock());
     const geometry = floorGeometry(params);
     const route = routeOf(state.log, params);
-    for (const side of SIDES) {
+    for (const side of LINES) {
       const drawing = routeDrawing(route, geometry, side);
       expect(drawing.knots).toHaveLength(1);
       const [knot] = drawing.knots;
@@ -376,7 +378,7 @@ describe('routeDrawing', () => {
       const box = boxOf(geometry, room);
       const corridor = placePoint(geometry, box.place).y;
       expect(box.y < corridor ? 'top' : 'bottom').toBe(row);
-      for (const side of SIDES) {
+      for (const side of LINES) {
         const drawing = routeDrawing(routeOf(log, STANDARD), geometry, side);
         const at = lanePoint(geometry, box.place, side);
         const door = row === 'top' ? box.y + box.height : box.y;
@@ -395,21 +397,22 @@ describe('routeDrawing', () => {
     const state = play(world, initial(world), act.wait(5), act.wait(5));
     const route = routeOf(state.log, world.params);
     const geometry = floorGeometry(world.params);
-    const [you, novice, oracle] = SIDES.map((side) => routeDrawing(route, geometry, side).waits);
-    expect(you).toStrictEqual(novice);
-    expect(oracle).toStrictEqual(novice);
-    expect(you).toStrictEqual([{ center: placePoint(geometry, SERVICE), radius: waitRadius(10), minutes: 10 }]);
+    for (const side of LINES) {
+      expect(routeDrawing(route, geometry, side).waits, side).toStrictEqual([
+        { center: placePoint(geometry, SERVICE), radius: waitRadius(10), minutes: 10 },
+      ]);
+    }
   });
 
-  it('同一条路线（乘电梯、敲门被拒、打扫）全知画出来和新手的完全一样，和你的点不同', () => {
+  it('同一条路线（乘电梯、敲门被拒、打扫）四个对手画出来完全一样，和你的点不同', () => {
     const world = controlledWorld({ 1201: stayover(), 1305: stayover({ availableFrom: 100 }) });
     const state = play(world, initial(world), act.service(1201), act.service(1305), act.restock());
     const geometry = floorGeometry(world.params);
     const route = routeOf(state.log, world.params);
-    const oracle = routeDrawing(route, geometry, 'oracle');
-    expect(oracle.knots.length + oracle.crosses.length).toBeGreaterThan(1);
-    expect(oracle).toStrictEqual(routeDrawing(route, geometry, 'novice'));
-    expect(oracle.points).not.toStrictEqual(routeDrawing(route, geometry, 'you').points);
+    const veteran = routeDrawing(route, geometry, 'veteran');
+    expect(veteran.knots.length + veteran.crosses.length).toBeGreaterThan(1);
+    for (const rival of RIVALS) expect(routeDrawing(route, geometry, rival), rival).toStrictEqual(veteran);
+    expect(veteran.points).not.toStrictEqual(routeDrawing(route, geometry, 'you').points);
   });
 });
 
@@ -454,30 +457,23 @@ describe('waitRadius', () => {
   });
 });
 
-describe('三边、对手和显示哪几条', () => {
-  it('SIDES 是你、新手、全知（成绩表的列也是这个顺序）；对手是新手、全知；显示切换是两条都看、只看你、只看对手', () => {
-    expect(SIDES).toEqual(['you', 'novice', 'oracle']);
-    expect(RIVALS).toEqual(['novice', 'oracle']);
+describe('四边、对手和显示哪几条', () => {
+  it('SIDES 是你、老手、新手、全知（成绩表的列也是这个顺序）；对手是上一局的你、老手、新手、全知；显示切换是两条都看、只看你、只看对手', () => {
+    expect(SIDES).toEqual(['you', 'veteran', 'novice', 'oracle']);
+    expect(RIVALS).toEqual(['last', 'veteran', 'novice', 'oracle']);
     expect(ROUTE_SHOWN).toEqual(['both', 'you', 'rival']);
   });
 
-  it('shownSides：两条都看是你和对手（你在前），只看你是你，只看对手是对手；两条对手的线从不同时出现', () => {
-    expect(shownSides('both', 'novice')).toEqual(['you', 'novice']);
-    expect(shownSides('both', 'oracle')).toEqual(['you', 'oracle']);
-    expect(shownSides('you', 'novice')).toEqual(['you']);
-    expect(shownSides('you', 'oracle')).toEqual(['you']);
-    expect(shownSides('rival', 'novice')).toEqual(['novice']);
-    expect(shownSides('rival', 'oracle')).toEqual(['oracle']);
-    for (const shown of ROUTE_SHOWN) {
-      for (const rival of RIVALS) {
-        const sides = shownSides(shown, rival);
-        expect(sides.filter((side) => side !== 'you'), `${shown} ${rival}`).toEqual(shown === 'you' ? [] : [rival]);
-      }
+  it('shownSides：两条都看是你和对手（你在前），只看你是你，只看对手是对手；几条对手的线从不同时出现', () => {
+    for (const rival of RIVALS) {
+      expect(shownSides('both', rival)).toEqual(['you', rival]);
+      expect(shownSides('you', rival)).toEqual(['you']);
+      expect(shownSides('rival', rival)).toEqual([rival]);
     }
   });
 
   it('shownSides 每次返回新的数组', () => {
-    expect(shownSides('both', 'novice')).not.toBe(shownSides('both', 'novice'));
-    expect(shownSides('rival', 'oracle')).not.toBe(shownSides('rival', 'oracle'));
+    expect(shownSides('both', 'veteran')).not.toBe(shownSides('both', 'veteran'));
+    expect(shownSides('rival', 'last')).not.toBe(shownSides('rival', 'last'));
   });
 });

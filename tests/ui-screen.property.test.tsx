@@ -1,17 +1,22 @@
 /**
  * 主界面的性质测试。班次进行中界面只读 View（docs/DESIGN.md 技术选型的"状态管理"）：App 经 src/ui/shift.ts 的
- * screenProps 把 observe 的结果、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，另外只有复制链接和
- * 看结算两个回调（主界面不知道种子，也拿不到结算数据）。这里和 App 一样把这两个回调传进去，画的就是 App 画的那一屏，
- * 页头的复制按钮和班次结束后动作栏的"看结算"也在比较之内。
+ * screenProps 把 observe 的结果（这一步的，和上一步的）、world.params 和正在预览的动作交给主界面，主界面和部件只收这几样，
+ * 另外只有今天要赶的车（App 从开工的 View 算好的一个钟点），复制链接和看结算两个回调（主界面不知道种子，也拿不到结算数据）。
+ * 画的就是 App 画的那一屏（tests/helpers/screen.tsx 的 appScreen）：这两个回调也传进去，页头的复制按钮和班次结束后动作栏的
+ * "看结算"也在比较之内。赶车的那一条和定成败的门都真的抽样，抽的场景少一些（fewScenarios），走的是同一条路。
  * 世界和 App 开的班一样带通用内容包生成（GENERAL_POOL），每间房都有描述，开门以后才画出来。不泄露和测试语言的世界和
  * App 开的一样带事件；画得出来和它的两个自检用 tests/helpers/events.ts 的 generateWithoutEvents 去掉事件：结果句照没有
  * 事件的日志推，带事件的世界上的结果句和事件那一块在 tests/ui-events.property.test.tsx。
  *
  * 1. 不泄露：随机前缀结束后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（只改玩家到那时还不知道的
- *    隐藏信息，含没开门房间的描述编号，种子也换掉）。前缀的每一步，两个世界经 screenProps 画出的主界面逐字相同。
+ *    隐藏信息，含没开门房间的描述编号，种子也换掉）。前缀的每一步，两个世界经 screenProps 画出的主界面逐字相同；
+ *    上一步的 View 两边也各自给，所以余量、把握、刚才变了几分钟和定成败的门都在比较之内。
  *    每一步轮流预览三种情形之一：不预览；预览这一步接下来真的做的动作；预览去随机一间房打扫（合法不合法都有，
- *    含客人可能在的续住房）。主界面、预览或 screenProps 哪天读了 World、State 或种子，画出来的东西就会随隐藏信息变。
- *    三档和 ODD_PARAMS 都跑。自检确认有画出房间描述的步，描述的比较没有空过。
+ *    含客人可能在的续住房）。主界面、预览、抽样或 screenProps 哪天读了 World、State 或种子，画出来的东西就会随隐藏信息变。
+ *    三档和 ODD_PARAMS 都跑。自检确认有画出房间描述的步、写了刚才变了几分钟的步，它们的比较没有空过。
+ *    定成败的门在随机的班次里不多，另外从新手的班次里挑开了这样一扇门的几步，用真的参数（600 个场景）画，两个世界也逐字相同，
+ *    动作栏最后有揭晓以后的那一句。门开到一半的那几秒服务端画不出来，那时页面照 atDoor 画（tests/ui-motion.test.ts 查接线），
+ *    门里换成另外两档，那一页和牌子都一样，在 tests/ui-door.test.ts。
  *    预览本身对每个探测动作的不泄露在 tests/ui-preview.property.test.ts 里逐一查，这里查画出来的整屏。
  *    再加一条：随机序列做到结束，在终态造第二个世界，两个世界画出的结束时的主界面（带"看结算"）逐字相同。
  *    结算页本身揭晓真相是允许的（新手的路线、收工时你不知道的摘牌），不做两个世界的对照。
@@ -23,7 +28,7 @@
  *    方块的提示文字都是它自己的正文；没有描述的那一行没有描述，提示文字不换行。做完的房间那一行折起来：已知信息那一格是
  *    一个没有 open 的 details，summary 里是几点做完（钟点照 View 的 doneAt 换），超了时的贵宾时限（照 View 的 doneAt 和
  *    vipDeadline 直接比）在它前面，描述收在里面；没做完的行不折。
- *    每个状态另画一次不预览时（没选动作，或者取消了预览）的动作栏，上一个动作的结果照最后一条日志直接推（不经 rooms.ts
+ *    每个状态另画一次不预览时（没选动作，或者取消了预览）的动作栏（boardOf），上一个动作的结果照最后一条日志直接推（不经 rooms.ts
  *    和 format.ts）：开门的打扫是那一间的房号和它自己的正文，敲门被拒是房号和回来时间，打电话是这通电话新报的房间，
  *    补货是补完的钟点和车里的份数，休息是休息完的钟点，别的动作没有这一句。做完一间房时再照 View 直接推两句：做完的是
  *    赶上时限的贵宾房，写早了几分钟；没做完的都是不知道摘牌的请勿打扰房（或者一间不剩），写都做完了，剩下的按 recall
@@ -42,12 +47,10 @@
  *    组件的字都取自 context 里的当前语言。
  *
  * 渲染比引擎慢，所以班次数比引擎的性质测试少（RUNS 的五分之一，测试语言再减半），前缀的步数也短一些，每一步只画一种预览
- * （画得出来另画一次不预览时的动作栏，只画动作栏，不再画整屏）。
+ * （画得出来另画一次不预览时的任务单和动作栏，不再画整屏）。
  */
 
 import fc from 'fast-check';
-import type { ReactElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL, isDescriptionId } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
@@ -62,18 +65,16 @@ import {
   type LogEntry,
   type Params,
   type RoomView,
-  type State,
   type View,
-  type World,
 } from '../src/engine';
-import { ActionBar } from '../src/ui/ActionBar';
-import { ShiftScreen } from '../src/ui/ShiftScreen';
-import { screenProps } from '../src/ui/shift';
+import { novice } from '../src/policies/novice';
+import { doorOf } from '../src/ui/door';
 import { generateWithoutEvents } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { inTestLanguage } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
-import { at, lastOf, picksArb, playShift, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
+import { at, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
+import { appScreen, boardOf, fewScenarios, lineArb, stepAt } from './helpers/screen';
 import { chineseIn } from './helpers/source';
 
 const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
@@ -84,54 +85,13 @@ const noiseArb = fc.array(fc.nat(), { minLength: 1, maxLength: 64 });
 const SAMPLE_SEED = 20261214;
 /** 做完贵宾房和做完最后一间的自检的样本数：做完最后一间在随机的一班里不常有，样本多取一倍。 */
 const DONE_SAMPLE_RUNS = UI_RUNS * 2;
+/** 结果句的自检里今天要赶的车，16:00；只画任务单和动作栏，画出来的和它没有关系。 */
+const LINE = 450;
 
 const PARAM_SETS: readonly (readonly [string, Params])[] = [
   ...TIERS.map((tier) => [tier, PARAMS[tier]] as const),
   ['ODD_PARAMS', ODD_PARAMS],
 ];
-
-/** 不做任何事的回调：服务端渲染不会调用它们。 */
-const ignore = (): void => undefined;
-/** 不做任何事的复制回调，App 传的是 address.ts 的 copyLink。 */
-const copyNothing = (): Promise<boolean> => Promise.resolve(false);
-
-/**
- * App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作，加上复制链接和看结算的回调。
- * wrap 给它套上外层（例如测试语言）。
- */
-function screenOf(
-  world: World,
-  state: State,
-  selected: Action | null,
-  wrap: (screen: ReactElement) => ReactElement = (screen) => screen,
-): string {
-  const props = screenProps({ world, state, selected, page: 'shift', picking: false });
-  return renderToStaticMarkup(
-    wrap(
-      <ShiftScreen
-        view={props.view}
-        params={props.params}
-        selected={props.selected}
-        onSelect={ignore}
-        onCancel={ignore}
-        onConfirm={ignore}
-        onCopyLink={copyNothing}
-        onSettlement={ignore}
-      />,
-    ),
-  );
-}
-
-/**
- * 不预览时（没选动作，或者取消了预览）的动作栏，props 同样经 screenProps 拿。主界面在没有预览时交给动作栏的就是这几样
- * （ShiftScreen 的 preview 为 null）；只画动作栏，省掉再画一遍整屏。
- */
-function idleBarOf(world: World, state: State): string {
-  const props = screenProps({ world, state, selected: null, page: 'shift', picking: false });
-  return renderToStaticMarkup(
-    <ActionBar view={props.view} params={props.params} preview={null} onSelect={ignore} onCancel={ignore} onConfirm={ignore} />,
-  );
-}
 
 function count(html: string, pattern: RegExp): number {
   return [...html.matchAll(pattern)].length;
@@ -301,11 +261,12 @@ describe('主界面：不泄露', () => {
   it.each(PARAM_SETS)(
     '%s：只差还不知道的隐藏信息、种子也不同的两个世界，前缀的每一步画出的主界面逐字相同',
     (_name, params) => {
-      // 自检：所有运行里画出过房间描述的步数，免得描述从没出现，比较空过。
+      // 自检：所有运行里画出过房间描述的步数、写了刚才变了几分钟的步数（没有上一步的 View 就不写），免得从没出现，比较空过。
       let described = 0;
+      let changed = 0;
       fc.assert(
-        fc.property(seedArb, picksArb, prefixArb, noiseArb, (seed, picks, prefixLength, noise) => {
-          const world = generate(seed, params, GENERAL_POOL);
+        fc.property(seedArb, picksArb, prefixArb, noiseArb, lineArb, (seed, picks, prefixLength, noise, line) => {
+          const world = generate(seed, fewScenarios(params), GENERAL_POOL);
           const { states, actions } = playShift(world, picks, prefixLength);
           const other = hideDifferently(world, lastOf(states), noise);
           expect(other.seed).not.toBe(world.seed);
@@ -314,16 +275,46 @@ describe('主界面：不泄露', () => {
             const room = at(world.rooms, at(picks, index % picks.length) % world.rooms.length).id;
             const choices: readonly (Action | null)[] = [null, actions[index] ?? null, { type: 'service', room }];
             const selected = at(choices, index % choices.length);
-            const html = screenOf(world, state, selected);
+            const html = appScreen(stepAt(world, states, index, line), selected);
             // 自检：页头的复制按钮确实画出来了，也在比较之内。
             if (index === 0) expect(html).toContain('data-copy="link"');
-            expect(screenOf(other, state, selected), `${state.minute} 分钟 ${JSON.stringify(selected)}`).toBe(html);
+            const label = `${state.minute} 分钟 ${JSON.stringify(selected)}`;
+            expect(appScreen(stepAt(other, states, index, line), selected), label).toBe(html);
             if (html.includes('class="ts-desc"')) described++;
+            if (html.includes('class="bb-change"')) changed++;
           }
         }),
         { numRuns: UI_RUNS },
       );
       expect(described).toBeGreaterThan(0);
+      expect(changed).toBeGreaterThan(0);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    '定成败的门：新手的班次里开了这样一扇门的那一步，两个世界画出的主界面逐字相同，动作栏最后有揭晓以后的一句',
+    () => {
+      const { standard } = PARAMS;
+      let doors = 0;
+      for (let index = 0; doors < 3; index++) {
+        if (index >= 12) throw new Error('十二班里定成败的门不到三扇');
+        const world = generate(`door-${index}`, standard, GENERAL_POOL);
+        const { states } = playShift(world, [0], Number.POSITIVE_INFINITY, policyChooser(novice));
+        for (const [step, state] of states.entries()) {
+          if (step === 0 || state.ended !== null || doors >= 3) continue;
+          if (doorOf(observe(world, at(states, step - 1)), observe(world, state), standard, LINE) === null) continue;
+          doors++;
+          const other = hideDifferently(world, state, [index, step, 7]);
+          const label = `door-${index} 第 ${step} 步`;
+          const html = appScreen(stepAt(world, states, step, LINE));
+          expect(texts(html, RESULT_KIND).at(-1), label).toBe('door');
+          expect(appScreen(stepAt(other, states, step, LINE)), label).toBe(html);
+          const next: Action = { type: 'wait', minutes: 1 };
+          expect(appScreen(stepAt(other, states, step, LINE), next), label).toBe(appScreen(stepAt(world, states, step, LINE), next));
+        }
+      }
+      expect(doors).toBe(3);
     },
     TIMEOUT,
   );
@@ -332,15 +323,16 @@ describe('主界面：不泄露', () => {
     '%s：随机序列做到结束，在终态造第二个世界，两个世界画出的结束时的主界面（带"看结算"）逐字相同',
     (_name, params) => {
       fc.assert(
-        fc.property(seedArb, picksArb, noiseArb, (seed, picks, noise) => {
-          const world = generate(seed, params, GENERAL_POOL);
-          const final = lastOf(playShift(world, picks).states);
+        fc.property(seedArb, picksArb, noiseArb, lineArb, (seed, picks, noise, line) => {
+          const world = generate(seed, fewScenarios(params), GENERAL_POOL);
+          const { states } = playShift(world, picks);
+          const final = lastOf(states);
           expect(final.ended).not.toBeNull();
           const other = hideDifferently(world, final, noise);
           expect(other.seed).not.toBe(world.seed);
-          const html = screenOf(world, final, null);
+          const html = appScreen(stepAt(world, states, states.length - 1, line));
           expect(count(html, /<button type="button" class="ab-settle">/g)).toBe(1);
-          expect(screenOf(other, final, null)).toBe(html);
+          expect(appScreen(stepAt(other, states, states.length - 1, line))).toBe(html);
         }),
         { numRuns: UI_RUNS },
       );
@@ -369,13 +361,14 @@ describe('主界面：画得出来', () => {
       let folds = 0;
       let lateVips = 0;
       fc.assert(
-        fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generateWithoutEvents(seed, params, GENERAL_POOL);
+        fc.property(seedArb, picksArb, lineArb, (seed, picks, line) => {
+          const world = generateWithoutEvents(seed, fewScenarios(params), GENERAL_POOL);
           const { states, actions } = playShift(world, picks);
           expect(lastOf(states).ended).not.toBeNull();
           for (const [index, state] of states.entries()) {
+            const step = stepAt(world, states, index, line);
             const view = observe(world, state);
-            const html = screenOf(world, state, actions[index] ?? null);
+            const html = appScreen(step, actions[index] ?? null);
             expect(count(html, /<g class="fp-room /g)).toBe(view.rooms.length);
             expect(count(html, /<tr class="ts-row /g)).toBe(view.rooms.length);
             expect(count(html, /class="cart-cell is-full(?: is-use)?"/g)).toBe(view.cart);
@@ -441,12 +434,13 @@ describe('主界面：画得出来', () => {
             if (described >= 2) crowded++;
 
             // 不预览时（没选动作，或者取消了预览）动作栏里上一个动作的结果，照最后一条日志直接推。
-            const idle = texts(idleBarOf(world, state), RESULT);
+            const board = boardOf(step);
+            const idle = texts(board, RESULT);
             const expected = expectedResults(view, params);
             expect(idle, at).toEqual(expected.map((result) => result.text));
-            expect(texts(idleBarOf(world, state), RESULT_KIND), at).toEqual(expected.map((result) => result.kind));
-            for (const [line, result] of expected.entries()) {
-              for (const part of result.parts) expect(idle[line], at).toContain(part);
+            expect(texts(board, RESULT_KIND), at).toEqual(expected.map((result) => result.kind));
+            for (const [order, result] of expected.entries()) {
+              for (const part of result.parts) expect(idle[order], at).toContain(part);
               results[result.kind]++;
             }
             // 在门口看到的每一间：View 里是已摘牌、没做完的请勿打扰房，任务单那一行写已摘牌。
@@ -480,10 +474,11 @@ describe('主界面：在门口看到摘牌的自检', () => {
       const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: UI_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks] of samples) {
         const world = generateWithoutEvents(seed, params, GENERAL_POOL);
-        for (const state of playShift(world, picks).states) {
+        const { states } = playShift(world, picks);
+        for (const [index, state] of states.entries()) {
           const expected = expectedResults(observe(world, state), params);
           if (expected.length < 2 || expected.at(-1)?.kind !== 'noticed') continue;
-          expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
+          expect(texts(boardOf(stepAt(world, states, index, LINE)), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
             expected.map((result) => result.text),
           );
           drawn++;
@@ -504,12 +499,13 @@ describe('主界面：做完贵宾房和做完最后一间的自检', () => {
       const samples = fc.sample(fc.tuple(seedArb, picksArb), { numRuns: DONE_SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks] of samples) {
         const world = generateWithoutEvents(seed, params, GENERAL_POOL);
-        for (const state of playShift(world, picks).states) {
+        const { states } = playShift(world, picks);
+        for (const [index, state] of states.entries()) {
           const expected = expectedResults(observe(world, state), params);
           const vip = expected.some((result) => result.kind === 'vipInTime');
           const doneAll = expected.some((result) => result.kind === 'doneAll');
           if (!vip && !doneAll) continue;
-          expect(texts(idleBarOf(world, state), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
+          expect(texts(boardOf(stepAt(world, states, index, LINE)), RESULT), `${seed} ${state.minute} 分钟`).toEqual(
             expected.map((result) => result.text),
           );
           if (vip) drawn.vip++;
@@ -528,11 +524,11 @@ describe('主界面：测试语言', () => {
     '%s：用测试语言包画随机合法序列的每个状态（预览接下来的动作），一个中文字符都没有',
     (_name, params) => {
       fc.assert(
-        fc.property(seedArb, picksArb, (seed, picks) => {
-          const world = generate(seed, params, GENERAL_POOL);
+        fc.property(seedArb, picksArb, lineArb, (seed, picks, line) => {
+          const world = generate(seed, fewScenarios(params), GENERAL_POOL);
           const { states, actions } = playShift(world, picks);
           for (const [index, state] of states.entries()) {
-            const html = screenOf(world, state, actions[index] ?? null, inTestLanguage);
+            const html = appScreen(stepAt(world, states, index, line), actions[index] ?? null, inTestLanguage);
             expect(chineseIn(html), `${state.minute} 分钟`).toEqual([]);
           }
         }),

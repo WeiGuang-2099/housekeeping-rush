@@ -1,6 +1,6 @@
 /**
- * "怎么玩"里"一班的时间"画什么（src/ui/outline.ts）：三档和 ODD_PARAMS 钉住，任意参数的性质（小旗分行、竖的时间表、
- * 半点的刻度），以及打扫的分钟数。
+ * "怎么玩"里"一班的时间"画什么（src/ui/outline.ts）：三档和 ODD_PARAMS 钉住，今天要赶的车早、晚、正好在只能收工的时刻各什么样
+ * （更晚时轴画到它），任意参数和任意一班车的性质（小旗分行、竖的时间表、半点的刻度），以及打扫的分钟数。
  * 客人类型那几行的数（clueHints）：三档和 ODD_PARAMS 钉住；百分数和乱不乱的界线两侧；任意参数的性质；和 generate 掷出来的
  * 世界对得上（出门时刻落在说的时段里，说都在的都在，在房里的比例接近说的百分数）。
  */
@@ -47,12 +47,12 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
     { at: 270, kinds: ['vip'] },
     { at: 330, kinds: ['vip', 'liftTo'] },
     { at: 360, kinds: ['breakLatest'] },
-    { at: 450, kinds: ['targetFinish'] },
+    { at: 450, kinds: ['bus'] },
     { at: 510, kinds: ['hardStop'] },
   ];
 
-  it('标准档：轴到 17:00，整点 09:00 到 16:00，半点 09:30 到 16:30；休息 10:30 到 14:30，摘牌 11:00 到 14:00；六面旗都在一行；14:00 那一条是贵宾时限加摘牌结束', () => {
-    const outline = shiftOutline(PARAMS.standard);
+  it('标准档，赶 16:00 的车：轴到 17:00，整点 09:00 到 16:00，半点 09:30 到 16:30；休息 10:30 到 14:30，摘牌 11:00 到 14:00；六面旗都在一行；14:00 那一条是贵宾时限加摘牌结束', () => {
+    const outline = shiftOutline(PARAMS.standard, 450);
     expect(outline.end).toBe(510);
     expect(outline.hours).toEqual([30, 90, 150, 210, 270, 330, 390, 450]);
     expect(outline.halves).toEqual([60, 120, 180, 240, 300, 360, 420, 480]);
@@ -63,19 +63,61 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
       { kind: 'lateCheckout', at: 210, lane: 0 },
       { kind: 'vip', at: 270, lane: 0 },
       { kind: 'vip', at: 330, lane: 0 },
-      { kind: 'targetFinish', at: 450, lane: 0 },
+      { kind: 'bus', at: 450, lane: 0 },
       { kind: 'hardStop', at: 510, lane: 0 },
     ]);
     expect(outline.lanes).toBe(1);
     expect(outline.entries).toEqual(standardEntries);
   });
 
+  it('要赶的车是哪一班就画在哪儿，别的不变：15:40 的在同一行；16:40 的离 17:00 不到 FLAG_SPAN，只能收工那面旗换到第二行', () => {
+    const early = shiftOutline(PARAMS.standard, 430);
+    expect(early.end).toBe(510);
+    expect(early.flags.slice(-2)).toEqual([
+      { kind: 'bus', at: 430, lane: 0 },
+      { kind: 'hardStop', at: 510, lane: 0 },
+    ]);
+    expect(early.entries.slice(0, -2)).toEqual(standardEntries.slice(0, -2));
+    const close = shiftOutline(PARAMS.standard, 490);
+    expect(close.end).toBe(510);
+    expect(close.flags.slice(-2)).toEqual([
+      { kind: 'bus', at: 490, lane: 0 },
+      { kind: 'hardStop', at: 510, lane: 1 },
+    ]);
+    expect(close.lanes).toBe(2);
+  });
+
+  it('要赶的车正好 17:00：和只能收工同一时刻，车在前，合成一条；轴还是到 17:00', () => {
+    const outline = shiftOutline(PARAMS.standard, 510);
+    expect(outline.end).toBe(510);
+    expect(outline.flags.slice(-2)).toEqual([
+      { kind: 'bus', at: 510, lane: 0 },
+      { kind: 'hardStop', at: 510, lane: 1 },
+    ]);
+    expect(outline.entries.at(-1)).toEqual({ at: 510, kinds: ['bus', 'hardStop'] });
+  });
+
+  it('要赶的车晚于 17:00：轴画到它，17:00 成了一个整点，只能收工在前、车在后', () => {
+    const outline = shiftOutline(PARAMS.standard, 530);
+    expect(outline.end).toBe(530);
+    expect(outline.hours).toEqual([30, 90, 150, 210, 270, 330, 390, 450, 510]);
+    expect(outline.halves).toEqual([60, 120, 180, 240, 300, 360, 420, 480]);
+    expect(outline.flags.slice(-2)).toEqual([
+      { kind: 'hardStop', at: 510, lane: 0 },
+      { kind: 'bus', at: 530, lane: 1 },
+    ]);
+    expect(outline.entries.slice(-2)).toEqual([
+      { at: 510, kinds: ['hardStop'] },
+      { at: 530, kinds: ['bus'] },
+    ]);
+  });
+
   it('紧档和标准档画得一样（两档只差布草车）', () => {
-    expect(shiftOutline(PARAMS.tight)).toEqual(shiftOutline(PARAMS.standard));
+    expect(shiftOutline(PARAMS.tight, 450)).toEqual(shiftOutline(PARAMS.standard, 450));
   });
 
   it('周末档：三个贵宾 13:00、13:30、14:00；13:30 离 13:00 不到 FLAG_SPAN，放到第二行，14:00 回到第一行', () => {
-    const outline = shiftOutline(PARAMS.weekend);
+    const outline = shiftOutline(PARAMS.weekend, 450);
     expect(outline.flags.filter((flag) => flag.kind === 'vip')).toEqual([
       { kind: 'vip', at: 270, lane: 0 },
       { kind: 'vip', at: 300, lane: 1 },
@@ -86,7 +128,7 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
   });
 
   it('ODD_PARAMS：时刻都从参数读（轴到 16:30，右端不画半点；休息 10:10 到 13:30，贵宾 12:40 和 12:00 的延迟退房隔 40 分钟，分到两行）', () => {
-    const outline = shiftOutline(ODD_PARAMS);
+    const outline = shiftOutline(ODD_PARAMS, 400);
     expect(outline.end).toBe(480);
     expect(outline.hours).toEqual(hourTicks(480));
     expect(outline.halves).toEqual([60, 120, 180, 240, 300, 360, 420]);
@@ -96,7 +138,7 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
       { kind: 'start', at: 0, lane: 0 },
       { kind: 'lateCheckout', at: 210, lane: 0 },
       { kind: 'vip', at: 250, lane: 1 },
-      { kind: 'targetFinish', at: 400, lane: 0 },
+      { kind: 'bus', at: 400, lane: 0 },
       { kind: 'hardStop', at: 480, lane: 0 },
     ]);
     expect(outline.lanes).toBe(2);
@@ -106,9 +148,9 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
   it('正好隔 FLAG_SPAN 的两面旗放在同一行，差一分钟就分到两行', () => {
     const at = (gap: Minute): Params =>
       deepFreeze({ ...PARAMS.standard, vipDeadlines: [PARAMS.standard.checkout.lateCheckout.at + gap] });
-    expect(shiftOutline(at(FLAG_SPAN)).flags.map((flag) => flag.lane)).toEqual([0, 0, 0, 0, 0]);
-    expect(shiftOutline(at(FLAG_SPAN)).lanes).toBe(1);
-    expect(shiftOutline(at(FLAG_SPAN - 1)).flags.map((flag) => flag.lane)).toEqual([0, 0, 1, 0, 0]);
+    expect(shiftOutline(at(FLAG_SPAN), 450).flags.map((flag) => flag.lane)).toEqual([0, 0, 0, 0, 0]);
+    expect(shiftOutline(at(FLAG_SPAN), 450).lanes).toBe(1);
+    expect(shiftOutline(at(FLAG_SPAN - 1), 450).flags.map((flag) => flag.lane)).toEqual([0, 0, 1, 0, 0]);
   });
 
   it('FLAG_SPAN 是 45 分钟；同一时刻的事按 ENTRY_ORDER 排', () => {
@@ -121,7 +163,7 @@ describe('shiftOutline：三档和 ODD_PARAMS 钉住', () => {
       'vip',
       'liftTo',
       'breakLatest',
-      'targetFinish',
+      'bus',
       'hardStop',
     ]);
   });
@@ -139,27 +181,26 @@ describe('cleaningRange：三档脏乱里最少到最多', () => {
   });
 });
 
-/** 随机改动和"一班的时间"有关的参数：贵宾时限、延迟退房、休息、摘牌、目标下班、强制下班。 */
-const paramsArb = fc
+/** 随机改动和"一班的时间"有关的参数（贵宾时限、延迟退房、休息、摘牌、强制下班），和今天要赶的车（可以晚于强制下班）。 */
+const outlineArb = fc
   .record({
     hardStop: fc.integer({ min: 120, max: 600 }),
     vips: fc.array(fc.integer({ min: 0, max: 600 }), { maxLength: 5 }),
     late: fc.integer({ min: 0, max: 600 }),
-    target: fc.integer({ min: 0, max: 600 }),
+    line: fc.integer({ min: 0, max: 700 }),
     restFrom: fc.integer({ min: 0, max: 600 }),
     restLength: fc.integer({ min: 1, max: 300 }),
     liftFrom: fc.integer({ min: 0, max: 600 }),
     liftLength: fc.integer({ min: 1, max: 300 }),
   })
-  .map(({ hardStop, vips, late, target, restFrom, restLength, liftFrom, liftLength }): Params => {
+  .map(({ hardStop, vips, late, line, restFrom, restLength, liftFrom, liftLength }): { readonly params: Params; readonly line: Minute } => {
     const clamp = (minute: Minute): Minute => Math.min(minute, hardStop);
     const base = PARAMS.standard;
-    return deepFreeze({
+    const params: Params = deepFreeze({
       ...base,
       shift: {
         ...base.shift,
         hardStop,
-        targetFinish: clamp(target),
         breakEarliest: clamp(restFrom),
         breakLatest: clamp(restFrom + restLength),
       },
@@ -167,6 +208,7 @@ const paramsArb = fc
       dnd: { ...base.dnd, liftFrom: clamp(liftFrom), liftTo: clamp(liftFrom + liftLength) },
       vipDeadlines: vips.map(clamp),
     });
+    return { params, line };
   });
 
 /** 同一行里按顺序排的旗。 */
@@ -177,19 +219,20 @@ function lanesOf(flags: readonly OutlineFlag[]): OutlineFlag[][] {
 }
 
 describe('shiftOutline：任意参数的性质', () => {
-  it('小旗：正好是接班、延迟退房、每个贵宾时限、目标下班、只能收工；按时刻排；同一行相邻两面至少隔 FLAG_SPAN；每面都放在能放的最低一行；行数是最高一行加一', () => {
+  it('小旗：正好是接班、延迟退房、每个贵宾时限、要赶的车、只能收工；按时刻排；同一行相邻两面至少隔 FLAG_SPAN；每面都放在能放的最低一行；行数是最高一行加一', () => {
     fc.assert(
-      fc.property(paramsArb, (params) => {
-        const outline = shiftOutline(params);
+      fc.property(outlineArb, ({ params, line }) => {
+        const outline = shiftOutline(params, line);
         const expected = [
           0,
           params.checkout.lateCheckout.at,
           ...params.vipDeadlines,
-          params.shift.targetFinish,
+          line,
           params.shift.hardStop,
         ].sort((a, b) => a - b);
         expect(outline.flags.map((flag) => flag.at)).toEqual(expected);
         expect(outline.flags.filter((flag) => flag.kind === 'vip')).toHaveLength(params.vipDeadlines.length);
+        expect(outline.flags.filter((flag) => flag.kind === 'bus').map((flag) => flag.at)).toEqual([line]);
         for (const lane of lanesOf(outline.flags)) {
           expect(lane.length).toBeGreaterThan(0);
           for (let index = 1; index < lane.length; index++) {
@@ -215,8 +258,8 @@ describe('shiftOutline：任意参数的性质', () => {
 
   it('竖的时间表：时刻严格递增；每条里的事按 ENTRY_ORDER 排、不重复；全部 (时刻, 事) 正好是旗、两段的头尾和 breakLatest', () => {
     fc.assert(
-      fc.property(paramsArb, (params) => {
-        const outline = shiftOutline(params);
+      fc.property(outlineArb, ({ params, line }) => {
+        const outline = shiftOutline(params, line);
         const ats = outline.entries.map((entry) => entry.at);
         for (let index = 1; index < ats.length; index++) expect(ats[index]).toBeGreaterThan(ats[index - 1] ?? -1);
         for (const entry of outline.entries) {
@@ -240,12 +283,13 @@ describe('shiftOutline：任意参数的性质', () => {
     );
   });
 
-  it('两段、轴的右端和整点照抄参数；不修改传入的参数（参数深度冻结）', () => {
+  it('两段照抄参数，轴的右端是只能收工和要赶的车里晚的那个，整点画到右端；不修改传入的参数（参数深度冻结）', () => {
     fc.assert(
-      fc.property(paramsArb, (params) => {
-        const outline = shiftOutline(params);
-        expect(outline.end).toBe(params.shift.hardStop);
-        expect(outline.hours).toEqual(hourTicks(params.shift.hardStop));
+      fc.property(outlineArb, ({ params, line }) => {
+        const outline = shiftOutline(params, line);
+        const end = line > params.shift.hardStop ? line : params.shift.hardStop;
+        expect(outline.end).toBe(end);
+        expect(outline.hours).toEqual(hourTicks(end));
         expect(outline.rest).toEqual({ from: params.shift.breakEarliest, to: params.shift.breakLatest });
         expect(outline.lift).toEqual({ from: params.dnd.liftFrom, to: params.dnd.liftTo });
       }),
@@ -255,8 +299,8 @@ describe('shiftOutline：任意参数的性质', () => {
 
   it('半点：都在 0 和 end 之间（不含两端），钟面上是 30 分；和整点合起来每 30 分钟一个，第一个不晚于 30，最后一个离 end 不超过 30', () => {
     fc.assert(
-      fc.property(paramsArb, (params) => {
-        const outline = shiftOutline(params);
+      fc.property(outlineArb, ({ params, line }) => {
+        const outline = shiftOutline(params, line);
         for (const minute of outline.halves) {
           expect(minute).toBeGreaterThan(0);
           expect(minute).toBeLessThan(outline.end);
@@ -272,19 +316,23 @@ describe('shiftOutline：任意参数的性质', () => {
     );
   });
 
-  it('自检：随机参数里有分到两行以上的，有同一时刻好几件事的', () => {
+  it('自检：随机参数里有分到两行以上的，有同一时刻好几件事的，有要赶的车晚于只能收工的', () => {
     let multiLane = 0;
     let shared = 0;
+    let late = 0;
     fc.assert(
-      fc.property(paramsArb, (params) => {
-        const outline = shiftOutline(params);
+      fc.property(outlineArb, ({ params, line }) => {
+        const outline = shiftOutline(params, line);
         if (outline.lanes > 1) multiLane++;
         if (outline.entries.some((entry) => entry.kinds.length > 1)) shared++;
+        if (line > params.shift.hardStop) late++;
       }),
       { numRuns: 300, seed: 20261213 },
     );
     expect(multiLane).toBeGreaterThan(0);
     expect(shared).toBeGreaterThan(0);
+    expect(late).toBeGreaterThan(20);
+    expect(late).toBeLessThan(280);
   });
 });
 

@@ -3,7 +3,9 @@
  * 两种、开工）、三档的说明、开场那一段，"怎么玩"的三行（时间轴和竖的时间表、三种房间和图例、须知），数字都从 params 读
  * （ODD_PARAMS 也跑）；点击这条路；接线。三种房间下面的客人类型（format.ts 的 clueLines）：每种房画在哪、三档和 ODD_PARAMS
  * 钉住中文、"几成"的写法两侧、用测试语言画没有中文。上次成绩（关口以后的第 3 批）：没有记录不画；这一班玩过、只在旧版本玩过、没玩过三种
- * 写在表头下面、开场前面，下面一句成绩只存在这个浏览器里；用测试语言画没有中文。
+ * 写在表头下面、开场前面，下面一句成绩只存在这个浏览器里；考勤卡打过了，中间再写一句几比几；用测试语言画没有中文。
+ *
+ * 今天要赶的车（line）由 App 交进来，这里随手给一班（LINE）：下班那一格、"怎么玩"的小旗和时间表写的都是它，别的数从参数读。
  */
 
 import type { FormEvent } from 'react';
@@ -11,7 +13,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import homeSource from '../src/ui/HomeScreen.tsx?raw';
 import { zhUi } from '../src/content/zh/ui';
-import { PARAMS, toClock, type Params, type RoomKind, type Tier } from '../src/engine';
+import { PARAMS, toClock, type Minute, type Params, type RoomKind, type Tier } from '../src/engine';
+import type { Card } from '../src/ui/card';
 import { ICON_INSET, ICON_SIZE, ID_BASELINE, TAG_BASELINE, TEXT_INSET } from '../src/ui/FloorPlan';
 import { ROOM_HEIGHT, ROOM_WIDTH } from '../src/ui/floorGeometry';
 import {
@@ -24,6 +27,7 @@ import {
   homeRecordText,
   messLeanText,
   stayClueText,
+  tallyText,
   tierNote,
 } from '../src/ui/format';
 import { Guide, sampleRooms } from '../src/ui/Guide';
@@ -43,12 +47,28 @@ const ignore = (): void => undefined;
 /** 三档加 ODD_PARAMS：ODD_PARAMS 的楼层、房间数、分钟数和份数都和三档不同，查数字是不是从参数读的。 */
 const PARAM_SETS = [...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const];
 
-function homeHtml(params: Params, picking: boolean, record: HomeRecord | null = null): string {
-  return renderToStaticMarkup(<HomeScreen params={params} picking={picking} record={record} onPick={ignore} onStart={ignore} />);
+/** 今天要赶的车：15:40 的那班，和三档、ODD_PARAMS 里的每个钟点都不同，写错成别的时刻看得出来。 */
+const LINE: Minute = 430;
+
+interface HomeExtras {
+  readonly record?: HomeRecord | null;
+  readonly card?: Card | null;
+  readonly saved?: boolean;
+  readonly line?: Minute;
 }
 
-function guideHtml(params: Params): string {
-  return renderToStaticMarkup(<Guide params={params} />);
+function homeHtml(
+  params: Params,
+  picking: boolean,
+  { record = null, card = null, saved = true, line = LINE }: HomeExtras = {},
+): string {
+  return renderToStaticMarkup(
+    <HomeScreen params={params} line={line} picking={picking} record={record} card={card} saved={saved} onPick={ignore} onStart={ignore} />,
+  );
+}
+
+function guideHtml(params: Params, line: Minute = LINE): string {
+  return renderToStaticMarkup(<Guide params={params} line={line} />);
 }
 
 /** 首页表头的表单（不含 form 标签本身）。 */
@@ -67,7 +87,7 @@ function afterFacts(form: string): string {
 
 /** 照 homeFacts 写出来的四格。 */
 function factsHtml(params: Params): string {
-  const cells = homeFacts(params, zhUi).map(
+  const cells = homeFacts(params, LINE, zhUi).map(
     (fact) => `<div><dt>${fact.term}</dt><dd${fact.clock ? ' class="mono"' : ''}>${fact.text}</dd></div>`,
   );
   return `<dl class="home-facts">${cells.join('')}</dl>`;
@@ -94,7 +114,7 @@ describe('首页', () => {
 
   it.each(PARAM_SETS)('%s：表头先是四格，照 homeFacts：楼层、房间、接班、下班；接班写开工的钟点，用等宽字', (_name, params) => {
     for (const picking of [true, false]) expect(formOf(homeHtml(params, picking)).startsWith(factsHtml(params))).toBe(true);
-    const facts = homeFacts(params, zhUi);
+    const facts = homeFacts(params, LINE, zhUi);
     expect(facts.map((fact) => [fact.term, fact.clock])).toEqual([
       ['楼层', false],
       ['房间', false],
@@ -104,14 +124,18 @@ describe('首页', () => {
     expect(facts[2]?.text).toBe(toClock(0));
   });
 
-  it('表头四格钉住中文：标准档写 12、13 楼 15 间；ODD_PARAMS 写 3、5 楼 16 间（楼层和房间数从参数读）', () => {
-    expect(homeFacts(PARAMS.standard, zhUi).map((fact) => fact.text)).toEqual(['12、13', '15 间', '08:30', '推车回服务间']);
-    expect(homeFacts(ODD_PARAMS, zhUi).map((fact) => fact.text)).toEqual(['3、5', '16 间', '08:30', '推车回服务间']);
+  it('表头四格钉住中文：标准档写 12、13 楼 15 间；ODD_PARAMS 写 3、5 楼 16 间（楼层和房间数从参数读）；下班写赶哪班车，交进来几点就写几点', () => {
+    expect(homeFacts(PARAMS.standard, 450, zhUi).map((fact) => fact.text)).toEqual(['12、13', '15 间', '08:30', '赶 16:00 的车']);
+    expect(homeFacts(ODD_PARAMS, 470, zhUi).map((fact) => fact.text)).toEqual(['3、5', '16 间', '08:30', '赶 16:20 的车']);
+    // 画出来的也是它，三档都一样写。
+    for (const tier of TIERS) {
+      expect(homeHtml(PARAMS[tier], true, { line: 490 })).toContain('<div><dt>下班</dt><dd>赶 16:40 的车</dd></div></dl>');
+    }
   });
 
   it('开场那一段钉住中文：开工时不知道什么，由你排什么，和谁比；不再写楼层和房间数（挪进了表头）', () => {
     expect(zhUi.home.intro).toBe(
-      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，拿成绩和一个只挑最近房间的新手比。',
+      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，看赶没赶上车，再和新手、老手比一比。',
     );
   });
 
@@ -147,8 +171,11 @@ describe('首页', () => {
     let starts = 0;
     const tree = callInRender(HomeScreen, {
       params: PARAMS.standard,
+      line: LINE,
       picking: true,
       record: null,
+      card: null,
+      saved: true,
       onPick: (tier: Tier) => {
         picks.push(tier);
       },
@@ -186,7 +213,16 @@ describe('首页', () => {
   });
 
   it('不能选难度时元素树里没有单选按钮，也就没有地方调 onPick', () => {
-    const tree = callInRender(HomeScreen, { params: PARAMS.weekend, picking: false, record: null, onPick: ignore, onStart: ignore });
+    const tree = callInRender(HomeScreen, {
+      params: PARAMS.weekend,
+      line: LINE,
+      picking: false,
+      record: null,
+      card: null,
+      saved: true,
+      onPick: ignore,
+      onStart: ignore,
+    });
     expect(elementsIn(tree).filter((element) => element.type === 'input' || element.type === 'fieldset')).toEqual([]);
   });
 
@@ -204,15 +240,55 @@ describe('首页', () => {
       { kind: 'last', tier: 'tight', last: { kind: 'failed' } },
     ];
     for (const record of cases) {
-      const html = homeHtml(PARAMS.standard, true, record);
+      const html = homeHtml(PARAMS.standard, true, { record });
       const block = `<div class="home-record"><p class="home-record-line">${homeRecordText(record, zhUi)}</p><p class="home-record-note">${zhUi.records.local}</p></div>`;
       expect(html, record.kind).toContain(`</form>${block}<p class="home-intro">`);
       expect(html.replace(block, ''), record.kind).toBe(plain);
     }
-    expect(homeHtml(PARAMS.standard, true, cases[2] ?? null)).toContain(
+    expect(homeHtml(PARAMS.standard, true, { record: cases[2] ?? null })).toContain(
       '上次（周末档）：等效下班时间 16:05，比新手晚 5 分钟，和全知一样。',
     );
-    expect(homeHtml(PARAMS.standard, true, { kind: 'stale' })).toContain(zhUi.records.homeStale);
+    expect(homeHtml(PARAMS.standard, true, { record: { kind: 'stale' } })).toContain(zhUi.records.homeStale);
+  });
+
+  it('考勤卡：打过了就在上次成绩那一句下面再写一句几比几，别的逐字不变；一格都没打过（null）不写；没有上次成绩时整块都不画', () => {
+    const record: HomeRecord = { kind: 'stale' };
+    const plain = homeHtml(PARAMS.standard, true, { record });
+    expect(plain).not.toContain('考勤卡：');
+    const caught = { stamp: 'caught', line: 450, finish: 446 } as const;
+    const missed = { stamp: 'missed', line: 450, finish: 463 } as const;
+    const cards: readonly (readonly [Card, string])[] = [
+      // 5 班里赶上 3 班算过：还没到就写还要赶上几班，差一班时换一句。
+      [{ pace: 'normal', punches: [caught, missed] }, '考勤卡：1 比 1，还要赶上 2 班。'],
+      [{ pace: 'normal', punches: [caught, caught, missed] }, '考勤卡：2 比 1，再赶上一班就过。'],
+    ];
+    for (const [card, line] of cards) {
+      expect(zhUi.home.card(tallyText(card, PARAMS.standard, zhUi) ?? '')).toBe(line);
+      const html = homeHtml(PARAMS.standard, true, { record, card });
+      const extra = `<p class="home-record-line">${line}</p>`;
+      expect(html).toContain(`<p class="home-record-line">${homeRecordText(record, zhUi)}</p>${extra}<p class="home-record-note">`);
+      expect(html.replace(extra, '')).toBe(plain);
+      expect(homeHtml(PARAMS.standard, true, { card })).toBe(homeHtml(PARAMS.standard, true));
+    }
+    // 考勤卡几班、要赶上几班从参数读。
+    const long: Params = { ...PARAMS.standard, bus: { ...PARAMS.standard.bus, card: { rounds: 9, need: 5 } } };
+    const [first] = cards[0] ?? [];
+    if (first === undefined) throw new Error('没有卡');
+    expect(homeHtml(long, true, { record, card: first })).toContain('考勤卡：1 比 1，还要赶上 4 班。');
+  });
+
+  it('没能存进浏览器的（saved 为 false）：下面那句小字照实说没能存下、下次打开不记得，别的逐字不变；没有上次成绩时整块都不画', () => {
+    const record: HomeRecord = { kind: 'last', tier: 'tight', last: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false } };
+    const card: Card = { pace: 'normal', punches: [{ stamp: 'caught', line: 470, finish: 455 }] };
+    const noteOf = (text: string): string => `<p class="home-record-note">${text}</p>`;
+    for (const extras of [{ record }, { record, card }]) {
+      const saved = homeHtml(PARAMS.standard, true, { ...extras, saved: true });
+      const unsaved = homeHtml(PARAMS.standard, true, { ...extras, saved: false });
+      expect(saved).toContain(noteOf('成绩只存在这个浏览器里，换个浏览器或者清除网站数据就没了。'));
+      expect(unsaved).toContain(noteOf('这个浏览器没能存下这次的成绩，下次打开不记得。'));
+      expect(unsaved.replace(noteOf(zhUi.records.notSaved), noteOf(zhUi.records.local))).toBe(saved);
+    }
+    expect(homeHtml(PARAMS.standard, true, { card, saved: false })).toBe(homeHtml(PARAMS.standard, true));
   });
 
   it('接线（照源码查）：游戏名挂上 ref、tabIndex 为 -1；画出来以后取得焦点，只在第一次', () => {
@@ -243,7 +319,7 @@ describe('怎么玩（Guide）', () => {
 
   it.each(PARAM_SETS)('%s：时间轴的旗照 shiftOutline：种类、行、位置（百分比）、钟点、字，按顺序；行号越大越靠上', (_name, params) => {
     const html = guideHtml(params);
-    const outline = shiftOutline(params);
+    const outline = shiftOutline(params, LINE);
     const flags = [
       ...html.matchAll(/<div class="ga-flag" data-kind="(\w+)" data-lane="(\d+)" style="left:([^;"]+)%;[^"]*"><b class="mono">([^<]*)<\/b>([^<]*)<\/div>/g),
     ].map((match) => [match[1], Number(match[2]), Number(match[3]), match[4], match[5]]);
@@ -263,7 +339,7 @@ describe('怎么玩（Guide）', () => {
       }
       expect(top).toBeLessThan(axisTop);
     }
-    // 每面旗一根杆，杆和旗是同一种事（目标下班的杆用强调色）。
+    // 每面旗一根杆，杆和旗是同一种事（要赶的车的杆用强调色）。
     const poles = [...html.matchAll(/<div class="ga-pole" data-kind="(\w+)" style="left:([^;"]+)%;/g)].map((match) => [
       match[1],
       Number(match[2]),
@@ -282,7 +358,7 @@ describe('怎么玩（Guide）', () => {
 
   it.each(PARAM_SETS)('%s：两段和 14:30 那条线的字从语言包取，钟点和分钟数从参数读', (_name, params) => {
     const html = guideHtml(params);
-    const outline = shiftOutline(params);
+    const outline = shiftOutline(params, LINE);
     expect(html).toContain(`>${zhUi.guide.restBand(toClock(outline.rest.from), params.shift.breakMinutes)}</div>`);
     // 摘牌那一段画斜线，字垫在一个 span 里（index.css 给它纸色的底）。
     expect(html).toContain(`><span>${zhUi.guide.liftBand(toClock(outline.lift.from), toClock(outline.lift.to))}</span></div>`);
@@ -293,7 +369,7 @@ describe('怎么玩（Guide）', () => {
     const html = guideHtml(params);
     const list = /<dl class="guide-list">([\s\S]*?)<\/dl>/.exec(html)?.[1];
     if (list === undefined) throw new Error('没有竖的时间表');
-    const expected = shiftOutline(params)
+    const expected = shiftOutline(params, LINE)
       .entries.map(
         (entry) =>
           `<div class="gl-entry"><dt class="mono">${toClock(entry.at)}</dt>${entry.kinds
@@ -306,18 +382,22 @@ describe('怎么玩（Guide）', () => {
     expect(html.split('aria-hidden="true"').length - 1).toBe(1 + 3 + 1);
   });
 
-  it('旗上的字钉住中文（标准档）；休息的分钟数从参数读（ODD_PARAMS 休息 20 分钟）', () => {
-    const words = [
-      ...guideHtml(PARAMS.standard).matchAll(/<div class="ga-flag"[^>]*><b class="mono">([^<]*)<\/b>([^<]*)<\/div>/g),
-    ].map((match) => `${match[1]} ${match[2]}`);
-    expect(words).toEqual(['08:30 接班', '12:00 延迟退房', '13:00 贵宾时限', '14:00 贵宾时限', '16:00 目标下班', '17:00 只能收工']);
+  it('旗上的字钉住中文（标准档）；要赶的车交进来几点就画在几点，排在它该在的先后；休息的分钟数从参数读（ODD_PARAMS 休息 20 分钟）', () => {
+    const wordsOf = (line: Minute): string[] =>
+      [...guideHtml(PARAMS.standard, line).matchAll(/<div class="ga-flag"[^>]*><b class="mono">([^<]*)<\/b>([^<]*)<\/div>/g)].map(
+        (match) => `${match[1]} ${match[2]}`,
+      );
+    const before = ['08:30 接班', '12:00 延迟退房', '13:00 贵宾时限', '14:00 贵宾时限'];
+    expect(wordsOf(450)).toEqual([...before, '16:00 要赶的车', '17:00 只能收工']);
+    expect(wordsOf(470)).toEqual([...before, '16:20 要赶的车', '17:00 只能收工']);
+    expect(wordsOf(530)).toEqual([...before, '17:00 只能收工', '17:20 要赶的车']);
     expect(entryText('restFrom', ODD_PARAMS, zhUi)).toBe('以后可以休息，每班一次，20 分钟');
     expect(guideHtml(ODD_PARAMS)).toContain('<dd data-kind="restFrom">以后可以休息，每班一次，20 分钟</dd>');
     expect(guideHtml(ODD_PARAMS)).toContain('>10:10 以后可以休息，每班一次，20 分钟</div>');
   });
 
   it('竖的时间表的字钉住中文（标准档）', () => {
-    const texts = shiftOutline(PARAMS.standard).entries.map(
+    const texts = shiftOutline(PARAMS.standard, 450).entries.map(
       (entry) => `${toClock(entry.at)} ${entry.kinds.map((kind) => entryText(kind, PARAMS.standard, zhUi)).join('；')}`,
     );
     expect(texts).toEqual([
@@ -328,7 +408,7 @@ describe('怎么玩（Guide）', () => {
       '13:00 贵宾时限',
       '14:00 贵宾时限；请勿打扰不会再摘牌',
       '14:30 还没休息，就只能先去休息',
-      '16:00 目标下班',
+      '16:00 今天要赶的车开走',
       '17:00 只能收工',
     ]);
   });
@@ -494,31 +574,38 @@ describe('怎么玩（Guide）', () => {
 
   it('用测试语言画：怎么玩（三档和 ODD_PARAMS）和首页一个中文字符都没有，客人类型的标记都画出来了', () => {
     for (const [name, params] of PARAM_SETS) {
-      expect(chineseIn(renderToStaticMarkup(inTestLanguage(<Guide params={params} />))), name).toEqual([]);
+      expect(chineseIn(renderToStaticMarkup(inTestLanguage(<Guide params={params} line={LINE} />))), name).toEqual([]);
     }
-    const html = renderToStaticMarkup(inTestLanguage(<Guide params={PARAMS.standard} />));
+    const html = renderToStaticMarkup(inTestLanguage(<Guide params={PARAMS.standard} line={LINE} />));
     const markers = [
       '<dt>[clue.business]</dt><dd>[guide.stayClue 30 null 09:30 [guide.messLean.tidier]]</dd>',
       '<dt>[clue.tourist]</dt><dd>[guide.stayClue 70 08:45 11:00 [guide.messLean.messier]]</dd>',
       '<dt>[clue.oneNight]</dt><dd>[guide.departureClue [guide.messLean.usual]]</dd>',
       '<dt>[clue.partyOrFamily]</dt><dd>[guide.departureClue [guide.messLean.messy]]</dd>',
       '<p class="guide-same">[guide.sameClues]</p>',
+      '<b class="mono">15:40</b>[guide.bus]</div>',
+      '<dt class="mono">15:40</dt><dd data-kind="bus">[guide.busLong]</dd>',
+      '<li><b>[guide.catching.term]</b>[guide.catching.text 20 5 3]</li><li><b>[guide.spare.term]</b>[guide.spare.text]</li>',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
     const record: HomeRecord = { kind: 'last', tier: 'tight', last: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false } };
+    const card: Card = { pace: 'tight', punches: [{ stamp: 'caught', line: 450, finish: 446 }] };
     const home = renderToStaticMarkup(
-      inTestLanguage(<HomeScreen params={PARAMS.weekend} picking record={record} onPick={ignore} onStart={ignore} />),
+      inTestLanguage(
+        <HomeScreen params={PARAMS.weekend} line={LINE} picking record={record} card={card} saved onPick={ignore} onStart={ignore} />,
+      ),
     );
     expect(chineseIn(home)).toEqual([]);
     expect(home).toContain(
-      '<p class="home-record-line">[records.homeLast [tier.tight] [records.playScored 16:05] [settlement.ahead 12] [settlement.regretBehind 30]]</p><p class="home-record-note">[records.local]</p>',
+      '<p class="home-record-line">[records.homeLast [tier.tight] [records.playScored 16:05] [settlement.ahead [settlement.novice] 12] [settlement.regretBehind 30]]</p><p class="home-record-line">[home.card [card.tally 1 0 3]]</p><p class="home-record-note">[records.local]</p>',
     );
+    expect(home).toContain('<dd>[home.facts.clockOut.text 15:40]</dd>');
     expect(home).toContain('<dt>[clue.family]</dt><dd>[guide.stayClue 100 09:45 12:00 [guide.messLean.messy]]</dd>');
   });
 
-  it.each(PARAM_SETS)('%s：须知八行，照 guideNotes 的顺序：打扫、布草、走路、服务间、意外、成绩、预览、操作；是表的最后一行', (_name, params) => {
+  it.each(PARAM_SETS)('%s：须知十行，照 guideNotes 的顺序：赶车、余量、打扫、布草、走路、服务间、意外、成绩、预览、操作；是表的最后一行', (_name, params) => {
     const notes = guideNotes(params, zhUi);
-    expect(notes.map((note) => note.term)).toEqual(['打扫', '布草', '走路', '服务间', '意外', '成绩', '预览', '操作']);
+    expect(notes.map((note) => note.term)).toEqual(['赶车', '余量', '打扫', '布草', '走路', '服务间', '意外', '成绩', '预览', '操作']);
     const html = guideHtml(params);
     expect(
       html.endsWith(
@@ -529,9 +616,11 @@ describe('怎么玩（Guide）', () => {
     ).toBe(true);
   });
 
-  it('其余的规矩：数字从参数读（ODD_PARAMS 车上 7 份、补货 4 分钟、电梯 3 分钟、服务间在 5 楼、罚 35、25 和 50 分钟）', () => {
+  it('其余的规矩：数字从参数读（ODD_PARAMS 12 分钟一班、7 班里赶上 4 班，车上 7 份、补货 4 分钟、电梯 3 分钟、服务间在 5 楼、罚 35、25 和 50 分钟）', () => {
     const texts = guideNotes(ODD_PARAMS, zhUi).map((note) => note.text);
     expect(texts).toEqual([
+      zhUi.guide.catching.text(12, 7, 4),
+      zhUi.guide.spare.text(),
       zhUi.guide.cleaning.text(),
       zhUi.guide.linen.text(7, 4),
       zhUi.guide.walking.text(3),
@@ -541,9 +630,23 @@ describe('怎么玩（Guide）', () => {
       zhUi.guide.previews.text(),
       zhUi.guide.controls.text(),
     ]);
-    expect(texts[1]).toBe('车上最多 7 份，不够了回服务间补，一次 4 分钟。');
-    expect(texts[3]).toBe('在 5 楼电梯旁，补货、休息、还车都在这里。没休息过不能收工。');
-    expect(texts[5]).toBe('还完车的时刻加罚时，越早越好：贵宾房超时每间罚 35 分钟，前台催房超时每间罚 25 分钟，收工时没做完的每间罚 50 分钟。');
+    expect(texts[3]).toBe('车上最多 7 份，不够了回服务间补，一次 4 分钟。');
+    expect(texts[5]).toBe('在 5 楼电梯旁，补货、休息、还车都在这里。没休息过不能收工。');
+    expect(texts[7]).toBe('还完车的时刻加罚时：贵宾房超时每间罚 35 分钟，前台催房超时每间罚 25 分钟，收工时没做完的每间罚 50 分钟。');
+  });
+
+  it('赶车、余量两行：几分钟一班、几班里赶上几班从参数读；余量写在时间轴上面，写明怎么算、什么会扣它、旁边的十次里有几次是什么', () => {
+    const { standard } = PARAMS;
+    const rare: Params = { ...standard, bus: { ...standard.bus, every: 25, card: { rounds: 7, need: 4 } } };
+    const [catching, spare] = guideNotes(rare, zhUi);
+    expect(catching).toEqual({
+      term: '赶车',
+      text: '25 分钟一班。今天赶哪班，开工时照任务单估，定在不一定赶得上的地方；还完车的时刻加上罚时，不晚于它就赶上。7 班里赶上 4 班，这张考勤卡就过，下一张再紧一点。',
+    });
+    expect(spare).toEqual({
+      term: '余量',
+      text: '时间轴上面写着还经得起耽误几分钟：从现在起一路不停，打扫按平均要多久算，离那班车还剩多少。等客人出门、敲门被拒、绕路、打电话，都从里面扣。旁边的十次里有几次，是照普通的做法往下做，把没揭晓的都算进去。',
+    });
   });
 
   it('意外和预览两行：事件发生了才知道，要你选的两种（不管失物记违规，帮人开门判负）；预览按不出意外算', () => {

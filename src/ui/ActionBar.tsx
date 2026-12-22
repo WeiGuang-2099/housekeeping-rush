@@ -35,17 +35,22 @@
  * 马上听到；它不是控件，焦点在它上面时 Enter 确认选中的选项（shortcuts.ts）。这一块的 aria-live 是 off：取得焦点时已经读了，
  * 不在播报区里再读一遍。确认以后的动效里它在这一步放完时才出现（motion.ts），减少动态效果时马上出现。
  *
+ * 定成败的那扇门（ShiftScreen.tsx）：慢慢开着的时候（door.told 为 false）这里只写一句在敲哪间的门；揭晓以后，别的结果句后面
+ * 多一句它是哪一档、要是另外两档今天那班车还有几成把握，一直留到做下一个动作。画着门的牌子（panel）搭在动作栏的上沿，不占这里的地方。
+ *
  * 看结算：确认收工还车（含 17:00 以后的强制下班）会自动进结算页（shift.ts），结算页的"回到班次"回到这里，看结束时的
  * 主界面（什么都不能点）。这时没选动作，在"HH:MM 还完车，班次结束"（判负的班次写判负，没有成绩）后面放一个"看结算"按钮，
  * 点了回结算页。只看 View 的 ended，进行中不画；不给 onSettlement 也不画。按钮画出来时取得焦点：班次结束会自动进结算页，
  * 所以这只在从结算页回来时发生，按下去的"回到班次"已经卸载，焦点落在这里，不掉到 body 上。
  */
 
-import { useEffect, useRef, type Ref } from 'react';
+import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import { useText, type UiText } from '../content';
 import { toClock, type Action, type Params, type View } from '../engine';
+import type { Door } from './door';
 import {
   cannotText,
+  doorText,
   illegalText,
   optionText,
   planLines,
@@ -58,9 +63,18 @@ import { BUTTONS, buttonAction, canPick, globalReason, waitLimit, type Preview }
 import type { PendingPrompt } from './rooms';
 import type { ScreenProps } from './shift';
 
+/** 这一步开了一扇定成败的门，和揭晓了没有。 */
+export interface DoorNews extends Door {
+  readonly told: boolean;
+}
+
 export interface ActionBarProps extends ScreenProps {
   /** 正在预览的动作和它的预览；没有为 null。 */
   readonly preview: Preview | null;
+  /** 上一步开的是定成败的门（见文件开头）；不是、不给都没有那一句。 */
+  readonly door?: DoorNews | null;
+  /** 搭在上沿的牌子，没有为 null。 */
+  readonly panel?: ReactNode;
   readonly onSelect: (action: Action) => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -68,7 +82,17 @@ export interface ActionBarProps extends ScreenProps {
   readonly onSettlement?: () => void;
 }
 
-export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm, onSettlement }: ActionBarProps) {
+export function ActionBar({
+  view,
+  params,
+  preview,
+  door = null,
+  panel = null,
+  onSelect,
+  onCancel,
+  onConfirm,
+  onSettlement,
+}: ActionBarProps) {
   const t = useText();
   const limit = waitLimit(view, params);
   const selectedType = preview?.action.type ?? null;
@@ -92,10 +116,11 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
 
   return (
     <section className="action-bar" aria-label={t.actions.label}>
+      {panel}
       <div className="ab-preview" aria-live="polite" aria-label={t.preview.label}>
         {preview === null ? (
           <>
-            <Idle notes={idleNotes(view, params, t)} />
+            <Idle notes={idleNotes(view, params, door, t)} />
             {prompt !== null && (
               <PromptPanel prompt={prompt} view={view} more={view.prompts.length - 1} textRef={promptRef} onSelect={onSelect} />
             )}
@@ -181,13 +206,15 @@ export function ActionBar({ view, params, preview, onSelect, onCancel, onConfirm
   );
 }
 
-/** 没选动作时预览位置上的字，先写 results 再写 note，为 null 的不写。 */
+/** 没选动作时预览位置上的字，先写 results，再写 door，再写 note，为 null 的不写。 */
 interface IdleNotes {
   /**
    * 上一个动作的结果，句数不定：这一步自己的那一句，这一步里的事件，做完赶上时限的贵宾房，做完最后一间，在门口看到的摘牌
    * （format.ts 的 resultLines）。没有就是空的。
    */
   readonly results: readonly ResultLine[];
+  /** 定成败的那扇门揭晓以后的一句（format.ts 的 doorText），写在结果的后面；没有为 null。 */
+  readonly door: string | null;
   /**
    * 一句说明：班次结束了写几点还完车（判负的写判负）；只剩一种动作能做时写原因（有事件要先回应也是）；平常是提示，
    * 有上一个动作的结果时不写提示。
@@ -198,15 +225,17 @@ interface IdleNotes {
 /**
  * 没选动作时预览位置上的字。班次结束了只写几点还完车（还车路上看到的摘牌也不写），判负的写判负（没有还车）；有全局的原因
  * （14:30 起只能休息、17:00 以后只能还车、有事件要先回应）时写原因，上一个动作的结果照写；都没有时，有结果就只写结果，
- * 没有就写提示。
+ * 没有就写提示。定成败的门还没揭晓时只写在敲哪间的门。
  */
-function idleNotes(view: View, params: Params, t: UiText): IdleNotes {
-  if (view.ended === 'failed') return { results: [], note: t.events.failed(toClock(view.minute)) };
-  if (view.ended !== null) return { results: [], note: t.preview.ended(toClock(view.minute)) };
+function idleNotes(view: View, params: Params, door: DoorNews | null, t: UiText): IdleNotes {
+  if (view.ended === 'failed') return { results: [], door: null, note: t.events.failed(toClock(view.minute)) };
+  if (view.ended !== null) return { results: [], door: null, note: t.preview.ended(toClock(view.minute)) };
+  if (door !== null && !door.told) return { results: [], door: null, note: t.bus.door.knocking(door.room) };
   const results = resultLines(view, params, t);
+  const told = door === null ? null : doorText(door, t);
   const reason = globalReason(view, params);
-  if (reason !== null) return { results, note: illegalText(reason, t) };
-  return { results, note: results.length === 0 ? t.preview.hint : null };
+  if (reason !== null) return { results, door: told, note: illegalText(reason, t) };
+  return { results, door: told, note: results.length === 0 ? t.preview.hint : null };
 }
 
 /**
@@ -221,6 +250,11 @@ function Idle({ notes }: { readonly notes: IdleNotes }) {
           {line.text}
         </p>
       ))}
+      {notes.door !== null && (
+        <p className="ab-result" data-result="door">
+          {notes.door}
+        </p>
+      )}
       {notes.note !== null && <p className="ab-hint">{notes.note}</p>}
     </>
   );

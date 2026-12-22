@@ -1,63 +1,68 @@
 /**
- * 结算（src/ui/settlement.ts）的性质测试，三档和 ODD_PARAMS。每个生成的世界上取四种轨迹的终态：随机合法序列做到结束
- * （playShift 不限步数）；先随机走几步，再由新手接手做到结束（policyChooser(novice, takeOverAt)）；新手从第 0 步做；
- * 全知（runShift 驱动 oracle，测试可以导入 src/policies/oracle）。
+ * 结算（src/ui/settlement.ts）和结算页（src/ui/SettlementScreen.tsx）的性质测试，三档和 ODD_PARAMS。每个生成的世界上取四种轨迹的
+ * 终态：随机合法序列做到结束（playShift 不限步数）；先随机走几步，再由新手接手做到结束（policyChooser(novice, takeOverAt)）；
+ * 新手从第 0 步做；全知逐步重搜（runShift 驱动 oracle，测试可以导入 src/policies/oracle）。
  *
- * 1. 结束以后才有结算：随机轨迹的每个状态，没结束的 settle 都抛结算自己的报错；终态不抛。
- * 2. 和 score 一致（四种终态都查）：你的成绩是 score(world, 终态)；新手的是 score(world, runShift(world, 新手).final)；
- *    lead 是两者之差。两边每一类的间数乘 params.penalties 的这一类，等于 score.penalties 的这一类（ODD_PARAMS 的每间罚时
- *    和三档都不同）；每类的房号按 world.rooms 的顺序、不重复；贵宾超时的房间都有贵宾时限，催房超时的都有催房时限，
- *    没做完的房间在那一边的终态里都没做完。forced 等于 ended 为 'hardStop'；日志和终态的日志逐条相同。
+ * 1. 结束以后才有结算：随机轨迹的每个状态，没结束的 settle 都抛结算自己的报错。
+ * 2. 和 score 一致（四种终态都查）：你的成绩是 score(world, 终态)；新手、老手的是各自 runShift 一班的终态的；全知的是它那份日志
+ *    从开工重走出来的终态的（它走哪一份、遗憾值、星级、房里多乱在 tests/ui-hindsight.property.test.ts）。四边每一类的间数乘
+ *    params.penalties 的这一类，等于 score.penalties 的这一类（ODD_PARAMS 的每间罚时和三档都不同）；每类的房号按 world.rooms 的
+ *    顺序、不重复；贵宾超时的房间都有贵宾时限，催房超时的都有催房时限，没做完的房间在那一边的终态里都没做完。forced 等于
+ *    ended 为 'hardStop'；日志和终态的日志逐条相同。
  *    收工时还挂着请勿打扰的房间（hungAtQuit）按真相直接算，不经逐间探测：没做的请勿打扰房里，整班不摘牌或者摘牌时刻晚于
  *    收工时刻（强制下班是 17:00，否则是收工还车那一步的开始）的那些，按 world.rooms 的顺序；它和没做完的房间不相交，
  *    两者合起来正好是终态里没做的房间。生成的世界里请勿打扰房在 11:00 到 14:00 之间摘牌，还有能做的房间时又不能提前
  *    收工，"收工以后才摘牌"几乎碰不到，它和收工时刻两侧的边界由 tests/ui-settlement.test.ts 的受控局面查。
- * 3. 新手的那一半不取决于你怎么玩：同一个世界上四种轨迹的结算，新手那一半的 JSON 相同。
- * 4. 画得出来（UI_RUNS，即 RUNS 的五分之一）：终态经 settlementProps 画出结算页（事后看还没算好），不抛错；默认的对手
- *    是新手，HTML 里你和新手的结、叉的个数等于两边 routeOf 的个数，没有全知的记号；结论那一句是
- *    verdictText(verdictOf(lead))。
- * 5. 自检（fc.sample 配固定种子，三档）：样本里早、晚、一样都出现了（全知给早，随机序列给晚，新手从第 0 步做给一样）；
+ * 3. 三个幽灵的那几份不取决于你怎么玩：同一个世界上四种轨迹的结算，老手、新手、全知的 JSON 各自相同。其中一种轨迹在另生成的
+ *    一份世界上结算：幽灵按 world 对象存一份，换个对象才真的重算。
+ * 4. 画得出来（UI_RUNS，即 RUNS 的五分之一）：终态经 settlementProps 画出结算页（事后看还没算好），不抛错。要赶的车取在你下班的
+ *    前后（同一分钟、差一分钟、差一班的两侧），章和那一块的类名跟着；头一句是 busText。成绩表四列的钟点和步行取自各自的成绩单。
+ *    默认的对手没有上一局时是老手，有就是上一局：图上你和对手的结、叉的个数等于两边 routeOf 的个数。
+ * 5. 刚下班不提前说：同一个世界上第一步相同的两班（随机序列；第一步照它、后面由新手接手），放的开头画出来逐字相同，不管结局、
+ *    记下的成绩、留言卡差多少；给了结论的页面各写各的钟点。
+ * 6. 自检（fc.sample 配固定种子，三档）：样本里比新手早、晚、一样都出现了（全知给早，随机序列给晚，新手从第 0 步做给一样）；
  *    罚过贵宾超时；没做完的房间里有请勿打扰房（逐间探测在随机局面上真的跑到了"按真相算"的那一条）；有还挂着的房间
- *    （第 2 条的 hungAtQuit 不总是空的）。
+ *    （第 2 条的 hungAtQuit 不总是空的）；第 5 条的两班下班时间不同的占多数。
  *
- * 全知一班约 20 毫秒，跑全知的性质用 ORACLE_RUNS 个班次。这里的世界都没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），结算都有成绩
- * （asScored、scoredSettle 收窄）；带事件的世界上（违规、判负）的性质在 tests/ui-settlement-events.property.test.tsx。
+ * 老手一班要几十毫秒，三个幽灵按 world 对象只算一次（settlement.ts），所以每个世界的四种终态一起查；要跑幽灵的性质只跑 GHOST_RUNS
+ * 个班次。这里的世界都没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），结算都有成绩（asScored、
+ * scoredSettle 收窄）；带事件的世界上（违规、判负）的性质在 tests/ui-settlement-events.property.test.tsx。
  */
 
 import fc from 'fast-check';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
-import { PARAMS, runShift, score, type Ghost, type Params, type State, type World } from '../src/engine';
+import { initial, PARAMS, runShift, score, toClock, type Ghost, type Minute, type Params, type State, type World } from '../src/engine';
 import { novice } from '../src/policies/novice';
 import { oracle } from '../src/policies/oracle';
-import { verdictText } from '../src/ui/format';
-import { routeOf } from '../src/ui/route';
+import { busResult } from '../src/ui/bus';
+import { busText } from '../src/ui/format';
+import type { Note } from '../src/ui/notes';
+import { routeOf, SIDES } from '../src/ui/route';
 import { PENALTY_KINDS, settle, verdictOf, type ScoreCard, type VerdictCode } from '../src/ui/settlement';
-import { SettlementScreen } from '../src/ui/SettlementScreen';
 import { settlementProps } from '../src/ui/shift';
-import { errorOf } from './helpers/drive';
+import { errorOf, play } from './helpers/drive';
 import { generateWithoutEvents } from './helpers/events';
 import { ODD_PARAMS } from './helpers/params';
 import { lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
-import { asScored, NOVICE_GHOST, scoredSettle } from './helpers/settlement';
+import { cardOf } from './helpers/race';
+import { asScored, NOVICE_GHOST, scoredSettle, VETERAN_GHOST } from './helpers/settlement';
+import { blockIn, blocksIn, cellOf, crossesIn, knotsIn, pageHtml, paragraphsIn, playedOutcome, wordsIn } from './helpers/settlementPage';
 
-const ORACLE_RUNS = 25;
+const GHOST_RUNS = 25;
 const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
 const SAMPLE_RUNS = 20;
 const SAMPLE_SEED = 20261128;
 const takeOverArb = fc.nat({ max: 40 });
+/** 要赶的车比你下班晚多少分钟：踩着点、差一分钟、每 20 分钟一班的两侧。 */
+const marginArb: fc.Arbitrary<Minute> = fc.constantFrom(-45, -1, 0, 1, 19, 20, 21, 60);
 const ORACLE: Ghost = { kind: 'oracle', policy: oracle };
 
 const PARAM_SETS: readonly (readonly [string, Params])[] = [
   ...TIERS.map((tier) => [tier, PARAMS[tier]] as const),
   ['ODD_PARAMS', ODD_PARAMS],
 ];
-
-/** 不做任何事的回调：服务端渲染不会调用它们。 */
-const ignore = (): void => undefined;
-const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
 /** 一种轨迹：名字和终态。 */
 type Final = readonly [string, State];
@@ -116,17 +121,17 @@ function checkCard(world: World, card: ScoreCard, final: State, label: string): 
 
 describe('结算：班次结束以后才有', () => {
   it.each(PARAM_SETS)(
-    '%s：随机轨迹的每个状态，没结束的都抛结算自己的报错；终态不抛',
+    '%s：随机轨迹的每个状态，没结束的都抛结算自己的报错',
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, (seed, picks) => {
           const world = generateWithoutEvents(seed, params);
           const { states } = playShift(world, picks);
+          expect(lastOf(states).ended).not.toBeNull();
           for (const state of states.slice(0, -1)) {
             expect(state.ended).toBeNull();
             expect(errorOf(() => settle(world, state))).toContain('结算：');
           }
-          expect(() => settle(world, lastOf(states))).not.toThrow();
         }),
         { numRuns: RUNS },
       );
@@ -135,76 +140,113 @@ describe('结算：班次结束以后才有', () => {
   );
 });
 
-describe('结算：和 score 一致，新手的那一半不取决于你怎么玩', () => {
+describe('结算：和 score 一致，三个幽灵的那几份不取决于你怎么玩', () => {
   it.each(PARAM_SETS)(
-    '%s：四种终态的成绩单和 score、runShift 对得上；新手那一半的 JSON 都相同',
+    '%s：四种终态的成绩单和 score、runShift 对得上；老手、新手、全知的 JSON 各自相同',
     (_name, params) => {
       fc.assert(
         fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
           const world = generateWithoutEvents(seed, params);
           const noviceFinal = runShift(world, NOVICE_GHOST).final;
-          const reference = score(world, noviceFinal);
-          const halves = new Set<string>();
+          const veteranFinal = runShift(world, VETERAN_GHOST).final;
+          const twin = generateWithoutEvents(seed, params);
+          const ghosts = new Set<string>();
           for (const [name, final] of fourFinals(world, picks, takeOverAt)) {
             const label = `${seed} ${name}`;
-            const result = scoredSettle(world, final);
+            const result = scoredSettle(name === '新手接手' ? twin : world, final);
             checkCard(world, result.you, final, `${label} 你`);
-            checkCard(world, result.novice, noviceFinal, `${label} 新手`);
-            expect(result.novice.score, label).toStrictEqual(reference);
-            expect(result.lead, label).toBe(reference.equivalentFinish - result.you.score.equivalentFinish);
-            halves.add(JSON.stringify(result.novice));
+            const finish = score(world, final).equivalentFinish;
+            expect(result.lead, label).toBe(score(world, noviceFinal).equivalentFinish - finish);
+            expect(result.veteranLead, label).toBe(score(world, veteranFinal).equivalentFinish - finish);
+            ghosts.add(JSON.stringify([result.veteran, result.novice, result.oracle]));
           }
-          expect(halves.size).toBe(1);
+          expect(ghosts.size, seed).toBe(1);
+          const result = scoredSettle(world, noviceFinal);
+          checkCard(world, result.novice, noviceFinal, `${seed} 新手的那一份`);
+          checkCard(world, result.veteran, veteranFinal, `${seed} 老手的那一份`);
+          const oracleFinal = play(world, initial(world), ...result.oracle.log.map((entry) => entry.action));
+          checkCard(world, result.oracle, oracleFinal, `${seed} 全知的那一份`);
         }),
-        { numRuns: ORACLE_RUNS },
+        { numRuns: GHOST_RUNS },
       );
     },
     TIMEOUT,
   );
 });
 
-function count(html: string, pattern: RegExp): number {
-  return [...html.matchAll(pattern)].length;
+/** 结算数据：和 App 一样经 settlementProps。 */
+function dataOf(world: World, state: State) {
+  const data = settlementProps({ world, state, before: null, selected: null, page: 'settlement', picking: false });
+  return { settlement: asScored(data.settlement), params: data.params };
 }
 
-describe('结算页：画得出来', () => {
+/** 图上一边的结和叉的个数。 */
+function marksOf(html: string, side: string): readonly [number, number] {
+  return [knotsIn(html).filter((knot) => knot.side === side).length, crossesIn(html).filter((cross) => cross.side === side).length];
+}
+
+/** 一份日志的轨迹里结和叉的个数。 */
+function stepsOf(card: ScoreCard, params: Params): readonly [number, number] {
+  const { steps } = routeOf(card.log, params);
+  return [steps.filter((step) => step.kind === 'knot').length, steps.filter((step) => step.kind === 'cross').length];
+}
+
+const NOTE: Note = { id: 'towels.1', deed: { kind: 'towels', floor: 12, minutes: 2 }, sent: true };
+
+describe('结算页：画得出来；刚下班不提前说结果', () => {
   it.each(PARAM_SETS)(
-    '%s：终态经 settlementProps 画出结算页；你和新手的结、叉个数等于 routeOf 的，没有全知的；结论是 verdictText(verdictOf(lead))',
+    '%s：章、头一句、成绩表和图都对得上各自的成绩单；第一步相同的两班，放的开头逐字相同',
     (_name, params) => {
       fc.assert(
-        fc.property(seedArb, picksArb, takeOverArb, (seed, picks, takeOverAt) => {
+        fc.property(seedArb, picksArb, takeOverArb, marginArb, (seed, picks, takeOverAt, margin) => {
           const world = generateWithoutEvents(seed, params, GENERAL_POOL);
-          for (const [name, final] of cheapFinals(world, picks, takeOverAt)) {
-            const data = settlementProps({ world, state: final, selected: null, page: 'settlement', picking: false });
-            const settlement = asScored(data.settlement);
-            const html = renderToStaticMarkup(
-              <SettlementScreen
-                settlement={data.settlement}
-                params={data.params}
-                hindsight={null}
-                record={null}
-                onBack={ignore}
-                onReplay={ignore}
-                onNewShift={ignore}
-                onHome={ignore}
-                onCopyLink={copyNothing}
-                onCopyChallenge={copyNothing}
-              />,
-            );
-            for (const side of ['you', 'novice'] as const) {
-              const route = routeOf(settlement[side].log, params);
-              const label = `${seed} ${name} ${side}`;
-              expect(count(html, new RegExp(`<g class="rm-knot is-${side}(?: is-unfinished)?"`, 'g')), label).toBe(
-                route.steps.filter((step) => step.kind === 'knot').length,
-              );
-              expect(count(html, new RegExp(`<g class="rm-cross is-${side}"`, 'g')), label).toBe(
-                route.steps.filter((step) => step.kind === 'cross').length,
-              );
+          const finals = cheapFinals(world, picks, takeOverAt);
+          for (const [name, final] of finals) {
+            const label = `${seed} ${name}`;
+            const { settlement } = dataOf(world, final);
+            const finish = settlement.you.score.equivalentFinish;
+            const line = finish + margin;
+            const html = pageHtml(settlement, params, { line });
+            const result = blockIn(html, 'st-result');
+            const stamp = margin >= 0 ? 'caught' : 'missed';
+            expect(result.startsWith(`<section class="st-result is-${stamp}">`), label).toBe(true);
+            expect(wordsIn(blockIn(result, 'st-finish')), label).toBe(toClock(finish));
+            expect(wordsIn(blockIn(result, 'st-stamp')), label).toBe(zhUi.bus.stamp[stamp]);
+            expect(paragraphsIn(result)[0], label).toBe(busText(busResult(settlement, line, params), zhUi));
+            for (const side of SIDES) {
+              const { score: own } = settlement[side];
+              expect(cellOf(html, 'returned', side).startsWith(toClock(own.finishMinute)), `${label} ${side}`).toBe(true);
+              expect(cellOf(html, 'equivalentFinish', side), `${label} ${side}`).toBe(toClock(own.equivalentFinish));
+              expect(cellOf(html, 'walked', side), `${label} ${side}`).toBe(zhUi.settlement.minutes(own.walkedMinutes));
             }
-            expect(count(html, /class="rm-(?:line|knot|cross|wait) is-oracle/g), `${seed} ${name} oracle`).toBe(0);
-            const heading = /<h2 tabindex="-1">[\s\S]*?<\/svg>([^<]*)<\/h2>/.exec(html);
-            expect(heading?.[1]).toBe(verdictText(verdictOf(settlement.lead), zhUi));
+            expect(marksOf(html, 'you'), label).toEqual(stepsOf(settlement.you, params));
+            expect(marksOf(html, 'veteran'), label).toEqual(stepsOf(settlement.veteran, params));
+            for (const other of finals) {
+              const last = cardOf(world, other[1]);
+              const withLast = pageHtml(settlement, params, { line, last });
+              expect(marksOf(withLast, 'last'), `${label} 上一局是${other[0]}`).toEqual(stepsOf(last, params));
+              expect(marksOf(withLast, 'veteran'), label).toEqual([0, 0]);
+            }
           }
+          // 第一步相同的两班：随机序列；第一步照它，后面由新手接手。
+          const pair = [
+            lastOf(playShift(world, picks).states),
+            lastOf(playShift(world, picks, Number.POSITIVE_INFINITY, policyChooser(novice, 1)).states),
+          ];
+          expect(pair[0]?.log[0]?.action).toEqual(pair[1]?.log[0]?.action);
+          const line = params.shift.targetFinish;
+          const pages = pair.map((final, index) => {
+            const { settlement } = dataOf(world, final);
+            // 留言卡只有第二班有。
+            const { outcome } = playedOutcome(settlement, params, { line, notes: index === 0 ? [] : [NOTE] });
+            const page = (fresh: boolean): string => pageHtml(settlement, params, { line, record: outcome, next: line + 20, fresh });
+            const told = page(false);
+            expect(wordsIn(blockIn(told, 'st-finish'))).toBe(toClock(settlement.you.score.equivalentFinish));
+            expect(blocksIn(told, 'gn')).toHaveLength(index);
+            return page(true);
+          });
+          expect(blocksIn(pages[0] ?? '', 'st-result')).toEqual([]);
+          expect(pages[0], seed).toBe(pages[1]);
         }),
         { numRuns: UI_RUNS },
       );
@@ -215,12 +257,13 @@ describe('结算页：画得出来', () => {
 
 describe('结算：自检', () => {
   it.each(TIERS)(
-    '%s：固定种子的样本里早、晚、一样都出现了，罚过贵宾超时，没做完的房间里有请勿打扰房，有还挂着的房间',
+    '%s：固定种子的样本里比新手早、晚、一样都出现了，罚过贵宾超时，没做完的房间里有请勿打扰房，有还挂着的房间，第一步相同的两班多半下班时间不同',
     (tier) => {
       const verdicts = new Set<VerdictCode>();
       let vipLate = 0;
       let unfinishedDnd = 0;
       let hung = 0;
+      let apart = 0;
       const samples = fc.sample(fc.tuple(seedArb, picksArb, takeOverArb), { numRuns: SAMPLE_RUNS, seed: SAMPLE_SEED });
       for (const [seed, picks, takeOverAt] of samples) {
         const world = generateWithoutEvents(seed, PARAMS[tier]);
@@ -234,11 +277,16 @@ describe('结算：自检', () => {
             if (card.hungAtQuit.length > 0) hung++;
           }
         }
+        const [first, second] = [Number.POSITIVE_INFINITY, 1].map((from) =>
+          score(world, lastOf(playShift(world, picks, Number.POSITIVE_INFINITY, policyChooser(novice, from)).states)).equivalentFinish,
+        );
+        if (first !== second) apart++;
       }
       expect([...verdicts].sort()).toEqual(['ahead', 'behind', 'even']);
       expect(vipLate).toBeGreaterThan(0);
       expect(unfinishedDnd).toBeGreaterThan(0);
       expect(hung).toBeGreaterThan(0);
+      expect(apart).toBeGreaterThan(SAMPLE_RUNS / 2);
     },
     TIMEOUT,
   );

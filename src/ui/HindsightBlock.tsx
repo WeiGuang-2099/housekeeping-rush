@@ -1,7 +1,7 @@
 /**
  * 结算页的"事后看"那一块（docs/DESIGN.md 的"事后看"）：拿全知那时的打算比，你这一班亏得最多的几步；白跑（敲门被拒、
- * 听到淋浴声）单列；最后一句是这一班房里比按线索估的乱多少。结算页（SettlementScreen.tsx）把它放在成绩表和表下说明的
- * 后面、你的记录和按钮的前面。判负的班次没有成绩，也就没有这一块（SettlementScreen.tsx 开头第 5 条）。
+ * 听到淋浴声）单列；最后一句是这一班房里比按线索估的乱多少。结算页（SettlementScreen.tsx）把它放在下半左边那一栏，
+ * 和上一局比的下面。判负的班次没有成绩，也就没有这一块（SettlementScreen.tsx 开头第 7 条）。
  *
  * 1. 属性：事后看（settlement.ts 的 Hindsight，App 画完结算页以后才算好，之前是 null）、房里多乱（Settlement 的 mess，
  *    结算一开始就有）和 params。拿不到 World、State 和种子。不带状态。

@@ -9,12 +9,14 @@
  * 2. 引擎一律从对外入口导入：src/ui、src/content、src/App.tsx 和 src/main.tsx 导入的模块，按路径解析后落在 src/engine 下的，
  *    只能是 src/engine 本身（或者写全的 src/engine/index），'../engine/rules' 这类写法都会被拦下。看不出模块名的动态导入也算违规。
  * 3. 班次进行中界面只读 View：src/ui 下除了例外名单（HOLDS_WORLD）以外的文件，导入子句里不出现拿得到 World、State 的名字
- *    （World、State、observe、generate、apply 这些，reducer 的 ShiftModel、startShift、读种子的 shiftLink 和本机成绩的
- *    recordKey 等，以及结算的 settle、settlementProps），也不整体导入、不动态导入、不用 require（整体导入以后用
- *    engine.World，按名字就查不到了）。
+ *    （World、State、observe、generate、apply 这些，reducer 的 ShiftModel、startShift、boardProps、开工那一刻的 openingView、
+ *    读种子的 shiftLink 和本机成绩的 recordKey 等，以及结算的 settle、settlementProps、上一局的 lastRun），也不整体导入、
+ *    不动态导入、不用 require（整体导入以后用 engine.World，按名字就查不到了）。名单漏了谁也查：例外的两个文件导出的函数，
+ *    签名里写着 World、State 或 ShiftModel 的，都要在名单上。
  *    例外名单是 reducer（src/ui/shift.ts，持有 World 和 State）和结算的数据（src/ui/settlement.ts，班次结束以后拿 World 和
- *    State 算两边的成绩单），按相对路径比，src/ui 的子目录里以后有同名的文件也照样查；结算页和轨迹图的组件只拿结算数据和
- *    params，不在例外里。回放（阶段 2）读 World，到那一项再加。
+ *    State 算成绩单），按相对路径比，src/ui 的子目录里以后有同名的文件也照样查；结算页、轨迹图和下班那一刻的回放只拿
+ *    结算数据和 params，不在例外里。班次进行中那一条的余量和把握（slack.ts、bus.ts）、定成败的门（door.ts）也只拿 View 和
+ *    params，都不在例外里。
  * 4. 语言包不依赖界面，只有 context.ts 依赖 React：src/content 的文件只从引擎的对外入口和 src/content 自己的文件导入；
  *    只有 context.ts 可以另外导入 react；除了入口 index.ts，src/content 的文件既不导入 context.ts，也不导入 src/content 的入口
  *    （'..'、'.'、'./index' 这类解析到 src/content 或 src/content/index 的写法），这样数据文件不会间接把 React 拉进来。
@@ -24,31 +26,38 @@
  *    分隔线会误报。描述正文的写作规矩在 tests/content-descriptions.test.ts 里逐条查。
  * 7. 浏览器的全局对象和系统时间只在胶水文件里：src/ui 下的文件和 src/App.tsx 去掉注释以后，按整个单词查 BROWSER_GLOBALS
  *    列的名字：window、document、location、history、navigator、localStorage、sessionStorage、crypto、globalThis、
- *    Math.random，不经 window 直接调的 addEventListener、removeEventListener，self、onpopstate、onhashchange，以及读系统时间的
- *    Date 和 performance（前后都不是字母、数字、下划线和 $；Math.random 的点两边可以有空白）。只查这些名字，别的全局对象
+ *    Math.random，不经 window 直接调的 addEventListener、removeEventListener，self、onpopstate、onhashchange，读系统时间的
+ *    Date 和 performance，以及一帧一帧画的 requestAnimationFrame、cancelAnimationFrame 和出声音的 AudioContext（前后都不是
+ *    字母、数字、下划线和 $；Math.random 的点两边可以有空白）。只查这些名字，别的全局对象
  *    （例如 fetch）不在里面。不给"前面是点"的属性访问开例外：例外名单以外的文件本来就不该有这些名字。去注释时跳过字符串
  *    （tests/helpers/source.ts 的 stripComments），字符串里的 // 不会把同一行后面的代码当成注释吞掉；正则字面量不认，限制写在
- *    那个函数的说明里。例外名单 BROWSER_GLUE 按文件列出各自能用的名字，正好是它用到的那几个，不多不少：address.ts（网址、
+ *    那个函数的说明里。类名也不算：className="…" 引号里的字先去掉（公交车图标的 bus-window 是车窗，不是浏览器的 window），
+ *    写成 className={…} 的照查。例外名单 BROWSER_GLUE 按文件列出各自能用的名字，正好是它用到的那几个，不多不少：address.ts（网址、
  *    剪贴板、前进后退和随机种子，BrowserHost 的属性名也算）、storage.ts（本机存储）、LanguageProvider.tsx（<html lang>）。
  *    后两个是"语言包结构"那一项的，逻辑已经在纯函数里，只剩这一两处，所以列进例外，只许用它们现在用的名字，不整个文件放开。
  *    键盘的快捷键那一项加了 keyboard.ts（在 document 上听 keydown，KeyHost 的方法名也算；规则在纯函数 shortcuts.ts 里）：
  *    挂监听器的只有 address.ts 和它。结算加全知和事后看那一项（关口以后的第 2 批）加了 later.ts（afterPaint 等这一帧画完
- *    再跑事后看，默认的 host 是 window；requestAnimationFrame、setTimeout 这些方法名不在 BROWSER_GLOBALS 里，只查到 window）。
+ *    再跑事后看，默认的 host 是 window，host 的方法名 requestAnimationFrame、cancelAnimationFrame 也算；setTimeout 不查）。
  *    动效那一项（关口以后的第 4 批）加了 animate.ts（问系统设没设减少动态效果，动的时候在 document 上听 pointerdown、
  *    keydown，一来就跳到结束；matchMedia、animate 这些方法名不在 BROWSER_GLOBALS 里）：挂监听器的现在是 address.ts、
- *    animate.ts 和 keyboard.ts。
+ *    animate.ts 和 keyboard.ts。赶车那一项（阶段 2）加了 ticker.ts（定成败的门和下班那一刻的回放照时间一帧一帧地画，时刻是
+ *    requestAnimationFrame 给的，不读系统时间）和 sound.ts（AudioContext），默认的 host 都是 window；这几个名字从那一项起也查，
+ *    别的文件不经它们直接要帧、直接出声，查得出来。
  *    src/main.tsx 是启动文件，不查。随机数只在 address.ts 的 newSeed 里用 crypto，界面别处既不用 crypto 也不用 Math.random，
  *    谁都不读系统时间（硬约束 1 的界面这一侧，src/ui/link.ts 开头写的"不读系统时间"靠这一条）；渲染测试在 Node 里画得出
  *    App，只能说明没碰 Node 没有的 window、document 这几个，navigator 和 crypto 靠这一条。
  * 8. 只有入口能导入 address.ts：openAddress、watchAddress、copyLink 和 copyChallenge 默认读 window，拿得到这一班的种子，
  *    所以 src/ui、src/content 下的文件都不导入它，只有 src/App.tsx 和 src/main.tsx 能导入。结算页的再玩这一局、换一局、
  *    复制链接和复制挑战也是 App 传进来的回调，结算页自己不导入它。
- * 9. 策略只经结算的数据模块进界面：从 src/ui、src/content、src/App.tsx 和 src/main.tsx 的每个文件出发，沿 src 里的相对导入
+ * 9. 策略只经两个文件进界面：从 src/ui、src/content、src/App.tsx 和 src/main.tsx 的每个文件出发，沿 src 里的相对导入
  *    传递地走（经过引擎、模拟器这些别的目录也算），每一条从 src/policies 以外指进 src/policies 的导入（看不出模块名的动态导入
- *    也记下），合起来正好是 src/ui/settlement.ts 的两条，'../policies/novice' 和 '../policies/oracle'：界面里只有它导入策略，
- *    导入新手和全知，都在班次结束以后跑（settlement.ts 开头；全知是关口以后的第 2 批加的，2026-12-14）。传递地走，是因为
- *    间接的也算：界面导入 src/sim/run.ts 的 runGhost，就经它把新手和全知都拉进来了。只按模块路径查，不查导入子句。
- *    老手到阶段 2 进结算时再改这一条。
+ *    也记下），合起来正好是四条：
+ *    - src/ui/settlement.ts 导入三个幽灵，'../policies/novice'、'../policies/oracle' 和 '../policies/veteran'，都在班次结束
+ *      以后跑（settlement.ts 开头；全知是关口以后的第 2 批加的，2026-12-14；老手是阶段 2 加的，2026-12-22）；
+ *    - src/ui/bus.ts 导入 '../policies/odds'：今天要赶哪班车、赶上它有几成。班次进行中也用，所以它只收 View 和 params：
+ *      导出的函数签名里没有 World 和 State，它自己导入什么由 tests/engine-purity.test.ts 查。
+ *    别的文件要用把握，经 bus.ts。传递地走，是因为间接的也算：界面导入 src/sim/run.ts 的 runGhost，就经它把几个幽灵都拉
+ *    进来了。只按模块路径查，不查导入子句。
  * 10. 界面不依赖批量模拟器：src/ui、src/content、src/App.tsx 和 src/main.tsx 都不导入 src/sim（settlement.ts 开头写的
  *    "不从 src/sim 导入"靠这一条）。引擎和策略本来就不导入 src/sim（tests/engine-purity.test.ts），所以只查直接的导入。
  *
@@ -173,17 +182,25 @@ const WORLD_NAMES: readonly string[] = [
   'openHome',
   'shiftReducer',
   'screenProps',
+  // 主界面上不随预览变的那几样，也是从 World 和 State 取的：App 记着它，主界面只拿结果，类型 BoardData 不算。
+  'boardProps',
+  // 开工那一刻的 View（定今天要赶的车），从 World 取：只给 App。
+  'openingView',
   // 首页拿的 params 和能不能选难度也是从 model 取的：只给 App。
   'homeProps',
   // 读 world.seed：只给 App，主界面和结算页拿不到种子。
   'shiftLink',
-  // 结算：拿 World 和 State 算两边的成绩单（班次结束以后）。只读 View 的文件拿不到，App 照样从 ./ui/shift 导入 settlementProps。
+  // 结算：拿 World 和 State 算成绩单（班次结束以后）。只读 View 的文件拿不到，App 照样从 ./ui/shift 导入 settlementProps。
   // 按整个单词、分大小写比，Settlement、SettlementData、settlementProps 这些名字不会被当成 settle。
   'settle',
   'settlementProps',
   // 事后看：拿 World 和 State 沿你的日志搜计划（关口以后的第 2 批）。App 从 ./ui/shift 导入 hindsightProps；类型 Hindsight 不算。
   'hindsight',
   'hindsightProps',
+  'hindsightSegments',
+  // 上一局的你：拿 World 照存着的走法重走一遍。App 从 ./ui/shift 导入 lastRun，lastRunOf 是 settlement.ts 里收 World 的那个。
+  'lastRun',
+  'lastRunOf',
   // 本机成绩的键：读 world.seed，按种子重新生成一份不带描述的世界算版本标记（关口以后的第 3 批）。只给 App；
   // records.ts 的 recordPlay、readHome 只收算好的键，类型 RecordKey 不算。
   'recordKey',
@@ -199,6 +216,16 @@ function worldAccessIn(source: string): string[] {
   if (clauses.some((clause) => clause.includes('*')) || /\brequire\b/.test(code)) found.push(WHOLE_MODULE);
   if (DYNAMIC_PATTERN.test(code)) found.push(DYNAMIC_LOAD);
   return found;
+}
+
+/** 拿得到 World 的三个类型：签名里写着其中一个的函数，要么收真实世界，要么交出去。 */
+const WORLD_TYPES = /\b(?:World|State|ShiftModel)\b/;
+
+/** 源码里导出的函数中，签名（从名字到函数体的左花括号，含返回值）里写着 World、State 或 ShiftModel 的，按出现的顺序。 */
+function worldTakersIn(source: string): string[] {
+  // 函数体的左花括号在行末；写在参数和返回值类型里的花括号后面还有字。
+  const signatures = stripComments(source).matchAll(/\bexport\s+function\s+(\w+)([^]*?)\{[^\S\n]*\n/g);
+  return [...signatures].flatMap(([, name = '', signature = '']) => (WORLD_TYPES.test(signature) ? [name] : []));
 }
 
 /**
@@ -254,6 +281,9 @@ const BROWSER_GLOBALS: readonly string[] = [
   'onhashchange',
   'Date',
   'performance',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'AudioContext',
 ];
 
 /** 名字的正则片段：Math.random 的点两边可以有空白和换行，别的名字原样。 */
@@ -261,9 +291,12 @@ function globalPattern(name: string): string {
   return name === 'Math.random' ? String.raw`Math\s*\.\s*random` : name;
 }
 
-/** 去掉注释以后，源码里按整个单词出现的浏览器全局对象（第 7 条），按 BROWSER_GLOBALS 的顺序。 */
+/** className="…"：引号里是样式表的类名，不是代码。 */
+const CLASS_NAME = /\bclassName="[^"]*"/g;
+
+/** 去掉注释和类名以后，源码里按整个单词出现的浏览器全局对象（第 7 条），按 BROWSER_GLOBALS 的顺序。 */
 function browserGlobalsIn(source: string): string[] {
-  const code = stripComments(source);
+  const code = stripComments(source).replace(CLASS_NAME, 'className=""');
   return BROWSER_GLOBALS.filter((name) => new RegExp(String.raw`(?<![\w$])${globalPattern(name)}(?![\w$])`).test(code));
 }
 
@@ -280,10 +313,13 @@ const BROWSER_GLUE: Readonly<Record<string, readonly string[]>> = {
   // 键盘的快捷键那一项加的：在 document 上听 keydown，读焦点所在的元素（keyboard.ts 的 watchKeys，默认是 document）。
   'keyboard.ts': ['document', 'addEventListener', 'removeEventListener'],
   // 结算加全知和事后看那一项加的：等这一帧画完再算事后看（later.ts 的 afterPaint，默认是 window）。
-  'later.ts': ['window'],
+  'later.ts': ['window', 'requestAnimationFrame', 'cancelAnimationFrame'],
   // 动效那一项（关口以后的第 4 批）加的：问系统设没设减少动态效果，动的时候在 document 上听 pointerdown、keydown，一来就
   // 跳到结束（animate.ts 的 playMotion，默认是 window；MotionHost 的属性名 document 和两个方法名也算）。
   'animate.ts': ['window', 'document', 'addEventListener', 'removeEventListener'],
+  // 赶车那一项（阶段 2）加的：照时间一帧一帧地画（ticker.ts 的 startTicker）、出声音（sound.ts 的 createSpeaker），默认都是 window。
+  'ticker.ts': ['window', 'requestAnimationFrame', 'cancelAnimationFrame'],
+  'sound.ts': ['window', 'AudioContext'],
 };
 
 /** path 能用的浏览器全局对象：例外名单里的照名单，别的文件一个都不能用。 */
@@ -307,6 +343,8 @@ function addressImportsIn(path: string, source: string): string[] {
 
 /** 策略的目录，写法同 resolveFrom（第 9 条）。 */
 const POLICIES_DIR = '../src/policies';
+/** 班次进行中也能用的那一个：只收 View 和 params（第 9 条）。 */
+const ODDS_FILE = '../src/policies/odds.ts';
 
 /** resolveFrom 解析出来的模块是不是落在 src/policies 下（第 9 条）。 */
 function isPolicyModule(resolved: string): boolean {
@@ -406,6 +444,16 @@ describe('读到了源码', () => {
         'keyboard.ts',
         'later.ts',
         'HindsightBlock.tsx',
+        'bus.ts',
+        'slack.ts',
+        'BusBar.tsx',
+        'door.ts',
+        'DoorReveal.tsx',
+        'ticker.ts',
+        'sound.ts',
+        'SoundProvider.tsx',
+        'replay.ts',
+        'RaceStage.tsx',
       ]),
     );
     expect(Object.keys(CONTENT_SOURCES)).toEqual(
@@ -415,9 +463,11 @@ describe('读到了源码', () => {
         '../src/content/languages.ts',
         '../src/content/context.ts',
         '../src/content/descriptions.ts',
+        '../src/content/notes.ts',
         '../src/content/zh/index.ts',
         '../src/content/zh/ui.ts',
         '../src/content/zh/descriptions.ts',
+        '../src/content/zh/notes.ts',
       ]),
     );
     expect(Object.keys(ROOT_SOURCES).map(fileName)).toEqual(['App.tsx', 'main.tsx']);
@@ -436,9 +486,10 @@ describe('界面文字放语言包', () => {
     expect(contentTextOutsideZh(path, source)).toEqual([]);
   });
 
-  it('语言包里确实有中文：中文的文案表在 src/content/zh/ui.ts，描述的正文在 src/content/zh/descriptions.ts', () => {
-    expect(uiTextIn(CONTENT_SOURCES['../src/content/zh/ui.ts'] ?? '').length).toBeGreaterThan(0);
-    expect(uiTextIn(CONTENT_SOURCES['../src/content/zh/descriptions.ts'] ?? '').length).toBeGreaterThan(0);
+  it('语言包里确实有中文：中文的文案表在 src/content/zh/ui.ts，描述和留言卡的正文在 descriptions.ts、notes.ts', () => {
+    for (const file of ['ui.ts', 'descriptions.ts', 'notes.ts']) {
+      expect(uiTextIn(CONTENT_SOURCES[`${ZH_DIR}${file}`] ?? '').length, file).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -454,7 +505,7 @@ describe('引擎一律从对外入口导入', () => {
 describe('班次进行中界面只读 View', () => {
   const viewOnly = Object.entries(UI_SOURCES).filter(([path]) => !HOLDS_WORLD.includes(path));
 
-  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，结算页、事后看那一块、轨迹图和它们的模型，本机成绩，动效的时间表和胶水；结算的数据不在里面', () => {
+  it('除了例外名单以外的文件都在查：至少有四个部件、主界面、动作栏、预览，赶车那一条和定成败的门，结算页、事后看那一块、轨迹图、回放和它们的模型，本机成绩，动效的时间表和胶水；结算的数据不在里面', () => {
     const names = viewOnly.map(([path]) => fileName(path));
     expect(names).toEqual(
       expect.arrayContaining([
@@ -473,6 +524,16 @@ describe('班次进行中界面只读 View', () => {
         'records.ts',
         'motion.ts',
         'animate.ts',
+        'bus.ts',
+        'slack.ts',
+        'BusBar.tsx',
+        'door.ts',
+        'DoorReveal.tsx',
+        'replay.ts',
+        'RaceMap.tsx',
+        'RaceStage.tsx',
+        'compare.ts',
+        'notes.ts',
       ]),
     );
     expect(names).not.toContain('settlement.ts');
@@ -490,6 +551,13 @@ describe('班次进行中界面只读 View', () => {
     const source = UI_SOURCES[path];
     if (source === undefined) throw new Error(`例外名单里的 ${path} 没读到`);
     expect(worldAccessIn(source)).toEqual(expect.arrayContaining([...names]));
+  });
+
+  it('名单没有漏：例外的两个文件导出的函数里，签名写着 World、State 或 ShiftModel 的都在名单上', () => {
+    const takers = HOLDS_WORLD.flatMap((path) => worldTakersIn(UI_SOURCES[path] ?? ''));
+    // 先确认找得到：收 ShiftModel 的、收 World 的、只交出 ShiftModel 的（startShift）都有。
+    expect(takers).toEqual(expect.arrayContaining(['startShift', 'boardProps', 'openingView', 'lastRun', 'lastRunOf', 'settle']));
+    expect(takers.filter((name) => !WORLD_NAMES.includes(name))).toEqual([]);
   });
 
   it('例外名单正好是这两个文件，按相对路径：src/ui 子目录里同名的文件不算例外', () => {
@@ -557,12 +625,14 @@ describe('浏览器的全局对象和系统时间只在胶水文件里', () => {
     expect(BROWSER_GLUE['address.ts']).toEqual(expect.arrayContaining(['window', 'crypto']));
   });
 
-  it('只有 address.ts 用 crypto；挂监听器的只有 address.ts、animate.ts 和 keyboard.ts；谁都不用 Math.random，也不读系统时间', () => {
+  it('只有 address.ts 用 crypto；挂监听器的只有 address.ts、animate.ts 和 keyboard.ts；要帧的只有 later.ts 和 ticker.ts，出声的只有 sound.ts；谁都不用 Math.random，也不读系统时间', () => {
     const users = (name: string): string[] =>
       checked.filter(([, source]) => browserGlobalsIn(source).includes(name)).map(([path]) => fileName(path));
     expect(users('crypto')).toEqual(['address.ts']);
     expect(users('addEventListener')).toEqual(['address.ts', 'animate.ts', 'keyboard.ts']);
     expect(users('removeEventListener')).toEqual(['address.ts', 'animate.ts', 'keyboard.ts']);
+    expect(users('requestAnimationFrame')).toEqual(['later.ts', 'ticker.ts']);
+    expect(users('AudioContext')).toEqual(['sound.ts']);
     for (const name of ['Math.random', 'Date', 'performance', 'self', 'onpopstate', 'onhashchange']) expect(users(name), name).toEqual([]);
   });
 });
@@ -584,25 +654,34 @@ describe('只有入口能导入 address.ts', () => {
   });
 });
 
-describe('策略只经结算的数据模块进界面', () => {
+describe('策略只经两个文件进界面：结算的数据，和赶车的把握', () => {
   const entries = Object.keys({ ...UI_SOURCES, ...CONTENT_SOURCES, ...ROOT_SOURCES });
+  /** 界面里许可的四条：把握班次进行中也用，三个幽灵只在班次结束以后跑。 */
+  const allowed: readonly PolicyEdge[] = [
+    ['../src/ui/bus.ts', '../src/policies/odds'],
+    ['../src/ui/settlement.ts', '../src/policies/novice'],
+    ['../src/ui/settlement.ts', '../src/policies/oracle'],
+    ['../src/ui/settlement.ts', '../src/policies/veteran'],
+  ];
 
-  it('从界面、语言包和入口出发沿导入传递地走，指进 src/policies 的导入正好是 settlement.ts 的两条：新手和全知', () => {
-    expect(policyEdges(entries, SRC_SOURCES).edges).toEqual([
-      ['../src/ui/settlement.ts', '../src/policies/novice'],
-      ['../src/ui/settlement.ts', '../src/policies/oracle'],
-    ]);
+  it('从界面、语言包和入口出发沿导入传递地走，指进 src/policies 的导入正好是四条：bus.ts 的把握，settlement.ts 的新手、全知和老手', () => {
+    expect(policyEdges(entries, SRC_SOURCES).edges).toEqual(allowed);
+  });
+
+  it('把握只收 View 和 params：odds.ts 导出的函数，签名里没有 World 和 State，也不导入它们', () => {
+    const source = SRC_SOURCES[ODDS_FILE];
+    if (source === undefined) throw new Error(`${ODDS_FILE} 没读到`);
+    expect(importClauses(source).join()).toContain('type View');
+    expect(worldTakersIn(source)).toEqual([]);
+    expect(worldAccessIn(source)).toEqual([]);
   });
 
   it('确实传递地走了：从 App.tsx 和 main.tsx 走到了结算的数据和引擎的文件；src 下的全部源码都读到了', () => {
     const fromRoot = policyEdges(['../src/App.tsx'], SRC_SOURCES);
     expect([...fromRoot.reached]).toEqual(
-      expect.arrayContaining(['../src/ui/shift.ts', '../src/ui/settlement.ts', '../src/engine/index.ts', '../src/engine/drive.ts']),
+      expect.arrayContaining(['../src/ui/shift.ts', '../src/ui/settlement.ts', '../src/ui/bus.ts', '../src/engine/index.ts', '../src/engine/drive.ts']),
     );
-    expect(fromRoot.edges).toEqual([
-      ['../src/ui/settlement.ts', '../src/policies/novice'],
-      ['../src/ui/settlement.ts', '../src/policies/oracle'],
-    ]);
+    expect(fromRoot.edges).toEqual(allowed);
     expect(policyEdges(['../src/main.tsx'], SRC_SOURCES).reached).toContain('../src/ui/settlement.ts');
     expect(Object.keys(SRC_SOURCES)).toEqual(
       expect.arrayContaining(['../src/sim/run.ts', '../src/policies/novice.ts', '../src/policies/oracle.ts', '../src/engine/score.ts']),
@@ -673,6 +752,14 @@ describe('检测函数自检', () => {
     expect(browserGlobalsIn('const a = updateDate + selfie + myself + DateLike + performanceMode + addEventListeners;')).toEqual([]);
   });
 
+  it('类名里的词不算；类名写成表达式的、同一个标签上别的属性照查', () => {
+    expect(browserGlobalsIn('const icon = <path className="bus-window" d="M3 5h3" />;')).toEqual([]);
+    expect(browserGlobalsIn('const page = <p className="document history">{text}</p>;')).toEqual([]);
+    expect(browserGlobalsIn('const box = <p className={window.name} />;')).toEqual(['window']);
+    expect(browserGlobalsIn('const link = <a className="link" href={window.location.href} />;')).toEqual(['window', 'location']);
+    expect(browserGlobalsIn("const label = 'window';")).toEqual(['window']);
+  });
+
   it('去注释认得字符串：字符串里的 // 和 /* 不算注释，同一行后面的名字照样查得到；注释里的引号随注释去掉', () => {
     expect(browserGlobalsIn("const base = 'https://example.test/'; const href = window.location.href;")).toEqual([
       'window',
@@ -732,9 +819,12 @@ describe('检测函数自检', () => {
     expect(engineBypasses('../src/App.tsx', "import { PARAMS } from './engine/params';")).toEqual(['./engine/params']);
   });
 
-  it('策略的导入：settlement.ts 导入新手、导入全知，App 从 ./policies 导入，动态导入都会被抓到；语言包和引擎不算', () => {
+  it('策略的导入：settlement.ts 导入三个幽灵，bus.ts 导入把握，别的文件导入采样，App 从 ./policies 导入，动态导入都会被抓到；语言包和引擎不算', () => {
     expect(policyImports('../src/ui/settlement.ts', "import { novice } from '../policies/novice';")).toEqual(['../src/policies/novice']);
     expect(policyImports('../src/ui/settlement.ts', "import { oracle } from '../policies/oracle';")).toEqual(['../src/policies/oracle']);
+    expect(policyImports('../src/ui/settlement.ts', "import { veteran } from '../policies/veteran';")).toEqual(['../src/policies/veteran']);
+    expect(policyImports('../src/ui/bus.ts', "import { busLine, chanceBy } from '../policies/odds';")).toEqual(['../src/policies/odds']);
+    expect(policyImports('../src/ui/BusBar.tsx', "import { sampleWorld } from '../policies/sampling';")).toEqual(['../src/policies/sampling']);
     expect(policyImports('../src/App.tsx', "import { novice } from './policies/novice';")).toEqual(['../src/policies/novice']);
     expect(policyImports('../src/ui/RouteMap.tsx', "import type { Policy } from '../policies';")).toEqual(['../src/policies']);
     expect(policyImports('../src/ui/RouteMap.tsx', 'const policy = await import(name);')).toEqual([DYNAMIC_IMPORT]);
@@ -782,6 +872,42 @@ describe('检测函数自检', () => {
     expect(worldAccessIn("import { type Settlement, verdictOf } from './settlement';")).toEqual([]);
     expect(worldAccessIn("import type { SettlementData } from './shift';")).toEqual([]);
     expect(worldAccessIn("import { penaltyRows, type ScoreCard } from './settlement';")).toEqual([]);
+  });
+
+  it('只读 View 的检查：开工的 View、主界面的数据和上一局都会被抓到；它们的结果的类型、名字更长的不算', () => {
+    expect(worldAccessIn("import { boardProps, openingView, type BoardData } from './shift';")).toEqual(['boardProps', 'openingView']);
+    expect(worldAccessIn("import { lastRun } from './shift';")).toEqual(['lastRun']);
+    expect(worldAccessIn("import { hindsightSegments, lastRunOf } from './settlement';")).toEqual(['hindsightSegments', 'lastRunOf']);
+    expect(worldAccessIn("import type { BoardData, ScreenData } from './shift';\nimport { compareRuns, lastRunParts } from './compare';")).toEqual([]);
+  });
+
+  it('签名里写着 World、State 或 ShiftModel 的导出函数：收的、交出来的、隔了几行写的都找得到；注释里的、函数体里的、没导出的不算', () => {
+    const source = [
+      'export function open(seed: string): ShiftModel {',
+      '  return fresh(seed);',
+      '}',
+      "export function board({ world }: Pick<ShiftModel, 'world'>): { readonly view: View } {",
+      '  return { view: observe(world, initial(world)) };',
+      '}',
+      'export function run(',
+      '  world: World,',
+      '  sizes: { readonly a: number; readonly b: number },',
+      '): Card | null {',
+      '  return null;',
+      '}',
+      '/** 从 World 算出来的。 */',
+      'export function plain(view: View): number {',
+      '  const state: State = back(view);',
+      '  return state.now;',
+      '}',
+      'function hidden(state: State): number {',
+      '  return state.now;',
+      '}',
+      'export function last(state: State): number {',
+      '  return state.now;',
+      '}',
+    ].join('\n');
+    expect(worldTakersIn(source)).toEqual(['open', 'board', 'run', 'last']);
   });
 
   it('只读 View 的检查：本机成绩的 recordKey 会被抓到；records.ts 的函数和类型 RecordKey 不算', () => {

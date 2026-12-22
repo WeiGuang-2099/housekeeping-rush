@@ -11,11 +11,13 @@
  * 5. 值怎么算：倒着取最小（先亏后赚，前面那一段只算净亏的分钟数）；和全知的成绩取大（你比全知早时每段都是 0；先赚后亏，
  *    只算比全知晚的分钟数）。
  * 6. 挑出来的几段：亏得多的优先，一样多时早的优先，至多 HINDSIGHT_MOMENTS 段，结果按时刻排。
- * 7. 接着用上一段的计划（钉住）：全知逐步重搜照做的一班里，它在某一步从头搜出的计划和开工那份不一样。从头搜的更晚时，
+ * 7. 开工那一段用的计划是结算页全知照做的那一份：老手的走法更早时就是老手的走法（钉住：在固定的种子里找一班），照老手做每段都
+ *    不亏，照全知自己搜的计划做，亏的加起来正好是比老手晚的分钟数。
+ * 8. 接着用上一段的计划（钉住）：全知逐步重搜照做的一班里，它在某一步从头搜出的计划和开工那份不一样。从头搜的更晚时，
  *    事后看接着用开工那份（advice 是那份计划接下来的打算），从头搜的一样早或者更早时用从头搜的。局面在一批固定的种子里找，
  *    找不到就失败：说明全知或者生成器变了，要换一批种子。
- * 8. 报错：班次还没结束（先查结束，不搜计划）；state 不是从这个 world 的开工照日志走出来的；score 的报错原样抛出。
- * 9. sameAction 的各种类型；hindsightProps；纯函数。
+ * 9. 报错：班次还没结束（先查结束，不搜计划）；state 不是从这个 world 的开工照日志走出来的；score 的报错原样抛出。
+ * 10. sameAction 的各种类型；hindsightProps；纯函数。
  *
  * 局面在 tests/helpers/settlement.ts。全知的计划和成绩从 oraclePlan 算，不写死；你的数照局面的说明写。
  */
@@ -65,6 +67,7 @@ import {
   refusedThenWaitGame,
   scoredSettle,
   statesAlong,
+  veteranFirstGame,
 } from './helpers/settlement';
 import { controlledWorld, departure, stayover } from './helpers/world';
 
@@ -133,7 +136,7 @@ function totalLoss(segments: readonly Segment[]): Minute {
 
 /** 一个结束的班次交给 hindsightProps 的 model：结算页上的样子。 */
 function modelOf(world: World, state: State): ShiftModel {
-  return { world, state, selected: null, page: 'settlement', picking: false };
+  return { world, state, before: null, selected: null, page: 'settlement', picking: false };
 }
 
 describe('切段', () => {
@@ -412,6 +415,27 @@ describe('挑出来的几段', () => {
   });
 });
 
+describe('老手的走法比全知自己搜的计划早（钉住：在固定的种子里找）', () => {
+  it('照老手做完：每段亏 0，遗憾值是 0；开工那一段全知的打算就是老手的第一步，不是自己搜的那份计划的', () => {
+    const { world, state } = veteranFirstGame();
+    const segments = hindsightSegments(world, state);
+    expect(lossesOf(segments).every((loss) => loss === 0)).toBe(true);
+    expect(scoredSettle(world, state).regret).toBe(0);
+    const actions = state.log.map(({ action }) => action);
+    expect(at(segments, 0).advice).toStrictEqual(adviceAlong(actions, 0));
+    expect(at(segments, 0).advice).not.toStrictEqual(adviceAlong(oraclePlan(world, initial(world)).actions, 0));
+  });
+
+  it('照全知自己搜的计划做完：亏的加起来是比老手晚的分钟数，不是 0', () => {
+    const { world, state: veteran } = veteranFirstGame();
+    const { state } = followPlanGame(world);
+    const late = score(world, state).equivalentFinish - score(world, veteran).equivalentFinish;
+    expect(late).toBeGreaterThan(0);
+    expect(totalLoss(hindsightSegments(world, state))).toBe(late);
+    expect(scoredSettle(world, state).regret).toBe(late);
+  });
+});
+
 /** 全知逐步重搜照做的一班，和它开工那份计划第一次分开的地方（第 segment 段的开头，日志的第 index 条）。 */
 interface Divergence {
   readonly world: World;
@@ -429,7 +453,7 @@ interface Divergence {
 const DIVERGENCE_SEEDS = 60;
 
 /**
- * 在固定的种子里找第一局满足 pick 的分开（文件开头第 7 条）：分开的那一步不是等待；分开以前，每段开头从头搜的计划都正好是
+ * 在固定的种子里找第一局满足 pick 的分开（文件开头第 8 条）：老手不比开工那份计划早（事后看从那一份算起）；分开的那一步不是等待；分开以前，每段开头从头搜的计划都正好是
  * 开工那份计划剩下的部分（那时用的是哪份计划没有歧义）；分开那一刻从头搜的计划和开工那份剩下的部分给的打算不一样
  * （用哪一份看得出来）。
  */
@@ -459,6 +483,7 @@ function findDivergence(pick: (fresh: Minute, start: Minute) => boolean): Diverg
     const freshAdvice = adviceAlong(fresh.actions, state.minute);
     const restAdvice = adviceAlong(start.actions.slice(index), state.minute);
     if (actionKey(freshAdvice.action) === actionKey(restAdvice.action) && freshAdvice.at === restAdvice.at) continue;
+    if (scoredSettle(world, final).veteran.score.equivalentFinish < start.equivalentFinish) continue;
     return { world, final, start, segment, index, state, fresh };
   }
   throw new Error(`hindsight-0 到 hindsight-${DIVERGENCE_SEEDS - 1} 里找不到这样的一班：全知或者生成器变了，要换一批种子`);

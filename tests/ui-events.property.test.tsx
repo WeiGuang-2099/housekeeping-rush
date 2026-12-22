@@ -1,8 +1,12 @@
 /**
  * 事件的界面在主界面上的性质测试（2026-12-19 事件的界面，第 1 到 4 条），单元测试在 tests/ui-events.test.tsx。
- * 带事件的世界由 tests/helpers/events.ts 的 eventWorld 造（照真实的概率掷，或者撒得密），带通用内容包（GENERAL_POOL，
- * 每间房都有描述），三档和 ODD_PARAMS 都跑。挑法一半是随机合法序列（tests/helpers/play.ts 的 choose：回应时两个选项各
- * 一半，会挑到违规和判负的），一半是随机走几步以后交给新手（按规矩回应，做的房间多，碰上的事件也多）。
+ * 带事件的世界都带通用内容包（GENERAL_POOL，每间房都有描述），三档和 ODD_PARAMS 都跑。挑法一半是随机合法序列
+ * （tests/helpers/play.ts 的 choose：回应时两个选项各一半，会挑到违规和判负的），一半是随机走几步以后交给新手（按规矩回应，
+ * 做的房间多，碰上的事件也多）。世界和画法有两种，第 1 到 3 条两种都查：
+ * - tests/helpers/events.ts 的 eventWorld 造的，照真实的概率掷，或者撒得密。撒的时刻可能在公开的时段以外，主界面的把握抽不出对得上
+ *   的世界，所以只画和事件有关的两块：任务单和动作栏（tests/helpers/screen.tsx 的 boardOf）。
+ * - 概率调高、时段不变（denseEvents）生成的，画 App 会画的整屏（appScreen）：带上这一步以前的 View，赶车的那一条和定成败的门都真的
+ *   抽样，抽的场景少一些（fewScenarios）。整屏慢，班次少一些。
  *
  * 1. 画得出来：轨迹的每个状态（含有事件要先回应、回应以后、判负以后）都画得出来：没选动作；有事件要先回应时再画选了每个
  *    选项的；别的状态隔一步画选了这一步接下来真的做的动作。没选动作时，班次进行中、有事件要先回应，动作栏里正好一块事件：
@@ -15,42 +19,51 @@
  *    敲门、电话、补货、休息、三种回应各一句，帮人开门判负了没有），再是这一步日志里的加送毛巾、客人回来说请继续、
  *    前台催房、报修，按日志里的顺序（引擎记进日志时按时刻排好）各一句（布草不够、来不及敲门是加送毛巾耽误的，
  *    这两种时加送毛巾那一句在前），最后至多是贵宾房赶上时限、都做完了、在门口看到
- *    摘牌（按这个顺序）。种类各不相同，每一句都写得出字。班次结束以后一句都没有。
+ *    摘牌（按这个顺序）。种类各不相同，每一句都写得出字。班次结束以后一句都没有。整屏里这一步开的是定成败的门时
+ *    （src/ui/door.ts 的 doorOf），后面还有一句（data-result 是 door）；写什么由 tests/ui-door-render.test.tsx 查。
  * 3. 不泄露：随机前缀以后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（玩家到那时还不知道的隐藏信息和
- *    还没发生的事件都换掉，种子也换掉），前缀的每一步两个世界画出的主界面逐字相同。每一步轮流画三种：没选动作；选了
+ *    还没发生的事件都换掉，种子也换掉），前缀的每一步两个世界画出来的逐字相同，整屏的也是。每一步轮流画三种：没选动作；选了
  *    这一步接下来真的做的动作；有事件要先回应时选第一件的一个选项，没有时选去随机一间房打扫（合法不合法都有）。
  * 4. 动效：轨迹的每个状态照 tests/helpers/motionCheck.tsx 的 checkMotion 核对（加送毛巾停下的那一下、方块填到打扫做完、
- *    事件那一块在放完时淡入、结果句出现的时刻、选择器对得上画出来的主界面）。
+ *    事件那一块在放完时淡入、结果句出现的时刻、选择器对得上画出来的几块）。
  * 5. 自检：固定种子的样本（fc.sample）里，七种事件都发生过，四个选项都被选过，同一步弹出两件、判负都出现过；结果句里
  *    事件的每一种都出现过（加送毛巾以后布草不够少见，另用撒得密的样本）；动效里圆点在加送毛巾的门位停过、报修的那一步
  *    方块在做完以前填满过、事件那一块淡入过。加送毛巾以后来不及敲门更少见（tests/events.property.test.ts 的自检量过，
- *    每套参数一千多局里只有几局），这里不要求，那一句由 tests/ui-events.test.tsx 的受控世界管。
+ *    每套参数一千多局里只有几局），这里不要求，那一句由 tests/ui-events.test.tsx 的受控世界管。整屏的那几条另外各自数过：
+ *    画出过要回应的事件、选过选项。定成败的门在随机的班次里不多，这里碰上了就查，不要求碰上；一定碰得上的在
+ *    tests/ui-screen.property.test.tsx。
  *
- * 渲染比引擎慢，班次数比引擎的性质测试少（RUNS 的五分之一，和 tests/ui-screen.property.test.tsx 一样）。
+ * 渲染比引擎慢，班次数比引擎的性质测试少。
  */
 
 import fc from 'fast-check';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
-import { observe, PARAMS, recall, toClock, type Action, type LogEntry, type Params, type State, type View, type World } from '../src/engine';
+import { generate, observe, PARAMS, recall, toClock, type Action, type LogEntry, type Params, type View } from '../src/engine';
 import { novice } from '../src/policies/novice';
+import { doorOf } from '../src/ui/door';
 import { optionText, promptText, resultLines } from '../src/ui/format';
 import { motionPlan } from '../src/ui/motion';
 import { resultKinds } from '../src/ui/rooms';
-import { screenProps } from '../src/ui/shift';
-import { ShiftScreen } from '../src/ui/ShiftScreen';
-import { eventSourceArb, eventWorld, EVENT_TYPES, type EventSource } from './helpers/events';
+import { denseEvents, eventSourceArb, eventWorld, EVENT_TYPES, type EventSource } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { parseMarkup, selectAll } from './helpers/markup';
 import { checkMotion } from './helpers/motionCheck';
 import { ODD_PARAMS } from './helpers/params';
 import { at, choose, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS, type Chooser, type Trace } from './helpers/play';
+import { appScreen, boardOf, dataOf, fewScenarios, lineArb, stepAt, type ScreenStep } from './helpers/screen';
 
+/** 只画任务单和动作栏的班次数，照动效核对的班次数，画整屏的班次数。 */
 const UI_RUNS = Math.max(1, Math.floor(RUNS / 5));
+const MOTION_RUNS = Math.max(1, Math.floor(RUNS / 12));
+const SCREEN_RUNS = Math.max(1, Math.floor(RUNS / 20));
+/** 自检里今天要赶的车：16:00。 */
+const LINE = 450;
 const prefixArb = fc.nat({ max: 60 });
 const noiseArb = fc.array(fc.nat(), { minLength: 1, maxLength: 64 });
+/** 编赶车那一条用的数（tests/helpers/motionCheck.tsx 的 madeUpBars），一步取一个。 */
+const barNoiseArb = fc.array(fc.nat({ max: 11 }), { minLength: 1, maxLength: 16 });
 /** 挑法：null 是随机合法序列，数字是随机走这么多步以后交给新手。 */
 const takeOverArb = fc.option(fc.nat({ max: 40 }), { nil: null });
 /** 自检用的固定种子（fc.sample 的 seed）和每套参数的样本数。 */
@@ -61,11 +74,6 @@ const PARAM_SETS: readonly (readonly [string, Params])[] = [
   ...TIERS.map((tier) => [tier, PARAMS[tier]] as const),
   ['ODD_PARAMS', ODD_PARAMS],
 ];
-
-/** 不做任何事的回调：服务端渲染不会调用它们。 */
-const ignore = (): void => undefined;
-/** 不做任何事的复制回调，App 传的是 address.ts 的 copyLink。 */
-const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
 function chooserOf(takeOver: number | null): Chooser {
   return takeOver === null ? choose : policyChooser(novice, takeOver);
@@ -83,21 +91,19 @@ function traceOf(
   return playShift(eventWorld(seed, params, source, GENERAL_POOL), picks, maxSteps, chooserOf(takeOver));
 }
 
-/** App 画出的主界面：经 screenProps 只拿 View、params 和正在预览的动作，加上复制链接和看结算的回调。 */
-function screenOf(world: World, state: State, selected: Action | null): string {
-  const props = screenProps({ world, state, selected, page: 'shift', picking: false });
-  return renderToStaticMarkup(
-    <ShiftScreen
-      view={props.view}
-      params={props.params}
-      selected={props.selected}
-      onSelect={ignore}
-      onCancel={ignore}
-      onConfirm={ignore}
-      onCopyLink={copyNothing}
-      onSettlement={ignore}
-    />,
-  );
+/** 画得了整屏的带事件的世界上的一条轨迹（文件开头）：事件密，时刻都在公开的时段里，抽的场景少一些。 */
+function denseTrace(seed: string, params: Params, picks: readonly number[], takeOver: number | null, maxSteps = Number.POSITIVE_INFINITY): Trace {
+  const world = generate(seed, denseEvents(fewScenarios(params)), GENERAL_POOL);
+  return playShift(world, picks, maxSteps, chooserOf(takeOver));
+}
+
+/** 画一步的两种画法：只画任务单和动作栏（boardOf），画整屏（appScreen）。 */
+type Draw = (step: ScreenStep, selected?: Action | null) => string;
+
+/** 整屏里这一步开的是不是定成败的门。 */
+function opensDoor(step: ScreenStep): boolean {
+  const { view, before, params } = dataOf(step);
+  return doorOf(before, view, params, step.line) !== null;
 }
 
 /** react-dom/server 转义文字的写法。 */
@@ -110,17 +116,17 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#x27;');
 }
 
-/** 画得出来，动作栏里事件那一块对得上 View（文件开头第 1 条）。 */
-function checkPanel(world: World, state: State, next: Action | undefined, step: number, label: string): void {
-  const view = observe(world, state);
-  const html = screenOf(world, state, null);
+/** 画得出来，动作栏里事件那一块对得上 View（文件开头第 1 条）；返回画了没有要回应的事件。 */
+function checkPanel(draw: Draw, step: ScreenStep, next: Action | undefined, index: number, label: string): boolean {
+  const { view } = dataOf(step);
+  const html = draw(step);
   const root = parseMarkup(html);
   const panels = selectAll(root, '.ab-prompt');
   const prompt = view.ended === null ? view.prompts[0] : undefined;
   if (prompt === undefined) {
     expect(panels, label).toHaveLength(0);
-    if (next !== undefined && step % 2 === 1) expect(screenOf(world, state, next), label).toContain('ab-title');
-    return;
+    if (next !== undefined && index % 2 === 1) expect(draw(step, next), label).toContain('ab-title');
+    return false;
   }
   expect(panels.map((panel) => panel.attributes.get('data-prompt')), label).toEqual([prompt.type]);
   // 说明开头的钟点是做完那间房的时刻（同一步里报修了的话，弹出的时刻要晚报修的那几分钟）。
@@ -142,7 +148,7 @@ function checkPanel(world: World, state: State, next: Action | undefined, step: 
   expect(selectAll(root, '.ab-button').every((button) => button.attributes.has('disabled')), label).toBe(true);
   expect(selectAll(root, '.ts-pick'), label).toHaveLength(0);
   for (const option of prompt.options) {
-    const chosen = screenOf(world, state, { type: 'respond', option: option.id });
+    const chosen = draw(step, { type: 'respond', option: option.id });
     const chosenRoot = parseMarkup(chosen);
     const optionLabel = `${label} 选了 ${option.id}`;
     expect(selectAll(chosenRoot, '.ab-prompt'), optionLabel).toHaveLength(1);
@@ -151,6 +157,7 @@ function checkPanel(world: World, state: State, next: Action | undefined, step: 
     expect(selectAll(chosenRoot, '.ab-lines'), optionLabel).toHaveLength(1);
     expect(selectAll(chosenRoot, '.is-grave'), optionLabel).toHaveLength(option.violation || option.endsShift ? 1 : 0);
   }
+  return true;
 }
 
 /** 回应以后那一句的种类，按选项的编号（引擎的 eventPrompt 定的）；帮人开门判负了，没有这一句。 */
@@ -215,15 +222,17 @@ function eventKindsOf(entry: LogEntry): string[] {
 
 const EXTRA_KINDS = ['vipInTime', 'doneAll', 'noticed'];
 
-/** 结果句（文件开头第 2 条）：返回这一步画出来的种类。 */
-function checkResults(world: World, state: State, label: string): string[] {
-  const view = observe(world, state);
-  const html = screenOf(world, state, null);
-  const drawn = selectAll(parseMarkup(html), '.ab-result').map((element) => element.attributes.get('data-result') ?? '');
+/** 结果句（文件开头第 2 条）；door 是整屏里这一步开了定成败的门，最后多一句。 */
+function checkResults(draw: Draw, step: ScreenStep, door: boolean, label: string): void {
+  const { view, params } = dataOf(step);
+  const html = draw(step);
+  const all = selectAll(parseMarkup(html), '.ab-result').map((element) => element.attributes.get('data-result') ?? '');
+  if (door) expect(all[all.length - 1], label).toBe('door');
+  const drawn = door ? all.slice(0, -1) : all;
   const entry = view.log[view.log.length - 1];
   if (entry === undefined || view.ended !== null) {
     expect(drawn, label).toEqual([]);
-    return drawn;
+    return;
   }
   const own = ownKindsOf(view, entry, view.log.length - 1);
   // 到了门口布草不够、来不及敲门，是路上加送毛巾耽误的：加送毛巾那一句在前。
@@ -233,11 +242,34 @@ function checkResults(world: World, state: State, label: string): string[] {
   const extras = drawn.slice(head.length);
   expect(extras, label).toEqual(EXTRA_KINDS.filter((kind) => extras.includes(kind)));
   expect(new Set(drawn).size, label).toBe(drawn.length);
-  const lines = resultLines(view, world.params, zhUi);
+  const lines = resultLines(view, params, zhUi);
   expect(lines.map((line) => line.kind), label).toEqual(drawn);
-  expect(resultKinds(view, world.params, recall(view, world.params)), label).toEqual(drawn);
+  expect(resultKinds(view, params, recall(view, params)), label).toEqual(drawn);
   for (const line of lines) expect(html, `${label} ${line.kind}`).toContain(`data-result="${line.kind}">${escapeHtml(line.text)}</p>`);
-  return drawn;
+}
+
+/** 不泄露（文件开头第 3 条）：trace 的每一步，在 other 里画出来的和原来的逐字相同；返回选过选项的步数。 */
+function checkHidden(draw: Draw, trace: Trace, noise: readonly number[], roomPick: number, line: number, label: string): number {
+  const { world, states, actions } = trace;
+  const other = hideDifferently(world, lastOf(states), noise);
+  expect(other.seed, label).not.toBe(world.seed);
+  let options = 0;
+  for (const index of states.keys()) {
+    const step = stepAt(world, states, index, line);
+    const { view } = dataOf(step);
+    const prompt = view.ended === null ? view.prompts[0] : undefined;
+    const room = at(view.rooms, (roomPick + index) % view.rooms.length).id;
+    const option = prompt === undefined ? undefined : prompt.options[(roomPick + index) % prompt.options.length];
+    const probes: (Action | null)[] = [
+      null,
+      actions[index] ?? null,
+      option === undefined ? { type: 'service', room } : { type: 'respond', option: option.id },
+    ];
+    const selected = probes[index % probes.length] ?? null;
+    if (selected?.type === 'respond') options++;
+    expect(draw(stepAt(other, states, index, line), selected), `${label} 第 ${index} 步`).toBe(draw(step, selected));
+  }
+  return options;
 }
 
 describe('事件：画得出来，动作栏里的事件那一块', () => {
@@ -247,12 +279,35 @@ describe('事件：画得出来，动作栏里的事件那一块', () => {
       fc.assert(
         fc.property(seedArb, eventSourceArb, picksArb, takeOverArb, (seed, source, picks, takeOver) => {
           const { world, states, actions } = traceOf(seed, params, source, picks, takeOver);
-          for (const [index, state] of states.entries()) {
-            checkPanel(world, state, actions[index], index, `${seed} 第 ${index} 步`);
+          for (const index of states.keys()) {
+            checkPanel(boardOf, stepAt(world, states, index, LINE), actions[index], index, `${seed} 第 ${index} 步`);
           }
         }),
         { numRuns: UI_RUNS },
       );
+    },
+    TIMEOUT,
+  );
+});
+
+describe('事件：App 会画的整屏', () => {
+  it.each(PARAM_SETS)(
+    '%s：每个状态都画得出来，事件那一块和结果句同样核对得上；开了定成败的门时结果句后面多一句',
+    (_name, params) => {
+      let prompts = 0;
+      fc.assert(
+        fc.property(seedArb, picksArb, takeOverArb, lineArb, (seed, picks, takeOver, line) => {
+          const { world, states, actions } = denseTrace(seed, params, picks, takeOver);
+          for (const index of states.keys()) {
+            const step = stepAt(world, states, index, line);
+            const label = `${seed} 第 ${index} 步`;
+            if (checkPanel(appScreen, step, actions[index], index, label)) prompts++;
+            checkResults(appScreen, step, opensDoor(step), label);
+          }
+        }),
+        { numRuns: SCREEN_RUNS },
+      );
+      expect(prompts).toBeGreaterThan(0);
     },
     TIMEOUT,
   );
@@ -265,7 +320,7 @@ describe('事件：结果句', () => {
       fc.assert(
         fc.property(seedArb, eventSourceArb, picksArb, takeOverArb, (seed, source, picks, takeOver) => {
           const { world, states } = traceOf(seed, params, source, picks, takeOver);
-          for (const [index, state] of states.entries()) checkResults(world, state, `${seed} 第 ${index} 步`);
+          for (const index of states.keys()) checkResults(boardOf, stepAt(world, states, index, LINE), false, `${seed} 第 ${index} 步`);
         }),
         { numRuns: UI_RUNS },
       );
@@ -276,7 +331,7 @@ describe('事件：结果句', () => {
 
 describe('事件：不泄露', () => {
   it.each(PARAM_SETS)(
-    '%s：随机前缀以后换掉还不知道的隐藏信息和还没发生的事件，前缀的每一步两个世界画出的主界面逐字相同',
+    '%s：随机前缀以后换掉还不知道的隐藏信息和还没发生的事件，前缀的每一步两个世界画出的任务单和动作栏逐字相同',
     (_name, params) => {
       fc.assert(
         fc.property(
@@ -288,25 +343,35 @@ describe('事件：不泄露', () => {
           noiseArb,
           fc.nat(),
           (seed, source, picks, takeOver, prefix, noise, roomPick) => {
-            const { world, states, actions } = traceOf(seed, params, source, picks, takeOver, prefix);
-            const other = hideDifferently(world, lastOf(states), noise);
-            for (const [index, state] of states.entries()) {
-              const view = observe(world, state);
-              const prompt = view.ended === null ? view.prompts[0] : undefined;
-              const room = at(view.rooms, (roomPick + index) % view.rooms.length).id;
-              const option = prompt === undefined ? undefined : prompt.options[(roomPick + index) % prompt.options.length];
-              const probes: (Action | null)[] = [
-                null,
-                actions[index] ?? null,
-                option === undefined ? { type: 'service', room } : { type: 'respond', option: option.id },
-              ];
-              const selected = probes[index % probes.length] ?? null;
-              expect(screenOf(other, state, selected), `${seed} 第 ${index} 步`).toBe(screenOf(world, state, selected));
-            }
+            checkHidden(boardOf, traceOf(seed, params, source, picks, takeOver, prefix), noise, roomPick, LINE, seed);
           },
         ),
         { numRuns: UI_RUNS },
       );
+    },
+    TIMEOUT,
+  );
+
+  it.each(PARAM_SETS)(
+    '%s：App 会画的整屏也一样，赶车的那一条和定成败的门都在比较之内',
+    (_name, params) => {
+      let options = 0;
+      fc.assert(
+        fc.property(
+          seedArb,
+          picksArb,
+          takeOverArb,
+          prefixArb,
+          noiseArb,
+          fc.nat(),
+          lineArb,
+          (seed, picks, takeOver, prefix, noise, roomPick, line) => {
+            options += checkHidden(appScreen, denseTrace(seed, params, picks, takeOver, prefix), noise, roomPick, line, seed);
+          },
+        ),
+        { numRuns: SCREEN_RUNS * 2 },
+      );
+      expect(options).toBeGreaterThan(0);
     },
     TIMEOUT,
   );
@@ -317,11 +382,11 @@ describe('事件：动效', () => {
     '%s：每一步的时间表、关键帧和选择器照日志直接核对（加送毛巾停下、填到打扫做完、事件那一块淡入）',
     (_name, params) => {
       fc.assert(
-        fc.property(seedArb, eventSourceArb, picksArb, takeOverArb, (seed, source, picks, takeOver) => {
+        fc.property(seedArb, eventSourceArb, picksArb, takeOverArb, lineArb, barNoiseArb, (seed, source, picks, takeOver, line, barNoise) => {
           const { world, states } = traceOf(seed, params, source, picks, takeOver);
-          for (const [index, state] of states.entries()) checkMotion(world, state, `${seed} 第 ${index} 步`);
+          for (const index of states.keys()) checkMotion(stepAt(world, states, index, line), barNoise, `${seed} 第 ${index} 步`);
         }),
-        { numRuns: UI_RUNS },
+        { numRuns: MOTION_RUNS },
       );
     },
     TIMEOUT,
@@ -351,7 +416,7 @@ function look(trace: Trace, seen: Seen): void {
     for (const record of entry.events) seen.events.add(record.type);
     if (entry.outcome.type === 'responded') seen.options.add(entry.outcome.option);
     for (const kind of resultKinds(view, world.params, recall(view, world.params))) seen.kinds.add(kind);
-    const plan = motionPlan(view, world.params);
+    const plan = motionPlan(view, world.params, LINE);
     if (plan === null) continue;
     if (plan.walk.some((point, index) => index > 0 && point.point.x === plan.walk[index - 1]?.point.x && point.point.y === plan.walk[index - 1]?.point.y)) {
       seen.towelPause = true;

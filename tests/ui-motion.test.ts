@@ -5,25 +5,36 @@
  * 再 observe 成 View，动效只拿 View 和 params。标准档的几何（floorGeometry.ts）：门位 0 的点 x 为 88，门位 1 到 4 是 164、
  * 300、436、572；13 楼的走廊 y 为 124，12 楼 340；服务间是 12 楼门位 0（88, 340）。同层每个门位 1 分钟，电梯 4 分钟。
  * 续住房普通 15 分钟，退房房普通 30 分钟、灾难 48 分钟；打电话 2 分钟，敲门被拒 1 分钟，补货 5 分钟，休息 30 分钟。
- * 轴的右端是 17:00（510）。毫秒按 motion.ts 的常数算：走路一分钟 40，夹在 120 到 360；自己的事一分钟 6，夹在 120 到 240。
+ * 今天要赶的车一律当作 16:00（450），所以轴的右端是 17:00（510）。毫秒按 motion.ts 的常数算：走路一分钟 40，夹在 120 到 360；
+ * 自己的事一分钟 6，夹在 120 到 240。
+ *
+ * 赶车的那一条（motionTracks 的第四个参数）用手写的几个数，不经 bus.ts 抽样：动效只比前后两边的数，不管它们怎么算出来。真的
+ * 一班里算出来的那一条，和画出来的主界面对不对得上，在 tests/ui-motion.property.test.tsx。
  */
 
 import { describe, expect, it } from 'vitest';
-import { initial, observe, PARAMS, type LogEntry, type State, type View, type World } from '../src/engine';
+import { initial, observe, PARAMS, type Action, type LogEntry, type Minute, type State, type View, type World } from '../src/engine';
+import type { BusBar } from '../src/ui/bus';
+import { atDoor, type Door } from '../src/ui/door';
 import {
+  afterDoorTracks,
+  GAP_MS,
   LINE_MS,
   MARK_MS,
   motionPlan,
   motionTracks,
+  POP_MS,
   REVEAL_MS,
   RIPPLE_MS,
   RING_WIDTH,
   stepAfter,
+  toDoorTracks,
   tracksOf,
   WALK_MAX_MS,
   WALK_MIN_MS,
   WORK_MAX_MS,
   WORK_MIN_MS,
+  type BarMove,
   type MotionPlan,
   type Track,
 } from '../src/ui/motion';
@@ -35,6 +46,19 @@ import { deepFreeze } from './helpers/play';
 import { missingWiring } from './helpers/probe';
 import { controlledWorld, departure, dnd, stayover } from './helpers/world';
 
+/** 今天要赶的车：16:00。 */
+const LINE = 450;
+
+/** 赶车的那一条动的几样东西：余量那一段、"最早"那根线、大字和刚才变了几分钟、小字。 */
+const BAR_TARGETS: readonly string[] = ['.tl-gap', '.tl-early', '.bb-big > b, .bb-change', '.bb-odds'];
+
+/** 手写的赶车那一条：最早 early 还完车，说的是 16:00 那班，六成把握，今天这班还说不准；要改的写在 change 里。 */
+function barAt(early: Minute, change: Partial<Pick<BusBar, 'line' | 'today' | 'bus' | 'tenths'>> = {}): BusBar {
+  const bar = { line: LINE, today: 'open' as const, bus: LINE, tenths: 6, ...change };
+  const parts = { clean: 0, walk: 0, rest: 0, restock: 0, back: 0, wait: 0, fine: 0 };
+  return { ...bar, slack: bar.bus - early, earliest: { at: early, parts } };
+}
+
 /** 这一刻的 View。 */
 function viewAt(world: World, state: State): View {
   return observe(world, state);
@@ -42,7 +66,7 @@ function viewAt(world: World, state: State): View {
 
 /** 这一刻的时间表；没有就让测试失败。 */
 function planAt(world: World, state: State): MotionPlan {
-  const plan = motionPlan(viewAt(world, state), world.params);
+  const plan = motionPlan(viewAt(world, state), world.params, LINE);
   if (plan === null) throw new Error('应当有时间表');
   return plan;
 }
@@ -93,8 +117,8 @@ describe('stepAfter：日志正好多了一条才放', () => {
 describe('时间表：走路、指针和自己的事', () => {
   it('开工时没有日志：没有时间表，也没有动画', () => {
     const world = controlledWorld({ 1207: stayover() });
-    expect(motionPlan(viewAt(world, initial(world)), world.params)).toBeNull();
-    expect(motionTracks(viewAt(world, initial(world)), world.params)).toEqual([]);
+    expect(motionPlan(viewAt(world, initial(world)), world.params, LINE)).toBeNull();
+    expect(motionTracks(viewAt(world, initial(world)), world.params, LINE)).toEqual([]);
   });
 
   it('从服务间去 1207：沿走廊逐个门位走，到每个门位的时刻按分钟摊在 160 毫秒里；打扫 15 分钟折 120 毫秒', () => {
@@ -140,7 +164,7 @@ describe('时间表：走路、指针和自己的事', () => {
     expect([plan.arrive, plan.end]).toEqual([WALK_MAX_MS, WALK_MAX_MS + WORK_MAX_MS]);
   });
 
-  it('不走路的（打电话、等待）：没有圆点那一段，指针从开始滑到结束，至少 120 毫秒；"现在几点"的标签滑到头才淡入', () => {
+  it('不走路的（打电话、等待）：没有圆点那一段，指针从开始滑到结束，至少 120 毫秒；大字的钟点等指针滑到头才淡入', () => {
     const world = controlledWorld({ 1201: departure() });
     const called = planAt(world, play(world, initial(world), act.call()));
     expect(called).toMatchObject({ walk: [], arrive: 0, end: WORK_MIN_MS, clock: { from: pct(0), arrive: pct(0), to: pct(2) } });
@@ -157,8 +181,8 @@ describe('时间表：走路、指针和自己的事', () => {
       easing: 'linear',
       fill: 'none',
     });
-    expect(onlyTrack(tracks, '.tl-now-label')).toEqual({
-      target: '.tl-now-label',
+    expect(onlyTrack(tracks, '.bb-now')).toEqual({
+      target: '.bb-now',
       keyframes: [{ opacity: 0 }, { opacity: 1 }],
       delay: WORK_MIN_MS,
       duration: LINE_MS,
@@ -190,7 +214,7 @@ describe('时间表：走路、指针和自己的事', () => {
       { offset: 160 / 280, left: `${pct(4)}%` },
       { offset: 1, left: `${pct(19)}%` },
     ]);
-    expect(onlyTrack(tracks, '.tl-now-label')).toMatchObject({ delay: 280, duration: LINE_MS, fill: 'backwards' });
+    expect(onlyTrack(tracks, '.bb-now')).toMatchObject({ delay: 280, duration: LINE_MS, fill: 'backwards' });
     for (const track of tracks) expect(['none', 'backwards'], track.target).toContain(track.fill);
   });
 
@@ -198,9 +222,9 @@ describe('时间表：走路、指针和自己的事', () => {
     const world = controlledWorld({ 1207: stayover() });
     const view = viewAt(world, play(world, initial(world), act.service(1207)));
     const lost: View = { ...view, place: { floor: 99, door: 0 } };
-    expect(() => motionPlan(lost, world.params)).toThrow();
-    expect(motionTracks(lost, world.params)).toEqual([]);
-    expect(motionTracks(view, world.params).length).toBeGreaterThan(0);
+    expect(() => motionPlan(lost, world.params, LINE)).toThrow();
+    expect(motionTracks(lost, world.params, LINE)).toEqual([]);
+    expect(motionTracks(view, world.params, LINE).length).toBeGreaterThan(0);
   });
 
   it('方块填色：打扫做完的那一间从到门口填到做完，状态图标在做完时出现；做到 17:00 停下的不填', () => {
@@ -453,18 +477,272 @@ describe('强调一下：只给决定本身做对了的那一刻', () => {
   });
 });
 
+describe('赶车的那一条：余量、把握变了才动，都在这一步做完时', () => {
+  // 开工去 1207：走 4 分钟（160 毫秒），打扫 15 分钟（120 毫秒），做完在 280。
+  const world = controlledWorld({ 1207: stayover() });
+  const view = viewAt(world, play(world, initial(world), act.service(1207)));
+  const move = (from: BusBar | null, to: BusBar | null): BarMove => ({ from, to });
+  const tracksOfMove = (from: BusBar | null, to: BusBar | null): Track[] => motionTracks(view, world.params, LINE, move(from, to));
+  /** 只留赶车那一条的几段：余量那一段、"最早"那根线、大字和刚才变了几分钟、小字。 */
+  const barTracks = (tracks: readonly Track[]): string[] => tracks.map((track) => track.target).filter((target) => BAR_TARGETS.includes(target));
+  const still = motionTracks(view, world.params, LINE);
+
+  it('没给这一步以前和以后的样子、只给了一边：什么也不动，别的几段照旧', () => {
+    expect(barTracks(still)).toEqual([]);
+    expect(still.length).toBeGreaterThan(0);
+    for (const [from, to] of [[null, null], [null, barAt(380)], [barAt(380), null]] as const) {
+      expect(tracksOfMove(from, to)).toEqual(still);
+    }
+  });
+
+  it('余量变了：那一段和"最早"那根线从原来的位置挪过来，大字由大到小落下来，都从做完那一刻起；把握没变，小字不动', () => {
+    // 最早从 14:50（380）变成 15:05（395），车一直是 16:00（450）。
+    const tracks = tracksOfMove(barAt(380), barAt(395));
+    expect(barTracks(tracks)).toEqual(['.tl-gap', '.tl-early', '.bb-big > b, .bb-change']);
+    expect(onlyTrack(tracks, '.tl-gap')).toEqual({
+      target: '.tl-gap',
+      keyframes: [{ offset: 0, left: `${pct(380)}%`, width: `${pct(450) - pct(380)}%` }],
+      delay: 280,
+      duration: GAP_MS,
+      easing: 'ease-in-out',
+      fill: 'backwards',
+    });
+    expect(onlyTrack(tracks, '.tl-early')).toEqual({
+      target: '.tl-early',
+      keyframes: [{ offset: 0, left: `${pct(380)}%` }],
+      delay: 280,
+      duration: GAP_MS,
+      easing: 'ease-in-out',
+      fill: 'backwards',
+    });
+    expect(onlyTrack(tracks, '.bb-big > b, .bb-change')).toEqual({
+      target: '.bb-big > b, .bb-change',
+      keyframes: [
+        { opacity: 0, transform: 'scale(1.7)' },
+        { opacity: 1, transform: 'scale(1)' },
+      ],
+      delay: 280,
+      duration: POP_MS,
+      easing: 'ease-in',
+      fill: 'backwards',
+    });
+    // 别的几段和没给时一样。
+    expect(tracks.filter((track) => !BAR_TARGETS.includes(track.target))).toEqual(still);
+  });
+
+  it('原来照预想要晚：那一段从车的右边挪起，左端是车，"最早"那根线在右端', () => {
+    // 最早 16:20（470）比车 16:00（450）晚 20 分钟，这一步省出来 30 分钟。
+    const tracks = tracksOfMove(barAt(470), barAt(440));
+    expect(onlyTrack(tracks, '.tl-gap').keyframes).toEqual([{ offset: 0, left: `${pct(450)}%`, width: `${pct(470) - pct(450)}%` }]);
+    expect(onlyTrack(tracks, '.tl-early').keyframes).toEqual([{ offset: 0, left: `${pct(470)}%` }]);
+  });
+
+  it('只有把握变了：只有小字在做完时淡入，余量的大字和那一段不动', () => {
+    const tracks = tracksOfMove(barAt(380, { tenths: 6 }), barAt(380, { tenths: 5 }));
+    expect(barTracks(tracks)).toEqual(['.bb-odds']);
+    expect(onlyTrack(tracks, '.bb-odds')).toEqual({
+      target: '.bb-odds',
+      keyframes: [{ opacity: 0 }, { opacity: 1 }],
+      delay: 280,
+      duration: LINE_MS,
+      easing: 'ease-out',
+      fill: 'backwards',
+    });
+  });
+
+  it('两边的数都一样（算出来的是两个对象）：什么也不动', () => {
+    expect(tracksOfMove(barAt(380), barAt(380))).toEqual(still);
+  });
+
+  it('换了一班车说：最早没变，那一段照原来那班车的位置挪起，大字和小字都换', () => {
+    // 16:00 稳了，改说 15:40（430）那班。
+    const tracks = tracksOfMove(barAt(380), barAt(380, { bus: 430, today: 'safe' }));
+    expect(barTracks(tracks)).toEqual(['.tl-gap', '.tl-early', '.bb-big > b, .bb-change', '.bb-odds']);
+    expect(onlyTrack(tracks, '.tl-gap').keyframes).toEqual([{ offset: 0, left: `${pct(380)}%`, width: `${pct(450) - pct(380)}%` }]);
+    // 15:40 也稳了，再往前说 15:20（410）那班，十次里碰巧还是 6 次：小字里写的车换了，照样淡入。
+    const again = tracksOfMove(barAt(380, { bus: 430, today: 'safe' }), barAt(380, { bus: 410, today: 'safe' }));
+    expect(barTracks(again)).toEqual(['.tl-gap', '.tl-early', '.bb-big > b, .bb-change', '.bb-odds']);
+  });
+
+  it('今天这班稳了、说的还是它、余量也没变：大字的字一个没变，不落；只有小字换了说法，淡入', () => {
+    // docs/DESIGN.md"动效"：余量变了的，大字才由大到小落下来。做完最后几间时常有：16:00 的车从十次里有 9 次变成稳了，
+    // 往前又没有还说不准的一班，大字还是"还经得起耽误 70 分钟"。
+    const tracks = tracksOfMove(barAt(380, { tenths: 9 }), barAt(380, { tenths: 10, today: 'safe' }));
+    expect(barTracks(tracks)).toEqual(['.bb-odds']);
+  });
+
+  it('违规了：时间轴上那一段收掉了，没有东西可挪；小字淡入', () => {
+    const tracks = tracksOfMove(barAt(380), barAt(395, { today: 'void', tenths: 0 }));
+    expect(barTracks(tracks)).not.toContain('.tl-gap');
+    expect(barTracks(tracks)).not.toContain('.tl-early');
+    expect(barTracks(tracks)).toContain('.bb-odds');
+    // 违规以后再做一步：前后都是违规，那一段本来就没画，最早变了也不挪。
+    const later = tracksOfMove(barAt(395, { today: 'void', tenths: 0 }), barAt(400, { today: 'void', tenths: 0 }));
+    expect(barTracks(later)).not.toContain('.tl-gap');
+    expect(barTracks(later)).not.toContain('.bb-odds');
+  });
+
+  it('车在 17:00 以后：轴延到它，指针和那一段都照延过的轴算', () => {
+    // 今天的车 17:20（530），轴的右端就是 530。
+    const late = 530;
+    const tracks = motionTracks(view, world.params, late, move(barAt(500, { line: late, bus: late }), barAt(515, { line: late, bus: late })));
+    const on = (minute: number): number => percentOf(minute, late);
+    expect(onlyTrack(tracks, '.tl-now, .tl-now-dot').keyframes).toEqual([
+      { offset: 0, left: `${on(0)}%` },
+      { offset: 160 / 280, left: `${on(4)}%` },
+      { offset: 1, left: `${on(19)}%` },
+    ]);
+    expect(onlyTrack(tracks, '.tl-gap').keyframes).toEqual([{ offset: 0, left: `${on(500)}%`, width: `${on(530) - on(500)}%` }]);
+  });
+});
+
+describe('慢慢开的门：分两段放，合起来正好是整段', () => {
+  /** 一扇门：到门口的 View 只看它的 arrive（door.ts 的 atDoor），三个钟点用不上。 */
+  const doorAt = (room: number, arrive: number): Door => ({ room, kind: 'stayover', clue: 'business', arrive, marks: [], found: 0 });
+  /** before 做 action 这一步：整段、到门口那一段、门开完以后那一段。 */
+  function halvesOf(world: World, before: State, action: Action, arrive: number, move?: BarMove) {
+    const view = viewAt(world, play(world, before, action));
+    const room = action.type === 'service' ? action.room : 0;
+    const page = atDoor(viewAt(world, before), view, doorAt(room, arrive));
+    return {
+      page,
+      whole: motionTracks(view, world.params, LINE, move),
+      toDoor: toDoorTracks(view, page, world.params, LINE),
+      after: afterDoorTracks(view, world.params, LINE, move),
+    };
+  }
+  const HAND = '.tl-now, .tl-now-dot';
+
+  it('前一段：圆点和整段的一样走到门口，指针滑到到门口的时刻就停，钟点到头淡入；别的都不动，不先漏出门里什么样', () => {
+    // 贵宾房赶在时限前做完，做完时又碰上自称住客的人：整段里有门打开、方块填色、强调的几下和要回应的事件。
+    const world = controlledWorld(
+      { 1207: stayover({ descriptionId: 'stayover.business.normal.1', vipDeadline: 270 }) },
+      { events: [{ type: 'impostor', at: 0 }] },
+    );
+    const { whole, toDoor } = halvesOf(world, initial(world), act.service(1207), 4, { from: barAt(380), to: barAt(395, { tenths: 3 }) });
+    const later = [
+      '.ab-result[data-result="opened"]',
+      '.ab-result[data-result="vipInTime"]',
+      '.fp-room[data-room="1207"] > .fp-room-icon',
+      '.tl-flag[data-kind="vip"][data-room="1207"]',
+      '.ab-prompt',
+      ...BAR_TARGETS,
+    ];
+    for (const target of later) expect(tracksFor(whole, target).length, target).toBeGreaterThan(0);
+    // 前一段只有人和钟在走。
+    expect(toDoor.map((track) => track.target)).toEqual(['.fp-you', HAND, '.bb-now']);
+    expect(onlyTrack(toDoor, '.fp-you')).toEqual(onlyTrack(whole, '.fp-you'));
+    expect(onlyTrack(toDoor, HAND)).toEqual({
+      target: HAND,
+      keyframes: [
+        { offset: 0, left: `${pct(0)}%` },
+        { offset: 1, left: `${pct(4)}%` },
+      ],
+      delay: 0,
+      duration: 160,
+      easing: 'linear',
+      fill: 'none',
+    });
+    expect(onlyTrack(toDoor, '.bb-now')).toMatchObject({ delay: 160, duration: LINE_MS, fill: 'backwards' });
+  });
+
+  it('后一段：圆点已经在门口，指针从到门口的时刻接着滑到做完；方块填色、结果、赶车的那一条都从揭晓那一刻算起', () => {
+    const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }), 1301: stayover() });
+    const { after } = halvesOf(world, initial(world), act.service(1207), 4, { from: barAt(380), to: barAt(395, { tenths: 3 }) });
+    expect(tracksFor(after, '.fp-you')).toEqual([]);
+    expect(onlyTrack(after, HAND)).toEqual({
+      target: HAND,
+      keyframes: [
+        { offset: 0, left: `${pct(4)}%` },
+        { offset: 1, left: `${pct(19)}%` },
+      ],
+      delay: 0,
+      duration: 120,
+      easing: 'linear',
+      fill: 'none',
+    });
+    expect(onlyTrack(after, '.fp-room[data-room="1207"] > rect')).toMatchObject({ delay: 0, duration: 120 });
+    expect(onlyTrack(after, '.fp-room[data-room="1207"] > .fp-room-icon').delay).toBe(120);
+    expect(onlyTrack(after, '.ab-result[data-result="opened"]')).toMatchObject({ delay: 0, duration: REVEAL_MS });
+    for (const target of ['.bb-now', ...BAR_TARGETS]) expect(onlyTrack(after, target).delay, target).toBe(120);
+  });
+
+  it('接起来：前一段的末尾就是后一段的开头，两段的长短加起来是整段；别的每一段都是整段里的那一段，早了走路的那 160 毫秒', () => {
+    const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1', vipDeadline: 270 }), 1301: stayover() });
+    const { whole, toDoor, after } = halvesOf(world, initial(world), act.service(1207), 4, { from: barAt(380), to: barAt(395, { tenths: 3 }) });
+    const [hand, first, second] = [onlyTrack(whole, HAND), onlyTrack(toDoor, HAND), onlyTrack(after, HAND)];
+    expect(first.duration + second.duration).toBe(hand.duration);
+    expect(first.keyframes[1]?.left).toBe(second.keyframes[0]?.left);
+    expect([first.keyframes[0]?.left, second.keyframes[0]?.left, second.keyframes[1]?.left]).toEqual(
+      hand.keyframes.map((frame) => frame.left),
+    );
+    const rest = (tracks: readonly Track[]): Track[] => tracks.filter((track) => track.target !== HAND && track.target !== '.fp-you');
+    expect(rest(after).map((track) => ({ ...track, delay: track.delay + 160 }))).toEqual(rest(whole));
+    // 贵宾房赶在时限前做完，强调的几下也在里面。
+    expect(tracksFor(after, '.tl-flag[data-kind="vip"][data-room="1207"]')).toHaveLength(1);
+  });
+
+  it('不用走路（隔着走廊的对门）：没有前一段，门马上就敲；后一段就是整段', () => {
+    const world = controlledWorld({ 1201: stayover(), 1202: stayover(), 1207: stayover() });
+    const done = play(world, initial(world), act.service(1201));
+    const { whole, toDoor, after } = halvesOf(world, done, act.service(1202), done.minute);
+    expect(toDoor).toEqual([]);
+    expect(after).toEqual(whole);
+  });
+
+  it('路上看到的摘牌：门开完才说，和揭晓一起出来，不倒回揭晓以前', () => {
+    // 同上面"在门口看到摘牌"：1205 在 150 摘牌，150 从服务间去 1207，整段里 120 毫秒经过它，到门口是 160。
+    const world = controlledWorld({ 1205: dnd({ dndLiftsAt: 150 }), 1206: stayover(), 1207: stayover() });
+    const { whole, toDoor, after } = halvesOf(world, waitUntil(world, initial(world), 150), act.service(1207), 154);
+    const ring = '.fp-room[data-room="1205"] > rect';
+    const line = '.ab-result[data-result="noticed"]';
+    expect(onlyTrack(whole, ring).delay).toBe(120);
+    expect(toDoor.some((track) => track.target === ring || track.target === line)).toBe(false);
+    expect(onlyTrack(after, ring).delay).toBe(0);
+    expect(tracksFor(after, line).map((track) => track.delay)).toEqual([0, 0]);
+  });
+
+  it('做完已经过了 17:00（正好 17:00 做完又报修）：前一段照门口那一刻的轴，后一段照做完以后延过的轴', () => {
+    // 10:30 休息过，等到 16:41（491）去 1207：16:45（495）到门口，17:00（510）做完，报修 2 分钟到 512，轴延到 512。
+    const world = controlledWorld({ 1207: stayover(), 1301: stayover() }, { events: [{ type: 'maintenance', room: 1207 }] });
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const { page, toDoor, after } = halvesOf(world, waitUntil(world, rested, 491), act.service(1207), 495);
+    expect(page.minute).toBe(495);
+    expect(onlyTrack(toDoor, HAND).keyframes.map((frame) => frame.left)).toEqual([`${pct(491)}%`, `${pct(495)}%`]);
+    expect(onlyTrack(after, HAND).keyframes.map((frame) => frame.left)).toEqual([
+      `${percentOf(495, 512)}%`,
+      `${percentOf(512, 512)}%`,
+    ]);
+  });
+
+  it('算的时候出了意外：两段都给空的，不把主界面拖垮；还没有日志也是空的', () => {
+    const world = controlledWorld({ 1207: stayover() });
+    const opening = viewAt(world, initial(world));
+    const view = viewAt(world, play(world, initial(world), act.service(1207)));
+    const lost: View = { ...view, place: { floor: 99, door: 0 } };
+    const page = atDoor(opening, view, doorAt(1207, 4));
+    expect(toDoorTracks(lost, page, world.params, LINE)).toEqual([]);
+    expect(afterDoorTracks(lost, world.params, LINE)).toEqual([]);
+    expect(toDoorTracks(opening, page, world.params, LINE)).toEqual([]);
+    expect(afterDoorTracks(opening, world.params, LINE)).toEqual([]);
+    expect(toDoorTracks(view, page, world.params, LINE)).not.toEqual([]);
+    expect(afterDoorTracks(view, world.params, LINE)).not.toEqual([]);
+  });
+});
+
 describe('纯函数和上限', () => {
   it('不修改深度冻结的 View 和 params；同一个 View 算两次结果相同', () => {
     const world = controlledWorld({ 1201: departure({ vipDeadline: 270 }) });
     const view = deepFreeze(viewAt(world, play(world, initial(world), act.call(), act.service(1201))));
     const params = deepFreeze(world.params);
-    expect(motionTracks(view, params)).toEqual(motionTracks(view, params));
+    const move = deepFreeze({ from: barAt(380), to: barAt(395, { tenths: 3 }) });
+    expect(motionTracks(view, params, LINE, move)).toEqual(motionTracks(view, params, LINE, move));
   });
 
   it('一步里最晚的一段也在走路、自己的事、强调和由近到远的上限之内', () => {
     const world = controlledWorld({ 1201: stayover(), 1208: stayover({ vipDeadline: 270 }), 1307: departure({ mess: 'disaster' }) });
     const state = play(world, initial(world), act.call(), act.service(1201), act.service(1307), act.service(1208));
-    const tracks = motionTracks(viewAt(world, state), world.params);
+    const tracks = motionTracks(viewAt(world, state), world.params, LINE, { from: barAt(380), to: barAt(395, { tenths: 3 }) });
     const latest = Math.max(...tracks.map((track) => track.delay + track.duration));
     expect(latest).toBeLessThanOrEqual(WALK_MAX_MS + WORK_MAX_MS + RIPPLE_MS + MARK_MS);
   });
@@ -474,6 +752,8 @@ describe('纯函数和上限', () => {
     expect(WALK_MAX_MS + WORK_MAX_MS).toBeLessThanOrEqual(600);
     expect(MARK_MS).toBeLessThanOrEqual(600);
     expect(RIPPLE_MS).toBeLessThanOrEqual(400);
+    // 赶车的那一条在做完以后才动，挪、落都不比强调一下久。
+    expect(Math.max(GAP_MS, POP_MS, LINE_MS)).toBeLessThanOrEqual(MARK_MS);
     expect(WALK_MAX_MS + WORK_MAX_MS + RIPPLE_MS + MARK_MS).toBeLessThanOrEqual(1500);
   });
 });
@@ -482,38 +762,115 @@ describe('主界面的接线（照源码查：服务端渲染不跑 effect）', 
   const wiring = [
     ['主界面的根元素挂上 ref', '<main className="shift" ref={rootRef}>'],
     ['根元素的 ref', 'const rootRef = useRef<HTMLElement>(null);'],
-    ['上次看到的最后一条日志，从画出来的那一刻记起', 'const seenRef = useRef<LogEntry | null>(view.log[view.log.length - 1] ?? null);'],
+    ['这一刻的最后一条日志', 'const last = view.log[view.log.length - 1] ?? null;'],
+    ['上次看到的最后一条日志，从画出来的那一刻记起', 'const seenRef = useRef<LogEntry | null>(last);'],
     [
-      '画到屏幕上以前，日志正好多了一条才放这一步的动画；清理时放到结束',
+      '赶车的那一条这一步以前和以后的样子：以前的照 before 算，以后的照画出来的那个 View 算',
+      `const bar = useMemo(() => busBar(shown, params, line), [shown, params, line]);
+      const was = useMemo(() => (before === null ? null : busBar(before, params, line)), [before, params, line]);`,
+    ],
+    [
+      '画到屏幕上以前，日志正好多了一条才放这一步的动画；开的是定成败的门、又没有减少动态效果，就换成慢慢开；清理时放到结束',
       `useLayoutEffect(() => {
         const seen = seenRef.current;
-        seenRef.current = view.log[view.log.length - 1] ?? null;
+        seenRef.current = last;
         const root = rootRef.current;
-        if (root === null || stepAfter(view, seen) === null) return undefined;
-        return playMotion(root, motionTracks(view, params));
-      }, [view, params]);`,
+        const entry = stepAfter(view, seen);
+        if (root === null || entry === null) return undefined;
+        if (door !== null && !prefersStill()) {
+          setDoorAct({ entry, landed: false });
+          return undefined;
+        }
+        return playMotion(root, motionTracks(view, params, line, { from: was, to: bar }));
+      }, [view, params, line]);`,
+    ],
+    [
+      '慢慢开的门：揭晓以前放走到门口的那一段，揭晓以后放剩下的一段；清理时放到结束',
+      `useLayoutEffect(() => {
+        const root = rootRef.current;
+        if (root === null || act === null) return undefined;
+        return playMotion(
+          root,
+          act.landed ? afterDoorTracks(view, params, line, { from: was, to: bar }) : toDoorTracks(view, page, params, line),
+        );
+      }, [act]);`,
+    ],
+    [
+      '慢慢开着的时候点一下、按个键，直接到最后；门开完了、换了一步就不听了',
+      'useEffect(() => (act === null ? undefined : onNextInput(() => setDoorAct(null))), [act]);',
+    ],
+    [
+      '慢慢开的只认这一步的那扇门：做了下一步，上一步的不算数',
+      'const act = door !== null && doorAct !== null && doorAct.entry === last ? doorAct : null;',
+    ],
+    [
+      '揭晓以前页面照到了门口那一刻画，赶车的那一条照确认以前画',
+      `const page = useMemo(
+        () => (act !== null && !act.landed && door !== null && before !== null ? atDoor(before, view, door) : view),
+        [act, door, before, view],
+      );
+      const preview = selected === null ? null : previewAction(view, params, selected);
+      const shown = page === view || before === null ? view : before;`,
+    ],
+    [
+      '牌子上揭晓的那一刻换成这一步以后的样子，淡掉以后收走',
+      'onLanded={() => setDoorAct({ entry: act.entry, landed: true })} onEnd={() => setDoorAct(null)}',
     ],
   ] as const;
 
-  it('根元素挂上 ref；layout effect 里按 stepAfter 判断放不放，放的是 motionTracks，返回 playMotion 给的清理', () => {
+  it('根元素挂上 ref；layout effect 里按 stepAfter 判断放不放；定成败的门分两段放；返回 playMotion 给的清理', () => {
     expect(missingWiring(shiftScreenSource, wiring)).toEqual([]);
   });
 
-  it('自检：改成 effect（画完才放，先闪一下结束的样子）、不判断 stepAfter、不交回清理、不记最后一条，都会被抓到', () => {
+  it('自检：改成 effect（画完才放，先闪一下结束的样子）、不判断 stepAfter、不交回清理、不记最后一条、两段放反了，都会被抓到', () => {
     // 换行先统一成 \n 再改（core.autocrlf 打开时检出的是 \r\n）；missingWiring 比的时候不看空白。
     const source = shiftScreenSource.replace(/\r\n/g, '\n');
-    const broken = [
-      source.replace('useLayoutEffect(() => {\n    const seen', 'useEffect(() => {\n    const seen'),
-      source.replace(' || stepAfter(view, seen) === null', ''),
-      source.replace('return playMotion(root,', 'playMotion(root,'),
-      source.replace('seenRef.current = view.log[view.log.length - 1] ?? null;', ''),
-      source.replace('}, [view, params]);', '}, [params]);'),
-      source.replace('<main className="shift" ref={rootRef}>', '<main className="shift">'),
+    const broken: readonly (readonly [string, string])[] = [
+      ['画完才放', source.replace('useLayoutEffect(() => {\n    const seen', 'useEffect(() => {\n    const seen')],
+      ['不判断是不是刚做了一步', source.replace('if (root === null || entry === null)', 'if (root === null)')],
+      ['减少动态效果也慢慢开', source.replace(' && !prefersStill()', '')],
+      ['不交回清理', source.replace('return playMotion(root, motionTracks(', 'playMotion(root, motionTracks(')],
+      ['两段的清理不交回', source.replace('return playMotion(\n', 'playMotion(\n')],
+      ['不记最后一条', source.replace('seenRef.current = last;', '')],
+      ['换了 View 不重放', source.replace('}, [view, params, line]);', '}, [params, line]);')],
+      ['赶车的那一条不交进来', source.replace('motionTracks(view, params, line, { from: was, to: bar })', 'motionTracks(view, params, line)')],
+      ['以前和以后放反了', source.replace('motionTracks(view, params, line, { from: was, to: bar })', 'motionTracks(view, params, line, { from: bar, to: was })')],
+      ['两段放反了', source.replace('act.landed ? afterDoorTracks', '!act.landed ? afterDoorTracks')],
+      ['门揭晓了不换后一段', source.replace('}, [act]);\n  // 中间', '}, [door]);\n  // 中间')],
+      ['点一下不跳到最后', source.replace('onNextInput(() => setDoorAct(null))', 'undefined')],
+      ['上一步的门还算数', source.replace('doorAct.entry === last ? doorAct', 'doorAct.entry !== null ? doorAct')],
+      ['揭晓以前页面就是新的', source.replace('? atDoor(before, view, door) : view', '? view : view')],
+      ['揭晓以前赶车的那一条就是新的', source.replace('? view : before;', '? view : view;')],
+      ['揭晓了页面不换', source.replace('landed: true })}', 'landed: false })}')],
+      ['根元素没挂 ref', source.replace('<main className="shift" ref={rootRef}>', '<main className="shift">')],
     ];
-    for (const mutated of broken) {
-      expect(mutated).not.toBe(source);
-      expect(missingWiring(mutated, wiring)).not.toEqual([]);
+    for (const [name, mutated] of broken) {
+      expect(mutated, name).not.toBe(source);
+      expect(missingWiring(mutated, wiring), name).not.toEqual([]);
     }
+  });
+
+  it('门开到一半时哪一块都不能先漏出门里什么样：页面上的每一块都照 page 画，没有一块直接拿这一步以后的 View', () => {
+    /** 主界面画出来的那一段（return 以后）里，交给各块的 View 和钟点写的是什么；写成 view 就是揭晓以前已经知道了。 */
+    const drawnFrom = (source: string): string[] => {
+      const drawn = source.slice(source.indexOf('return (\n    <main'));
+      return [...drawn.matchAll(/\b(view=\{\w+\}|now=\{[\w.]+\})/g)].map((match) => match[1] ?? '');
+    };
+    const source = shiftScreenSource.replace(/\r\n/g, '\n');
+    // 赶车那一条的钟点，然后是时间轴、平面图、布草车、任务单、动作栏。
+    const want = ['now={page.minute}', 'view={page}', 'view={page}', 'view={page}', 'view={page}', 'view={page}'];
+    expect(drawnFrom(source)).toEqual(want);
+    // 赶车的那一条揭晓以前照确认以前的，也不写刚才变了几分钟；动作栏只写在敲哪间的门。
+    const held = [
+      ['余量和把握照 shown', 'const bar = useMemo(() => busBar(shown, params, line), [shown, params, line]);'],
+      ['揭晓以前不写刚才变了几分钟', 'change={shown === view ? slackChange(before, view, params) : 0}'],
+      ['揭晓以后才写这扇门定了什么', 'door={door === null ? null : { ...door, told: act === null || act.landed }}'],
+    ] as const;
+    expect(missingWiring(source, held)).toEqual([]);
+    // 自检：哪一块换成 view 都抓得到。
+    expect(drawnFrom(source.replace('<TaskSheet view={page}', '<TaskSheet view={view}'))).not.toEqual(want);
+    expect(drawnFrom(source.replace('now={page.minute}', 'now={view.minute}'))).not.toEqual(want);
+    expect(missingWiring(source.replace('busBar(shown, params, line)', 'busBar(view, params, line)'), held)).not.toEqual([]);
   });
 });
 

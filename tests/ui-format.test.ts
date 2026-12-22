@@ -1,15 +1,20 @@
 /**
  * 编号写成文字（src/ui/format.ts）的单元测试：每个编号取的是语言包里对应的那一句，数据原样传进去，时刻换成钟点。
- * 已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、已经在服务间时休息不写步行、
- * 收工时还不知道摘牌的请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么、补完货、休息完，
- * 以及跟在后面的在门口看到的摘牌）、复制链接的结果，
- * 以及结算页的三边、结论、遗憾值、显示切换（只看对手的那个跟着对手换）、罚时的格子、强制下班的说明、三种记号的提示文字、
- * 事后看（每一步的两行：你做了什么按动作和结果，全知那时会做什么、要先等到几点；敲门被拒那一句）和房里多乱那一句
- * （MESS_LUCK_SLACK 两侧和四舍五入的边界）都查；本机成绩（关口以后的第 3 批）：复制两种按钮的字和提示、复制挑战的那段话
- * （第一次和练习、早晚一样的三种比法、链接放在最后），结算页"你的记录"的几句（第一次、练习时和以前最好的一次比的三种、
- * 旧版本、存没存下）和首页的上次成绩（这一班玩过一次、几次，没玩过写上次那一班）也查。
- * 语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处钉住中文的样子）。
- * 最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
+ *
+ * 1. 主界面：已知信息、方块说明、非法动作的 21 个原因、预览的标题和几句代价（含之后只能休息、休息的规矩、已经在服务间时休息
+ *    不写步行、收工时还不知道摘牌的请勿打扰房）、房间描述和动作栏里上一个动作的结果（开门看到、敲门被拒、主管报了什么、补完货、
+ *    休息完，以及跟在后面的在门口看到的摘牌）。
+ * 2. 复制：两种按钮的字和提示；复制挑战的那段话：赶的是哪班车、赶没赶上（四种章各一句），几颗星和违规，和老手、全知比的几种
+ *    说法，第一次和练习，判负，链接放在最后。
+ * 3. 本机成绩：结算页"你的记录"的几句（第一次、练习时和以前最好的一次比的三种、旧版本、存没存下）和首页的上次成绩。
+ * 4. 结算页：五边的名字、和对手比的结论、遗憾值、几颗星凭什么和再早几分钟、两本账、罚过时的说明、章后面和下面的句子、显示切换
+ *    （只看对手的那个跟着对手换）、罚时的格子、强制下班的说明、三种记号的提示文字、事后看（每一步的两行，敲门被拒那一句）和房里
+ *    多乱那一句（MESS_LUCK_SLACK 两侧和四舍五入的边界）；回放里说的话和两边比的那一句；和上一局比的几句。
+ * 5. 首页和"怎么玩"用的几个函数，这里只查取的是哪一条、数从参数读；中文的样子在 tests/ui-home.test.tsx。
+ *
+ * 考勤卡和留言卡的句子在 tests/ui-cards-render.test.tsx，主界面贴顶那一条的句子在 BusBar 的测试里，要回应的事件在
+ * tests/ui-events.test.tsx。语言包用中文的表（src/content/zh/ui.ts），预期的文字也从表里取，不在测试里另写一份句子（只有几处
+ * 钉住中文的样子）。最后用测试语言包（tests/helpers/language.tsx）再调一遍：文字全都取自传进来的表，结果里没有中文。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -31,48 +36,74 @@ import {
   type View,
   type World,
 } from '../src/engine';
+import type { BusResult } from '../src/ui/bus';
+import { FIRST_CARD } from '../src/ui/card';
+import { COMPARE_PARTS, type CompareDeed, type Comparison } from '../src/ui/compare';
 import {
+  accountsText,
   actionTitle,
   adviceText,
+  busText,
   cannotText,
   challengeText,
+  clueLines,
+  compareLines,
   copyLabel,
   copyNoteText,
   crossCauseText,
   crossTitle,
   descriptionText,
   didText,
+  entryText,
   factText,
   failureText,
+  flagText,
   forcedNote,
+  guideNotes,
+  guideRoomText,
+  homeFacts,
   homeRecordText,
   illegalText,
   knotTitle,
   MESS_LUCK_SLACK,
+  messLeanText,
   messLuckText,
   momentText,
   openedText,
+  penalisedText,
   penaltyCell,
   planLines,
+  playText,
+  previewTitle,
+  raceText,
   recordLines,
   recordNote,
   refusalsText,
   regretText,
+  replayLineText,
   resultLines,
   roomSummary,
   routeLabelText,
   shownText,
   sideName,
+  stampNote,
   stampText,
+  starLines,
+  stayClueText,
   tagText,
+  tierNote,
   verdictText,
+  versusText,
   violationsText,
   waitTitle,
 } from '../src/ui/format';
+import { ENTRY_ORDER } from '../src/ui/outline';
 import { previewAction, type ActionPlan } from '../src/ui/preview';
+import type { BestPlay, PlayOutcome, PlayResult, ScoredPlay } from '../src/ui/records';
+import type { Race, ReplayDeed, ReplayLine, ReplaySide } from '../src/ui/replay';
 import { roomInfos, type RoomFact, type RoomInfo, type RoomTag } from '../src/ui/rooms';
-import type { BestPlay, PlayResult, ScoredPlay } from '../src/ui/records';
-import type { MessLuck, PromptFact, ScoreCard, Segment } from '../src/ui/settlement';
+import { RIVALS, type Rival } from '../src/ui/route';
+import type { FailedSettlement, MessLuck, PromptFact, ScoreCard, ScoredSettlement, Segment, StarRating } from '../src/ui/settlement';
 import { act, errorOf, last, play, waitUntil } from './helpers/drive';
 import { TEST_UI } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
@@ -584,6 +615,24 @@ describe('actionTitle', () => {
     for (const [action, expected] of cases) expect(actionTitle(action, t)).toBe(expected);
     expect(actionTitle({ type: 'respond', option: 'a' }, t)).toBe(t.events.respondTitle);
   });
+
+  it('previewTitle：合法的回应写选项按钮上的字（做法和分钟数）；别的动作、做不了的回应同 actionTitle', () => {
+    const world = controlledWorld({ 1201: departure() }, { events: [{ type: 'lostProperty', room: 1201, valuable: false }] });
+    const start = initial(world);
+    const titleOf = (state: State, action: Action): string => {
+      const preview = previewAction(observe(world, state), world.params, action);
+      return previewTitle(action, preview.ok ? preview.plan : null, t);
+    };
+    const asked = play(world, start, act.call(), act.service(1201));
+    expect(titleOf(asked, act.respond('register'))).toBe('装袋登记，3 分钟');
+    expect(titleOf(asked, act.respond('ignore'))).toBe('不管它，0 分钟');
+    // 没有这个选项；有事件要回应时别的都做不了。
+    expect(titleOf(asked, act.respond('nothing'))).toBe(t.events.respondTitle);
+    expect(titleOf(asked, act.call())).toBe(t.preview.call);
+    // 平常的动作，做得了的。
+    expect(titleOf(start, act.call())).toBe(t.preview.call);
+    expect(titleOf(start, act.wait(3))).toBe(t.preview.wait);
+  });
 });
 
 describe('planLines', () => {
@@ -868,86 +917,220 @@ function bestPlay(result: ScoredPlay, play: number): BestPlay {
   return { finish: result.finish, lead: result.lead, regret: result.regret, play };
 }
 
+/**
+ * 一张成绩单：对写成文字有用的只有 penaltyRooms、score.penalties、forced，和几点还完车、等效下班时间（finishes），其余照样填上
+ * （hungAtQuit 由结算页直接写）。
+ */
+function cardWith(
+  penaltyRooms: Partial<ScoreCard['penaltyRooms']>,
+  penalties: Partial<ScoreCard['score']['penalties']> = {},
+  forced = false,
+  finishes: { readonly finishMinute: number; readonly equivalentFinish: number } = { finishMinute: 300, equivalentFinish: 300 },
+): ScoreCard {
+  return {
+    score: {
+      ...finishes,
+      penalties: { vipLate: 0, rushLate: 0, unfinished: 0, ...penalties },
+      roomsDone: 0,
+      walkedMinutes: 0,
+      violation: false,
+      failed: false,
+    },
+    penaltyRooms: { vipLate: [], rushLate: [], unfinished: [], ...penaltyRooms },
+    hungAtQuit: [],
+    forced,
+    log: [],
+  };
+}
+
+/** 一班的结算：等效下班时间 finish（几点还完车 returned，默认没罚过），比新手、老手早几分钟，离全知还差几分钟。 */
+interface Told {
+  readonly finish: number;
+  readonly returned?: number;
+  readonly lead?: number;
+  readonly veteranLead?: number;
+  readonly regret?: number;
+  readonly stars?: StarRating | null;
+}
+
+/** 有成绩的结算。三个对手几点下班照早晚推；几颗星由调用的地方给，不在这里算。 */
+function scoredShift(told: Told): ScoredSettlement {
+  const { finish, returned = finish, lead = 0, veteranLead = 0, regret = 0, stars = { stars: 0, next: null } } = told;
+  const at = (minute: number): ScoreCard => cardWith({}, {}, false, { finishMinute: minute, equivalentFinish: minute });
+  return {
+    kind: 'scored',
+    you: cardWith({}, {}, false, { finishMinute: returned, equivalentFinish: finish }),
+    veteran: at(finish + veteranLead),
+    novice: at(finish + lead),
+    oracle: at(finish - regret),
+    lead,
+    veteranLead,
+    regret,
+    priceOfNotKnowing: veteranLead + regret,
+    stars,
+    mess: { rooms: 12, actual: 300, expected: 300 },
+    violations: stars === null ? [{ at: 113, room: 1207, event: 'lostProperty', saved: 3 }] : [],
+    vips: [],
+  };
+}
+
+/** 判负的结算。 */
+function failedShift(): FailedSettlement {
+  const { veteran, novice, oracle } = scoredShift({ finish: 455 });
+  return { kind: 'failed', you: { walkedMinutes: 30, log: [] }, veteran, novice, oracle, failure: { at: 335, room: 1207 } };
+}
+
+/** 赶车的结果：默认赶上了 16:20（470）的车，16:05（455）下班，老手 16:08（458）也赶上了。 */
+function busOf(changes: Partial<BusResult> = {}): BusResult {
+  return { line: 470, stamp: 'caught', finish: 455, margin: 15, busesEarly: 0, veteranFinish: 458, veteranCaught: true, ...changes };
+}
+
 describe('challengeText：复制挑战的那段话', () => {
   const href = 'https://example.test/housekeeping-rush/?seed=k7m2qx&tier=weekend';
+  const { stars, noStars } = t.settlement;
+  const twoStars = scoredShift({ finish: 455, veteranLead: 3, regret: 12, stars: { stars: 2, next: null } });
 
-  it('第一次：档名、等效下班时间、比新手早几分钟、离全知还差几分钟，链接放在最后，不写练习', () => {
-    const text = challengeText({ tier: 'weekend', result: scored(455, 12, 30), play: 1 }, href, t);
+  it('第一次：档名、赶的哪班车和赶没赶上、等效下班时间、几颗星、比老手早几分钟、离全知还差几分钟，链接放在最后，不写练习', () => {
+    const text = challengeText({ tier: 'weekend', settlement: twoStars, bus: busOf(), play: 1 }, href, t);
     expect(text).toBe(
-      t.challenge.text(t.tier.weekend, '16:05', false, t.settlement.ahead(12), t.settlement.regretBehind(30), 1, href),
+      t.challenge.text(
+        t.tier.weekend,
+        t.challenge.bus.caught('16:20'),
+        '16:05',
+        stars[2],
+        t.settlement.ahead(t.settlement.veteran, 3),
+        t.settlement.regretBehind(12),
+        1,
+        href,
+      ),
     );
     expect(text).toBe(
-      `客房冲刺，周末档：我的等效下班时间是 16:05，比新手早 12 分钟，离全知还差 30 分钟。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+      `客房冲刺，周末档：我赶 16:20 的车，赶上了。等效下班时间 16:05，二星，比老手早 3 分钟，离全知还差 12 分钟。老手和你看到的一样多，全知事先知道一切。同一班，你来试试：${href}`,
     );
   });
 
+  it.each<readonly [Partial<BusResult>, string]>([
+    [{}, '赶 16:20 的车，赶上了'],
+    // 没赶上写差几分钟，是正数；早了几班不写。
+    [{ stamp: 'missed', finish: 477, margin: -7 }, '赶 16:20 的车，差 7 分钟没赶上'],
+    [{ stamp: 'missed', finish: 471, margin: -1 }, '赶 16:20 的车，差 1 分钟没赶上'],
+    [{ busesEarly: 2, finish: 425, margin: 45 }, '赶 16:20 的车，赶上了'],
+    // 违规的到得再早也不算。
+    [{ stamp: 'violation', finish: 425, margin: 45 }, '赶 16:20 的车，违规了，不算赶上'],
+  ])('赶车的半句，%o：%s', (changes, chase) => {
+    const text = challengeText({ tier: 'standard', settlement: twoStars, bus: busOf(changes), play: 1 }, href, t);
+    expect(text.startsWith(`客房冲刺，标准档：我${chase}。等效下班时间 16:05，`)).toBe(true);
+  });
+
+  it('写的是要赶的那班车，不是几点下班，也不是老手几点到', () => {
+    const text = challengeText({ tier: 'standard', settlement: twoStars, bus: busOf({ line: 490, margin: 35, busesEarly: 1 }), play: 1 }, href, t);
+    expect(text).toContain('赶 16:40 的车');
+    expect(text).not.toContain('16:20');
+    // 16:08 是老手的等效下班时间：和老手比只写早晚。
+    expect(text).not.toContain('16:08');
+  });
+
   it('还没记下（play 为 null）当第一次写', () => {
-    const facts = { tier: 'standard', result: scored(455, 12, 30) } as const;
+    const facts = { tier: 'standard', settlement: twoStars, bus: busOf() } as const;
     expect(challengeText({ ...facts, play: null }, href, t)).toBe(challengeText({ ...facts, play: 1 }, href, t));
     // 中文的表里第 0 次和第 1 次写出来一样，测试语言照原样带上参数，才看得出交进去的是 1。
     expect(challengeText({ ...facts, play: null }, href, TEST_UI)).toBe(challengeText({ ...facts, play: 1 }, href, TEST_UI));
   });
 
   it('练习：写明是第几次、练习', () => {
-    const text = challengeText({ tier: 'tight', result: scored(455, 12, 30), play: 3 }, href, t);
-    expect(text).toBe(t.challenge.text(t.tier.tight, '16:05', false, t.settlement.ahead(12), t.settlement.regretBehind(30), 3, href));
-    expect(text).toContain('我第 3 次玩这一班（练习），等效下班时间 16:05');
+    const facts = { tier: 'tight', settlement: twoStars, bus: busOf() } as const;
+    const text = challengeText({ ...facts, play: 3 }, href, t);
+    expect(text.startsWith('客房冲刺，紧档：我第 3 次玩这一班（练习），赶 16:20 的车，赶上了。等效下班时间 16:05，')).toBe(true);
     expect(text.endsWith(href)).toBe(true);
-    // 第 2 次就是练习（第一次以后都是）。
-    const second = challengeText({ tier: 'tight', result: scored(455, 12, 30), play: 2 }, href, t);
-    expect(second).toContain('我第 2 次玩这一班（练习），等效下班时间 16:05');
+    // 第 2 次就是练习（第一次以后都是），第 1 次不写。
+    expect(challengeText({ ...facts, play: 2 }, href, t)).toContain('我第 2 次玩这一班（练习），赶 16:20 的车');
+    expect(challengeText({ ...facts, play: 1 }, href, t)).not.toContain('练习');
   });
 
-  it('和新手、全知比的两个半句同结算页：晚、一样、比全知还早', () => {
-    const behind = challengeText({ tier: 'standard', result: scored(500, -7, -3), play: 1 }, href, t);
-    expect(behind).toContain(t.settlement.behind(7));
-    expect(behind).toContain(t.settlement.regretAhead(3));
-    const even = challengeText({ tier: 'standard', result: scored(500, 0, 0), play: 1 }, href, t);
-    expect(even).toContain(t.settlement.even);
-    expect(even).toContain(t.settlement.regretEven);
+  it('和老手、全知比的两个半句同结算页：晚、一样、比全知还早；和新手比的不写', () => {
+    const told = (settlement: ScoredSettlement): string => challengeText({ tier: 'standard', settlement, bus: busOf(), play: 1 }, href, t);
+    const behind = told(scoredShift({ finish: 500, veteranLead: -7, regret: -3, lead: 44 }));
+    expect(behind).toContain('比老手晚 7 分钟，比全知还早 3 分钟');
+    expect(behind).not.toContain('44');
+    expect(behind).not.toContain('新手');
+    expect(told(scoredShift({ finish: 500, veteranLead: 0, regret: 0, lead: 44 }))).toContain('和老手一样，和全知一样');
   });
 
-  it('等效下班时间过了 24 点也照 toClock 写', () => {
-    const late = challengeText({ tier: 'standard', result: scored(1250, -727, 800), play: 1 }, href, t);
-    expect(late).toContain(toClock(1250));
+  it('四种星级各写各的', () => {
+    const texts = ([0, 1, 2, 3] as const).map((count) =>
+      challengeText({ tier: 'standard', settlement: scoredShift({ finish: 455, stars: { stars: count, next: null } }), bus: busOf(), play: 1 }, href, t),
+    );
+    expect(texts.map((text) => /16:05，([^，]+)，/.exec(text)?.[1])).toEqual(['没有星', '一星', '二星', '三星']);
   });
 
-  it('记了违规：成绩后面写明记了违规，别的照写（第一次、练习都是）', () => {
-    const text = challengeText({ tier: 'weekend', result: scored(455, 12, 30, true), play: 1 }, href, t);
-    expect(text).toBe(t.challenge.text(t.tier.weekend, '16:05', true, t.settlement.ahead(12), t.settlement.regretBehind(30), 1, href));
+  it('写等效下班时间，不写几点还完车；过了 24 点也照 toClock 写', () => {
+    const fined = challengeText({ tier: 'standard', settlement: scoredShift({ finish: 455, returned: 410 }), bus: busOf(), play: 1 }, href, t);
+    expect(fined).toContain('等效下班时间 16:05');
+    expect(fined).not.toContain(toClock(410));
+    const late = challengeText(
+      { tier: 'standard', settlement: scoredShift({ finish: 1250 }), bus: busOf({ stamp: 'missed', finish: 1250, margin: -780 }), play: 1 },
+      href,
+      t,
+    );
+    expect(late).toContain(`等效下班时间 ${toClock(1250)}`);
+  });
+
+  it('记了违规：不算赶上，几颗星那里写违规、不计星，别的照写（第一次、练习都是）', () => {
+    const settlement = scoredShift({ finish: 455, veteranLead: 12, regret: 30, stars: null });
+    const bus = busOf({ stamp: 'violation' });
+    const text = challengeText({ tier: 'weekend', settlement, bus, play: 1 }, href, t);
+    expect(text).toContain(noStars);
     expect(text).toBe(
-      `客房冲刺，周末档：我的等效下班时间是 16:05（记了违规），比新手早 12 分钟，离全知还差 30 分钟。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+      `客房冲刺，周末档：我赶 16:20 的车，违规了，不算赶上。等效下班时间 16:05，违规，不计星，比老手早 12 分钟，离全知还差 30 分钟。老手和你看到的一样多，全知事先知道一切。同一班，你来试试：${href}`,
     );
-    expect(challengeText({ tier: 'weekend', result: scored(455, 12, 30, true), play: 2 }, href, t)).toContain(
-      '我第 2 次玩这一班（练习），等效下班时间 16:05（记了违规），比新手早 12 分钟',
+    expect(challengeText({ tier: 'weekend', settlement, bus, play: 2 }, href, t)).toContain(
+      '我第 2 次玩这一班（练习），赶 16:20 的车，违规了，不算赶上。等效下班时间 16:05，违规，不计星',
     );
   });
 
-  it('判负：只写判负了（没有成绩可比），链接照放在最后；练习写第几次', () => {
-    const text = challengeText({ tier: 'tight', result: FAILED, play: 1 }, href, t);
-    expect(text).toBe(t.challenge.failedText(t.tier.tight, 1, href));
-    expect(text).toBe(`客房冲刺，紧档：我在这一班判负了。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`);
-    expect(challengeText({ tier: 'tight', result: FAILED, play: null }, href, t)).toBe(text);
-    expect(challengeText({ tier: 'tight', result: FAILED, play: 3 }, href, t)).toBe(
-      `客房冲刺，紧档：我第 3 次玩这一班（练习），判负了。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+  it('判负：写赶哪班车、判负了，没有成绩可比，链接照放在最后；练习写第几次', () => {
+    const facts = { tier: 'tight', settlement: failedShift(), bus: busOf({ stamp: 'failed', finish: null, margin: null }) } as const;
+    const text = challengeText({ ...facts, play: 1 }, href, t);
+    expect(text).toBe(t.challenge.failedText(t.tier.tight, t.challenge.bus.failed('16:20'), 1, href));
+    expect(text).toBe(`客房冲刺，紧档：我赶 16:20 的车，判负了。同一班，你来试试：${href}`);
+    expect(challengeText({ ...facts, play: null }, href, t)).toBe(text);
+    expect(challengeText({ ...facts, play: 3 }, href, t)).toBe(
+      `客房冲刺，紧档：我第 3 次玩这一班（练习），赶 16:20 的车，判负了。同一班，你来试试：${href}`,
     );
   });
 });
+
+/** "你的记录"那几句只看的几样；考勤卡、上一次的走法、留言卡是别的几块的事（CardBlock、CompareBlock、NoteBlock）。 */
+type RecordFacts = Omit<PlayOutcome, 'card' | 'previousMoves' | 'note'>;
+
+function outcomeOf(facts: RecordFacts): PlayOutcome {
+  return { ...facts, card: FIRST_CARD, previousMoves: null, note: null };
+}
+
+/** "你的记录"那几句。 */
+function recordLinesOf(facts: RecordFacts, ui: UiText): string[] {
+  return recordLines(outcomeOf(facts), ui);
+}
+
+/** "你的记录"最后那一句小字。 */
+function recordNoteOf(facts: RecordFacts, ui: UiText): string {
+  return recordNote(outcomeOf(facts), ui);
+}
 
 describe('recordLines、recordNote：结算页"你的记录"', () => {
   const result = scored(455, 12, 30);
 
   it('第一次：一句，这次算数、再玩算练习；存下了写成绩只存在这个浏览器里，没存下写没能存下', () => {
     const first = { play: 1, result, first: result, previousBest: null, stale: false, saved: true };
-    expect(recordLines(first, t)).toEqual([t.records.firstPlay]);
-    expect(recordNote(first, t)).toBe(t.records.local);
-    expect(recordNote({ ...first, saved: false }, t)).toBe(t.records.notSaved);
+    expect(recordLinesOf(first, t)).toEqual([t.records.firstPlay]);
+    expect(recordNoteOf(first, t)).toBe(t.records.local);
+    expect(recordNoteOf({ ...first, saved: false }, t)).toBe(t.records.notSaved);
     expect(t.records.local).toContain('只存在这个浏览器里');
   });
 
   it('以前有别的版本的记录：只一句，换成改过以后第一次、那时的成绩不拿来比（不说"第一次玩完这一班"）', () => {
     const first = { play: 1, result, first: result, previousBest: null, stale: true, saved: true };
-    expect(recordLines(first, t)).toEqual([t.records.staleFirst]);
+    expect(recordLinesOf(first, t)).toEqual([t.records.staleFirst]);
     expect(t.records.staleFirst).toContain('那时的成绩不拿来比');
     expect(t.records.staleFirst).not.toContain(t.records.firstPlay);
   });
@@ -961,27 +1144,27 @@ describe('recordLines、recordNote：结算页"你的记录"', () => {
       stale: false,
       saved: true,
     };
-    expect(recordLines(outcome, t)).toEqual([
+    expect(recordLinesOf(outcome, t)).toEqual([
       t.records.practice(3, t.records.playScored('16:30')),
       t.records.newBest('16:11', 2, 6),
     ]);
-    expect(recordLines(outcome, t)[0]).toBe('这是你第 3 次玩完这一班，算练习；算数的是第一次，等效下班时间 16:30。');
-    expect(recordLines(outcome, t)[1]).toBe('你在这一班原来最好的是第 2 次，16:11；这次早 6 分钟，是新的最好。');
+    expect(recordLinesOf(outcome, t)[0]).toBe('这是你第 3 次玩完这一班，算练习；算数的是第一次，等效下班时间 16:30。');
+    expect(recordLinesOf(outcome, t)[1]).toBe('你在这一班原来最好的是第 2 次，16:11；这次早 6 分钟，是新的最好。');
   });
 
   it('练习：和以前最好的一次一样、比它晚（写它是第几次）', () => {
     const base = { play: 2, result, first: result, stale: false, saved: true };
-    expect(recordLines({ ...base, previousBest: bestPlay(result, 1) }, t)).toEqual([
+    expect(recordLinesOf({ ...base, previousBest: bestPlay(result, 1) }, t)).toEqual([
       t.records.practice(2, t.records.playScored('16:05')),
       t.records.tieBest('16:05', 1),
     ]);
     expect(t.records.tieBest('16:05', 1)).toBe('你在这一班最好的是第 1 次，16:05；这次一样早。');
     // 最好的一次是练习的那一次时写它是第几次。
-    expect(recordLines({ ...base, play: 4, previousBest: bestPlay(result, 3) }, t)).toEqual([
+    expect(recordLinesOf({ ...base, play: 4, previousBest: bestPlay(result, 3) }, t)).toEqual([
       t.records.practice(4, t.records.playScored('16:05')),
       t.records.tieBest('16:05', 3),
     ]);
-    expect(recordLines({ ...base, previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } }, t)).toEqual([
+    expect(recordLinesOf({ ...base, previousBest: { finish: 440, lead: 27, regret: 15, play: 1 } }, t)).toEqual([
       t.records.practice(2, t.records.playScored('16:05')),
       t.records.belowBest('15:50', 1, 15),
     ]);
@@ -989,23 +1172,23 @@ describe('recordLines、recordNote：结算页"你的记录"', () => {
 
   it('第一次判负：一句，这一班的第一次算判负（旧版本玩过的换成改过以后的那一句）；第一次违规：这次算数，再加一句记了违规、不算最好的一次', () => {
     const failed = { play: 1, result: FAILED, first: FAILED, previousBest: null, stale: false, saved: true };
-    expect(recordLines(failed, t)).toEqual([t.records.firstFailed]);
+    expect(recordLinesOf(failed, t)).toEqual([t.records.firstFailed]);
     expect(t.records.firstFailed).toContain('第一次就判负了，这一班的第一次算判负');
-    expect(recordLines({ ...failed, stale: true }, t)).toEqual([t.records.staleFirstFailed]);
+    expect(recordLinesOf({ ...failed, stale: true }, t)).toEqual([t.records.staleFirstFailed]);
     expect(t.records.staleFirstFailed).toContain('那时的成绩不拿来比');
     const violation = scored(440, 27, 15, true);
     const first = { play: 1, result: violation, first: violation, previousBest: null, stale: false, saved: true };
-    expect(recordLines(first, t)).toEqual([t.records.firstPlay, t.records.thisViolation]);
-    expect(recordLines({ ...first, stale: true }, t)).toEqual([t.records.staleFirst, t.records.thisViolation]);
+    expect(recordLinesOf(first, t)).toEqual([t.records.firstPlay, t.records.thisViolation]);
+    expect(recordLinesOf({ ...first, stale: true }, t)).toEqual([t.records.staleFirst, t.records.thisViolation]);
     expect(t.records.thisViolation).toBe('这一次记了违规，不算最好的一次。');
   });
 
   it('练习：算数的第一次是判负、违规的照实写；这一次判负、违规的不和最好的一次比；以前一次都不算最好的，这一次是最好的', () => {
     const base = { play: 3, result, first: FAILED, previousBest: null, stale: false, saved: true };
-    expect(recordLines(base, t)).toEqual([t.records.practice(3, t.records.playFailed), t.records.firstBest]);
-    expect(recordLines(base, t)[0]).toBe('这是你第 3 次玩完这一班，算练习；算数的是第一次，判负了。');
+    expect(recordLinesOf(base, t)).toEqual([t.records.practice(3, t.records.playFailed), t.records.firstBest]);
+    expect(recordLinesOf(base, t)[0]).toBe('这是你第 3 次玩完这一班，算练习；算数的是第一次，判负了。');
     const firstViolation = scored(480, 0, 50, true);
-    expect(recordLines({ ...base, first: firstViolation, previousBest: bestPlay(scored(470, 10, 40), 2) }, t)).toEqual([
+    expect(recordLinesOf({ ...base, first: firstViolation, previousBest: bestPlay(scored(470, 10, 40), 2) }, t)).toEqual([
       t.records.practice(3, t.records.playViolation('16:30')),
       t.records.newBest('16:20', 2, 15),
     ]);
@@ -1014,15 +1197,23 @@ describe('recordLines、recordNote：结算页"你的记录"', () => {
     );
     // 这一次判负：不比（没有成绩）；这一次违规：比最好的还早也不比，写不算最好的一次。
     const previousBest = bestPlay(scored(470, 10, 40), 2);
-    expect(recordLines({ ...base, first: result, result: FAILED, previousBest }, t)).toEqual([
+    expect(recordLinesOf({ ...base, first: result, result: FAILED, previousBest }, t)).toEqual([
       t.records.practice(3, t.records.playScored('16:05')),
       t.records.thisFailed,
     ]);
-    expect(recordLines({ ...base, first: result, result: scored(440, 27, 15, true), previousBest }, t)).toEqual([
+    expect(recordLinesOf({ ...base, first: result, result: scored(440, 27, 15, true), previousBest }, t)).toEqual([
       t.records.practice(3, t.records.playScored('16:05')),
       t.records.thisViolation,
     ]);
     expect(t.records.thisFailed).toBe('这一次判负。');
+  });
+});
+
+describe('playText：一次成绩的说法', () => {
+  it('有成绩的写等效下班时间，记了违规的写明，判负的只写判负了', () => {
+    expect(playText(scored(455, 12, 30), t)).toBe('等效下班时间 16:05');
+    expect(playText(scored(455, 12, 30, true), t)).toBe('等效下班时间 16:05（记了违规）');
+    expect(playText(FAILED, t)).toBe('判负了');
   });
 });
 
@@ -1051,7 +1242,7 @@ describe('homeRecordText：首页的上次成绩', () => {
 
   it('没玩过这一班：上次玩完的那一班的档、等效下班时间、和新手、全知比的两个半句', () => {
     expect(homeRecordText({ kind: 'last', tier: 'tight', last: scored(455, -5, 0) }, t)).toBe(
-      t.records.homeLast(t.tier.tight, t.records.playScored('16:05'), t.settlement.behind(5), t.settlement.regretEven),
+      t.records.homeLast(t.tier.tight, t.records.playScored('16:05'), t.settlement.behind(t.settlement.novice, 5), t.settlement.regretEven),
     );
     expect(homeRecordText({ kind: 'last', tier: 'tight', last: scored(455, -5, 0) }, t)).toBe(
       '上次（紧档）：等效下班时间 16:05，比新手晚 5 分钟，和全知一样。',
@@ -1073,29 +1264,6 @@ describe('homeRecordText：首页的上次成绩', () => {
     );
   });
 });
-
-/** 一张成绩单：只有 penaltyRooms、score.penalties 和 forced 对写成文字有用，其余照样填上（hungAtQuit 由结算页直接写）。 */
-function cardWith(
-  penaltyRooms: Partial<ScoreCard['penaltyRooms']>,
-  penalties: Partial<ScoreCard['score']['penalties']> = {},
-  forced = false,
-): ScoreCard {
-  return {
-    score: {
-      finishMinute: 300,
-      penalties: { vipLate: 0, rushLate: 0, unfinished: 0, ...penalties },
-      equivalentFinish: 300,
-      roomsDone: 0,
-      walkedMinutes: 0,
-      violation: false,
-      failed: false,
-    },
-    penaltyRooms: { vipLate: [], rushLate: [], unfinished: [], ...penaltyRooms },
-    hungAtQuit: [],
-    forced,
-    log: [],
-  };
-}
 
 /** 事后看的一段：默认 10:05（95）开始打给主管、97 挂断，亏 5 分钟，全知那时会去做 1305（next 也是 1305）。 */
 function segment(overrides: Partial<Segment> = {}): Segment {
@@ -1141,12 +1309,9 @@ function messBy(diff: number): MessLuck {
 }
 
 describe('结算页', () => {
-  it('sideName：你、新手、全知，三个两两不同', () => {
-    expect(sideName('you', t)).toBe(t.settlement.you);
-    expect(sideName('novice', t)).toBe(t.settlement.novice);
-    expect(sideName('oracle', t)).toBe(t.settlement.oracle);
-    expect(t.settlement.oracle).toBe('全知');
-    expect(new Set([t.settlement.you, t.settlement.novice, t.settlement.oracle]).size).toBe(3);
+  it('sideName：你、上一局、老手、新手、全知', () => {
+    expect((['you', ...RIVALS] as const).map((side) => sideName(side, t))).toEqual(['你', '上一局', '老手', '新手', '全知']);
+    expect(RIVALS).toHaveLength(4);
   });
 
   it('regretText：大于 0 是离全知还差几分钟，0 是一样，小于 0 是比全知还早（分钟数写正的）；边界 1、0、-1', () => {
@@ -1161,33 +1326,113 @@ describe('结算页', () => {
     expect(regretText(-3, t)).toBe('比全知还早 3 分钟');
   });
 
-  it('verdictText：早、晚各写分钟数，一样是一句；早和晚的句子不同', () => {
-    expect(verdictText({ code: 'ahead', minutes: 23 }, t)).toBe(t.settlement.ahead(23));
-    expect(verdictText({ code: 'behind', minutes: 5 }, t)).toBe(t.settlement.behind(5));
-    expect(verdictText({ code: 'even', minutes: 0 }, t)).toBe(t.settlement.even);
-    expect(t.settlement.ahead(23)).toContain('23');
-    expect(t.settlement.behind(23)).toContain('23');
-    expect(t.settlement.ahead(23)).not.toBe(t.settlement.behind(23));
+  it('verdictText、versusText：早、晚各写对手的名字和分钟数，一样是一句；lead 正数是你早，负数是你晚（分钟数写正的）', () => {
+    expect(verdictText({ code: 'ahead', minutes: 23 }, 'novice', t)).toBe('比新手早 23 分钟');
+    expect(verdictText({ code: 'behind', minutes: 5 }, 'veteran', t)).toBe('比老手晚 5 分钟');
+    expect(verdictText({ code: 'even', minutes: 0 }, 'oracle', t)).toBe('和全知一样');
+    for (const rival of RIVALS) {
+      const who = sideName(rival, t);
+      expect(versusText(23, rival, t)).toBe(t.settlement.ahead(who, 23));
+      expect(versusText(1, rival, t)).toBe(t.settlement.ahead(who, 1));
+      expect(versusText(0, rival, t)).toBe(t.settlement.even(who));
+      expect(versusText(-1, rival, t)).toBe(t.settlement.behind(who, 1));
+      expect(versusText(-5, rival, t)).toBe(t.settlement.behind(who, 5));
+    }
+    expect(versusText(-5, 'last', t)).toBe('比上一局晚 5 分钟');
+  });
+
+  it('starLines：几颗星、凭什么，再早几分钟就多一颗；违规的只写不计星', () => {
+    const { standard } = PARAMS;
+    const linesOf = (told: Partial<Told>, params: Params = standard): string[] => starLines(scoredShift({ finish: 455, ...told }), params, t);
+    // 三星凭离全知多近（界线从参数读），二星凭比老手早，一星凭比新手早，没有星写和新手比。
+    const all = { lead: 40, veteranLead: 3, regret: 8 };
+    expect(linesOf({ ...all, stars: { stars: 3, next: null } })).toEqual(['三星，离全知不超过 10 分钟']);
+    expect(linesOf({ ...all, stars: { stars: 2, next: { stars: 3, minutes: 4 } } })).toEqual(['二星，比老手早 3 分钟', '再早 4 分钟就是三星']);
+    expect(linesOf({ ...all, stars: { stars: 1, next: { stars: 2, minutes: 6 } } })).toEqual(['一星，比新手早 40 分钟', '再早 6 分钟就是二星']);
+    // 离全知只差一点时，下一颗直接是三星。
+    expect(linesOf({ ...all, stars: { stars: 1, next: { stars: 3, minutes: 1 } } })).toEqual(['一星，比新手早 40 分钟', '再早 1 分钟就是三星']);
+    expect(linesOf({ lead: -5, stars: { stars: 0, next: { stars: 1, minutes: 6 } } })).toEqual(['没有星，比新手晚 5 分钟', '再早 6 分钟就是一星']);
+    expect(linesOf({ lead: 0, stars: { stars: 0, next: { stars: 1, minutes: 1 } } })).toEqual(['没有星，和新手一样', '再早 1 分钟就是一星']);
+    const strict: Params = { ...standard, stars: { ...standard.stars, threeStarRegret: 7 } };
+    expect(linesOf({ stars: { stars: 3, next: null } }, strict)).toEqual(['三星，离全知不超过 7 分钟']);
+    expect(linesOf({ ...all, stars: null })).toEqual(['违规，不计星']);
+  });
+
+  it('accountsText：两本账：离全知还差多少，老手（也）要差多少（不知情的代价），你和老手差多少；你比老手早时写里面有运气', () => {
+    const textOf = (told: Partial<Told>): string => accountsText(scoredShift({ finish: 455, ...told }), t);
+    // 离全知差 12，比老手早 3，所以老手离全知差 15。
+    expect(textOf({ regret: 12, veteranLead: 3 })).toBe(
+      '离全知还差 12 分钟。老手看到的和你一样多，也要差 15 分钟，这是不知情的代价；你比老手早 3 分钟，里面有运气。',
+    );
+    expect(textOf({ regret: 20, veteranLead: -5 })).toBe(
+      '离全知还差 20 分钟。老手看到的和你一样多，也要差 15 分钟，这是不知情的代价；你比老手晚 5 分钟。',
+    );
+    expect(textOf({ regret: 1, veteranLead: 0 })).toBe(
+      '离全知还差 1 分钟。老手看到的和你一样多，也要差 1 分钟，这是不知情的代价；你和老手一样。',
+    );
+    // 你自己不比全知晚：老手不是"也要"差，写成它离全知还差几分钟。
+    expect(textOf({ regret: 0, veteranLead: 19 })).toBe(
+      '和全知一样。老手看到的和你一样多，离全知还差 19 分钟，这是不知情的代价；你比老手早 19 分钟，里面有运气。',
+    );
+    expect(textOf({ regret: -2, veteranLead: 5 })).toBe(
+      '比全知还早 2 分钟。老手看到的和你一样多，离全知还差 3 分钟，这是不知情的代价；你比老手早 5 分钟，里面有运气。',
+    );
+    // 老手和全知一样早。
+    expect(textOf({ regret: 5, veteranLead: -5 })).toBe('离全知还差 5 分钟。老手看到的和你一样多，今天做得和全知一样早；你比老手晚 5 分钟。');
+    expect(textOf({ regret: -2, veteranLead: 2 })).toBe(
+      '比全知还早 2 分钟。老手看到的和你一样多，今天做得和全知一样早；你比老手早 2 分钟，里面有运气。',
+    );
+  });
+
+  it('penalisedText：罚过时的写几点还完车、罚几分钟、合几点；没罚过为 null', () => {
+    const card = (finishMinute: number, equivalentFinish: number): ScoreCard => cardWith({}, {}, false, { finishMinute, equivalentFinish });
+    expect(penalisedText(card(440, 470), t)).toBe('15:50 还完车，罚 30 分钟，合 16:20。');
+    expect(penalisedText(card(440, 440), t)).toBeNull();
+  });
+
+  it('stampNote：章后面跟的一句：踩着点、早了几班，一般的赶上没有；没赶上写车几分钟前开走了；违规、判负写不算赶上', () => {
+    expect(stampNote(busOf({ margin: 0, finish: 470 }), t)).toBe('车门正要关');
+    expect(stampNote(busOf({ margin: 1, finish: 469 }), t)).toBeNull();
+    expect(stampNote(busOf({ margin: 19, finish: 451 }), t)).toBeNull();
+    expect(stampNote(busOf({ margin: 20, finish: 450, busesEarly: 1 }), t)).toBe('早了 1 班');
+    expect(stampNote(busOf({ margin: 45, finish: 425, busesEarly: 2 }), t)).toBe('早了 2 班');
+    expect(stampNote(busOf({ stamp: 'missed', margin: -7, finish: 477 }), t)).toBe('车 7 分钟前开走了');
+    // 违规的早到、踩着点都不写早了几班、车门正要关。
+    expect(stampNote(busOf({ stamp: 'violation', margin: 45, finish: 425 }), t)).toBe('不算赶上');
+    expect(stampNote(busOf({ stamp: 'violation', margin: 0, finish: 470 }), t)).toBe('不算赶上');
+    expect(stampNote(busOf({ stamp: 'failed', margin: null, finish: null }), t)).toBe('没有成绩，不算赶上');
+  });
+
+  it('busText：今天要赶的是几点的车，老手几点下班、赶没赶上；你和它一样时写"也"，都没赶上再写这一班难；违规、判负的不写"也"', () => {
+    const late = { veteranFinish: 478, veteranCaught: false };
+    const missed = { stamp: 'missed', margin: -7, finish: 477 } as const;
+    expect(busText(busOf(), t)).toBe('今天要赶的是 16:20 的车。老手 16:08，也赶上了。');
+    expect(busText(busOf(late), t)).toBe('今天要赶的是 16:20 的车。老手 16:28，没赶上。');
+    expect(busText(busOf(missed), t)).toBe('今天要赶的是 16:20 的车。老手 16:08，赶上了。');
+    expect(busText(busOf({ ...missed, ...late }), t)).toBe('今天要赶的是 16:20 的车。老手 16:28，也没赶上：今天这一班难。');
+    for (const stamp of ['violation', 'failed'] as const) {
+      expect(busText(busOf({ stamp }), t), stamp).toBe('今天要赶的是 16:20 的车。老手 16:08，赶上了。');
+      expect(busText(busOf({ stamp, ...late }), t), stamp).toBe('今天要赶的是 16:20 的车。老手 16:28，没赶上。');
+    }
+    expect(busText(busOf({ line: 490 }), t)).toContain('16:40 的车');
   });
 
   it('shownText：三个切换按钮的字；两条都看、只看你不随对手变，只看对手的那个写对手的名字', () => {
-    for (const rival of ['novice', 'oracle'] as const) {
+    for (const rival of RIVALS) {
       expect(shownText('both', rival, t)).toBe(t.settlement.shownBoth);
       expect(shownText('you', rival, t)).toBe(t.settlement.shownYou);
     }
-    expect(shownText('rival', 'novice', t)).toBe(t.settlement.shownRival(t.settlement.novice));
-    expect(shownText('rival', 'oracle', t)).toBe(t.settlement.shownRival(t.settlement.oracle));
-    expect(shownText('rival', 'novice', t)).toBe('只看新手');
-    expect(shownText('rival', 'oracle', t)).toBe('只看全知');
+    expect(RIVALS.map((rival) => shownText('rival', rival, t))).toEqual(['只看上一局', '只看老手', '只看新手', '只看全知']);
   });
 
   it('routeLabelText：轨迹图的无障碍名称跟着显示哪几条线和对手：两条都看写你和对手，只看你写你，只看对手写对手', () => {
-    for (const rival of ['novice', 'oracle'] as const) {
+    for (const rival of RIVALS) {
       expect(routeLabelText('both', rival, t)).toBe(t.settlement.routeLabel.both(sideName(rival, t)));
       expect(routeLabelText('you', rival, t)).toBe(t.settlement.routeLabel.you);
       expect(routeLabelText('rival', rival, t)).toBe(t.settlement.routeLabel.rival(sideName(rival, t)));
     }
     expect(routeLabelText('both', 'novice', t)).toBe('轨迹图：你和新手这一班的路线');
+    expect(routeLabelText('both', 'veteran', t)).toBe('轨迹图：你和老手这一班的路线');
     expect(routeLabelText('both', 'oracle', t)).toBe('轨迹图：你和全知这一班的路线');
     expect(routeLabelText('you', 'oracle', t)).toBe('轨迹图：你这一班的路线');
     expect(routeLabelText('rival', 'novice', t)).toBe('轨迹图：新手这一班的路线');
@@ -1475,6 +1720,277 @@ describe('结算页', () => {
   });
 });
 
+/** 一步做什么，不含回应事件（act 返回的是全部动作，类型对不上）：回放和"和上一局比"共用。 */
+const STEP = {
+  restock: { type: 'restock' },
+  call: { type: 'call' },
+  break: { type: 'break' },
+  finish: { type: 'finish' },
+} as const satisfies Readonly<Record<string, ReplayDeed>>;
+
+function goTo(room: RoomId): ReplayDeed {
+  return { type: 'service', room };
+}
+
+function waitFor(minutes: number): ReplayDeed {
+  return { type: 'wait', minutes };
+}
+
+describe('回放里说的话（replayLineText）', () => {
+  const lineOf = (line: ReplayLine, rival: Rival = 'novice'): string => replayLineText(line, rival, t);
+
+  it('开工两边先做什么，一样时合成一句；从哪里起不一样；一步做什么各有说法', () => {
+    expect(lineOf({ kind: 'start', at: 0, you: STEP.call, rival: null })).toBe('开工，两边都先打给主管');
+    expect(lineOf({ kind: 'start', at: 0, you: goTo(1201), rival: STEP.call })).toBe('开工，你先去 1201，新手先打给主管');
+    expect(lineOf({ kind: 'split', at: 42, you: STEP.restock, rival: goTo(1203) }, 'veteran')).toBe('从这里起不一样：你去补货，老手去 1203');
+    const deeds: readonly (readonly [ReplayDeed, string])[] = [
+      [goTo(1201), '去 1201'],
+      [STEP.restock, '去补货'],
+      [STEP.call, '打给主管'],
+      [STEP.break, '去休息'],
+      [waitFor(5), '原地等着'],
+      [STEP.finish, '收工'],
+    ];
+    for (const [deed, text] of deeds) {
+      expect(lineOf({ kind: 'start', at: 0, you: deed, rival: null })).toBe(`开工，两边都先${text}`);
+      expect(lineOf({ kind: 'split', at: 42, you: STEP.call, rival: deed })).toBe(`从这里起不一样：你打给主管，新手${text}`);
+    }
+  });
+
+  it.each<readonly [ReplayLine, string]>([
+    [{ kind: 'onTime', at: 258, who: 'you', room: 1201, deadline: 'vip', spare: 12 }, '你做完贵宾房 1201，离时限只剩 12 分钟'],
+    [{ kind: 'onTime', at: 225, who: 'rival', room: 1202, deadline: 'rush', spare: 0 }, '新手做完前台催的 1202，正好赶上时限'],
+    [{ kind: 'onTime', at: 225, who: 'both', room: 1202, deadline: 'rush', spare: 1 }, '两边都做完前台催的 1202，离时限只剩 1 分钟'],
+    // 早不超过 15 分钟才说只剩。
+    [{ kind: 'onTime', at: 225, who: 'you', room: 1201, deadline: 'vip', spare: 15 }, '你做完贵宾房 1201，离时限只剩 15 分钟'],
+    [{ kind: 'onTime', at: 225, who: 'you', room: 1201, deadline: 'vip', spare: 16 }, '你做完贵宾房 1201，比时限早 16 分钟'],
+    [{ kind: 'late', at: 270, who: 'both', room: 1201, deadline: 'vip', minutes: 30 }, '贵宾房 1201 到时限了，两边都还没做完，罚 30 分钟'],
+    [{ kind: 'late', at: 225, who: 'you', room: 1202, deadline: 'rush', minutes: 20 }, '前台催的 1202 到时限了，你还没做完，罚 20 分钟'],
+    [{ kind: 'ahead', at: 100, who: 'you', until: null }, '你反超了'],
+    [{ kind: 'ahead', at: 100, who: 'rival', until: 130 }, '新手反超了'],
+    [{ kind: 'level', at: 100, who: 'rival', until: 130 }, '新手追平了'],
+    [{ kind: 'bus', at: 440, line: 470, spare: 30, left: 3 }, '离 16:20 的车还有 30 分钟，你还剩 3 间'],
+    [{ kind: 'bus', at: 440, line: 470, spare: 30, left: 0 }, '离 16:20 的车还有 30 分钟，你都做完了'],
+    [{ kind: 'gone', at: 470 }, '今天要赶的车开走了，你还没还完车'],
+    [{ kind: 'wasted', at: 30, who: 'rival', room: 1203, cause: 'knockRefused' }, '新手去敲 1203，没进去，白跑一趟'],
+    [{ kind: 'wasted', at: 30, who: 'you', room: 1205, cause: 'showerNoise' }, '你走到 1205 门口，听到淋浴声，没敲门'],
+    [{ kind: 'waited', at: 60, who: 'you', minutes: 15 }, '你等了 15 分钟'],
+    [{ kind: 'last', at: 400, who: 'you', also: false }, '你先做完了最后一间'],
+    [{ kind: 'last', at: 410, who: 'rival', also: true }, '新手也做完了最后一间'],
+    [{ kind: 'last', at: 400, who: 'both', also: false }, '两边同时做完了最后一间'],
+  ])('%o：%s', (line, text) => {
+    expect(lineOf(line)).toBe(text);
+  });
+
+  it('说到对手时写对手的名字', () => {
+    expect(RIVALS.map((rival) => lineOf({ kind: 'waited', at: 60, who: 'rival', minutes: 15 }, rival))).toEqual([
+      '上一局等了 15 分钟',
+      '老手等了 15 分钟',
+      '新手等了 15 分钟',
+      '全知等了 15 分钟',
+    ]);
+  });
+});
+
+/** 回放里的一边：back 还完车，doneAt 是做完每间的时刻；别的 raceText 用不上。 */
+function sideAt(back: number, doneAt: readonly number[] = []): ReplaySide {
+  return { keys: [], visits: [], crosses: [], doneAt, back, finish: back };
+}
+
+describe('回放里两边比的那一句（raceText）', () => {
+  /** 你 20、60、100 做完三间，200 还完车；对手 40、50 做完两间，230 还完车。 */
+  const race: Race = { you: sideAt(200, [20, 60, 100]), rival: sideAt(230, [40, 50]), lines: [], table: [], end: 230 };
+
+  it.each<readonly [number, string]>([
+    [0, '同时开工'],
+    [1, '一样多'],
+    [19, '一样多'],
+    // 做完的那一分钟就算上。
+    [20, '领先老手 1 间'],
+    [40, '一样多'],
+    [50, '落后老手 1 间'],
+    [60, '一样多'],
+    [100, '领先老手 1 间'],
+    [199, '领先老手 1 间'],
+    // 你还完车了，对手还没有；两边都下班以后又写多做几间。
+    [200, '你下班了，老手还没有'],
+    [229, '你下班了，老手还没有'],
+    [230, '领先老手 1 间'],
+  ])('第 %s 分钟：%s', (minute, text) => {
+    expect(raceText(race, minute, 'veteran', t)).toBe(text);
+  });
+
+  it('对手先下班：写它下班了，你还没有；名字跟着对手换', () => {
+    const swapped: Race = { ...race, you: race.rival, rival: race.you };
+    expect(raceText(swapped, 200, 'last', t)).toBe('上一局下班了，你还没有');
+    expect(raceText(swapped, 199, 'oracle', t)).toBe('落后全知 1 间');
+    expect(raceText(swapped, 230, 'oracle', t)).toBe('落后全知 1 间');
+  });
+
+  it('同一分钟下班：谁都不写先下班', () => {
+    const together: Race = { ...race, rival: sideAt(200, [40, 50, 90]) };
+    expect(raceText(together, 200, 'novice', t)).toBe('一样多');
+  });
+});
+
+describe('和上一局比的几句（compareLines）', () => {
+  const split = { step: 3, at: 42, last: goTo(1203), now: waitFor(5) } as const;
+
+  it('一步都没变：只有一句', () => {
+    expect(compareLines({ diff: 0, parts: [], split: null }, t)).toEqual(['和上一局一步都没变。']);
+  });
+
+  it('早了、晚了几分钟；差在哪几项，多的写多、少的写少，照传进来的先后；从第几步起不一样，那一步几点、各做什么', () => {
+    const comparison: Comparison = {
+      diff: -8,
+      parts: [
+        { part: 'wait', minutes: -10 },
+        { part: 'walk', minutes: 2 },
+      ],
+      split,
+    };
+    expect(compareLines(comparison, t)).toEqual([
+      '比上一局早 8 分钟。',
+      '差在：等待少 10 分钟，步行多 2 分钟。',
+      '第 3 步起不一样：09:12，上一局去 1203，这一局等 5 分钟。',
+    ]);
+    expect(compareLines({ ...comparison, diff: 1 }, t)[0]).toBe('比上一局晚 1 分钟。');
+  });
+
+  it('走法不同，一样早：写一样早；哪一项都不差就不写差在哪', () => {
+    expect(compareLines({ diff: 0, parts: [], split }, t)).toEqual([
+      '和上一局一样早。',
+      '第 3 步起不一样：09:12，上一局去 1203，这一局等 5 分钟。',
+    ]);
+    const moved: Comparison = {
+      diff: 0,
+      parts: [
+        { part: 'wasted', minutes: 3 },
+        { part: 'penalties', minutes: -3 },
+      ],
+      split,
+    };
+    expect(compareLines(moved, t)[1]).toBe('差在：白跑多 3 分钟，罚时少 3 分钟。');
+  });
+
+  it('十项各有自己的名字；一步做的事各有说法，回应事件写按没按规矩', () => {
+    const [, parts] = compareLines({ diff: 10, parts: COMPARE_PARTS.map((part) => ({ part, minutes: 1 })), split }, t);
+    expect(parts).toBe(
+      '差在：步行多 1 分钟，打扫多 1 分钟，等待多 1 分钟，电话多 1 分钟，补货多 1 分钟，休息多 1 分钟，白跑多 1 分钟，意外多 1 分钟，还车多 1 分钟，罚时多 1 分钟。',
+    );
+    const deeds: readonly (readonly [CompareDeed, string])[] = [
+      [goTo(1201), '去 1201'],
+      [STEP.restock, '去补货'],
+      [STEP.call, '打给主管'],
+      [STEP.break, '去休息'],
+      [waitFor(1), '等 1 分钟'],
+      [STEP.finish, '收工'],
+      [{ type: 'respond', event: 'impostor', proper: true }, '按规矩回应'],
+      [{ type: 'respond', event: 'lostProperty:1207', proper: false }, '没按规矩回应'],
+    ];
+    for (const [deed, text] of deeds) {
+      const asLast = compareLines({ diff: 0, parts: [], split: { ...split, last: deed } }, t);
+      expect(asLast[1], text).toBe(`第 3 步起不一样：09:12，上一局${text}，这一局等 5 分钟。`);
+      const asNow = compareLines({ diff: 0, parts: [], split: { ...split, now: deed } }, t);
+      expect(asNow[1], text).toBe(`第 3 步起不一样：09:12，上一局去 1203，这一局${text}。`);
+    }
+  });
+});
+
+/**
+ * 首页和"怎么玩"：用测试语言查取的是哪一条、交进去的数从哪儿来（中文的样子在 tests/ui-home.test.tsx）。ODD_PARAMS 的数都和标准档
+ * 不同：3、5 楼 6 加 10 间，布草车 7 份，补货 4 分钟，电梯 3 分钟，服务间在 5 楼，休息 20 分钟，打电话 3 分钟，敲门被拒 2 分钟，
+ * 退房 40 分钟 3 份、续住 20 分钟 2 份，脏乱系数 0.75 到 1.5，罚时 35、25、50。
+ */
+describe('首页和"怎么玩"：取哪一条，数从哪儿来', () => {
+  it('homeFacts：楼层、房间、接班，下班写今天要赶的那班车；只有接班用等宽字', () => {
+    expect(homeFacts(ODD_PARAMS, 415, TEST_UI)).toEqual([
+      { term: '[home.facts.floors.term]', text: '[home.facts.floors.text 3,5]', clock: false },
+      { term: '[home.facts.rooms.term]', text: '[home.facts.rooms.text 16]', clock: false },
+      { term: '[home.facts.clockIn.term]', text: '[home.facts.clockIn.text 08:30]', clock: true },
+      { term: '[home.facts.clockOut.term]', text: '[home.facts.clockOut.text 15:25]', clock: false },
+    ]);
+    expect(homeFacts(PARAMS.standard, 450, t)[3]).toEqual({ term: '下班', text: '赶 16:00 的车', clock: false });
+  });
+
+  it('tierNote：布草车几份、几间贵宾、客人出门晚几分钟、开工时在房里的是不是更多', () => {
+    expect(tierNote(PARAMS.standard, TEST_UI)).toBe('[home.tierNote 8 2 0 false]');
+    expect(tierNote(PARAMS.weekend, TEST_UI)).toBe('[home.tierNote 6 3 30 true]');
+  });
+
+  it('flagText、entryText：小旗和竖的时间表各取各的，延迟退房、要赶的车在时间表里换成长一点的说法', () => {
+    expect((['start', 'lateCheckout', 'vip', 'bus', 'hardStop'] as const).map((kind) => flagText(kind, TEST_UI))).toEqual([
+      '[guide.start]',
+      '[guide.lateCheckout]',
+      '[guide.vip]',
+      '[guide.bus]',
+      '[guide.hardStop]',
+    ]);
+    const entries: Readonly<Record<(typeof ENTRY_ORDER)[number], string>> = {
+      start: '[guide.start]',
+      restFrom: '[guide.restFrom 20]',
+      liftFrom: '[guide.liftFrom]',
+      lateCheckout: '[guide.lateCheckoutLong]',
+      vip: '[guide.vip]',
+      liftTo: '[guide.liftTo]',
+      breakLatest: '[guide.breakLatest]',
+      bus: '[guide.busLong]',
+      hardStop: '[guide.hardStop]',
+    };
+    for (const kind of ENTRY_ORDER) expect(entryText(kind, ODD_PARAMS, TEST_UI), kind).toBe(entries[kind]);
+    expect(ENTRY_ORDER).toHaveLength(Object.keys(entries).length);
+  });
+
+  it('guideRoomText：三种房间各一句，分钟数是最整洁到最乱', () => {
+    const lateCheckout = toClock(ODD_PARAMS.checkout.lateCheckout.at);
+    expect(guideRoomText('departure', ODD_PARAMS, TEST_UI)).toBe(`[guide.departure 3 ${lateCheckout} 30 60 3]`);
+    expect(guideRoomText('stayover', ODD_PARAMS, TEST_UI)).toBe('[guide.stayover 2 15 30 2]');
+    expect(guideRoomText('dnd', ODD_PARAMS, TEST_UI)).toBe('[guide.dnd]');
+  });
+
+  it('messLeanText、stayClueText：乱不乱四档；出门的时段从开工就开始时只说几点以前', () => {
+    expect((['tidier', 'usual', 'messier', 'messy'] as const).map((lean) => messLeanText(lean, TEST_UI))).toEqual([
+      '[guide.messLean.tidier]',
+      '[guide.messLean.usual]',
+      '[guide.messLean.messier]',
+      '[guide.messLean.messy]',
+    ]);
+    const hint = { clue: 'tourist', inRoom: 70, leave: { from: 15, to: 150 }, mess: 'usual' } as const;
+    expect(stayClueText(hint, TEST_UI)).toBe('[guide.stayClue 70 08:45 11:00 [guide.messLean.usual]]');
+    expect(stayClueText({ ...hint, leave: { from: 1, to: 150 } }, TEST_UI)).toBe('[guide.stayClue 70 08:31 11:00 [guide.messLean.usual]]');
+    expect(stayClueText({ ...hint, leave: { from: 0, to: 60 } }, TEST_UI)).toBe('[guide.stayClue 70 null 09:30 [guide.messLean.usual]]');
+  });
+
+  it('clueLines：退房、续住房每种线索一行，左边是线索的名字；请勿打扰没有', () => {
+    const departures = clueLines('departure', PARAMS.standard, TEST_UI);
+    expect(departures.map(({ term }) => term)).toEqual(['[clue.oneNight]', '[clue.threeNightsPlus]', '[clue.partyOrFamily]']);
+    for (const { text } of departures) expect(text).toMatch(/^\[guide\.departureClue \[guide\.messLean\.\w+\]\]$/);
+    const stays = clueLines('stayover', PARAMS.standard, TEST_UI);
+    expect(stays.map(({ term }) => term)).toEqual(['[clue.business]', '[clue.tourist]', '[clue.family]', '[clue.longStay]']);
+    for (const { text } of stays) expect(text).toMatch(/^\[guide\.stayClue \d+ (null|\d\d:\d\d) \d\d:\d\d \[guide\.messLean\.\w+\]\]$/);
+    expect(clueLines('dnd', PARAMS.standard, TEST_UI)).toEqual([]);
+  });
+
+  it('guideNotes：十条，按这个先后，数从参数读', () => {
+    const { bus } = ODD_PARAMS;
+    const params: Params = { ...ODD_PARAMS, bus: { ...bus, every: 15, card: { rounds: 7, need: 4 } } };
+    expect(guideNotes(params, TEST_UI)).toEqual(
+      [
+        ['catching', ' 15 7 4'],
+        ['spare', ''],
+        ['cleaning', ''],
+        ['linen', ' 7 4'],
+        ['walking', ' 3'],
+        ['servicePoint', ' 5'],
+        ['events', ''],
+        ['score', ' 35 25 50'],
+        ['previews', ''],
+        ['controls', ''],
+      ].map(([key, args]) => ({ term: `[guide.${key}.term]`, text: `[guide.${key}.text${args}]` })),
+    );
+  });
+});
+
 describe('换成测试语言包：文字全都取自传进来的表', () => {
   const params = PARAMS.standard;
   const world = controlledWorld({ 1207: stayover({ descriptionId: 'stayover.business.normal.1' }) });
@@ -1695,10 +2211,35 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       }),
     ];
     texts.push(
-      ...(['you', 'novice', 'oracle'] as const).map((side) => sideName(side, TEST_UI)),
-      ...(['ahead', 'behind', 'even'] as const).map((code) => verdictText({ code, minutes: 3 }, TEST_UI)),
+      ...(['you', ...RIVALS] as const).map((side) => sideName(side, TEST_UI)),
+      ...(['ahead', 'behind', 'even'] as const).map((code) => verdictText({ code, minutes: 3 }, 'veteran', TEST_UI)),
+      ...starLines(scoredShift({ finish: 455, stars: { stars: 2, next: { stars: 3, minutes: 4 } } }), params, TEST_UI),
+      ...starLines(scoredShift({ finish: 455, stars: { stars: 3, next: null } }), params, TEST_UI),
+      ...starLines(scoredShift({ finish: 455, stars: null }), params, TEST_UI),
+      accountsText(scoredShift({ finish: 455, regret: 12, veteranLead: 3 }), TEST_UI),
+      penalisedText(cardWith({}, {}, false, { finishMinute: 440, equivalentFinish: 470 }), TEST_UI) ?? '',
+      ...([{ margin: 0 }, { busesEarly: 2 }, { stamp: 'missed', margin: -7 }, { stamp: 'violation' }, { stamp: 'failed' }] as const).flatMap(
+        (changes) => [stampNote(busOf(changes), TEST_UI) ?? '', busText(busOf(changes), TEST_UI)],
+      ),
+      replayLineText({ kind: 'start', at: 0, you: goTo(1201), rival: STEP.call }, 'veteran', TEST_UI),
+      replayLineText({ kind: 'late', at: 270, who: 'both', room: 1201, deadline: 'vip', minutes: 30 }, 'novice', TEST_UI),
+      ...(['knockRefused', 'showerNoise'] as const).map((cause) =>
+        replayLineText({ kind: 'wasted', at: 30, who: 'rival', room: 1203, cause }, 'veteran', TEST_UI),
+      ),
+      raceText({ you: sideAt(200), rival: sideAt(230), lines: [], table: [], end: 230 }, 200, 'last', TEST_UI),
+      ...compareLines(
+        {
+          diff: -8,
+          parts: [
+            { part: 'wait', minutes: -10 },
+            { part: 'events', minutes: 2 },
+          ],
+          split: { step: 3, at: 42, last: waitFor(2), now: { type: 'respond', event: 'impostor', proper: true } },
+        },
+        TEST_UI,
+      ),
       ...[4, 0, -4].map((regret) => regretText(regret, TEST_UI)),
-      ...(['novice', 'oracle'] as const).flatMap((rival) =>
+      ...RIVALS.flatMap((rival) =>
         (['both', 'you', 'rival'] as const).flatMap((shown) => [shownText(shown, rival, TEST_UI), routeLabelText(shown, rival, TEST_UI)]),
       ),
       ...steps.flatMap((step) => [momentText(step, params, TEST_UI), adviceText(step, TEST_UI)]),
@@ -1751,11 +2292,25 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
     expect(copyNoteText({ kind: 'link', status: 'copied' }, TEST_UI)).toBe('[link.copied]');
     expect(copyNoteText({ kind: 'link', status: 'failed' }, TEST_UI)).toBe('[link.copyFailed]');
     expect(copyNoteText({ kind: 'challenge', status: 'failed' }, TEST_UI)).toBe('[challenge.copyFailed]');
-    expect(challengeText({ tier: 'weekend', result: scored(455, 12, -3), play: 2 }, 'https://x.test/', TEST_UI)).toBe(
-      '[challenge.text [tier.weekend] 16:05 false [settlement.ahead 12] [settlement.regretAhead 3] 2 https://x.test/]',
+    expect(starLines(scoredShift({ finish: 455, stars: { stars: 3, next: null } }), params, TEST_UI)).toEqual([
+      '[settlement.rating [settlement.stars.3] [settlement.threeStarWhy 10]]',
+    ]);
+    // 最后一个参数是一组开关（你自己也离全知差着、比老手早），标记里只写得出是个对象，怎么写由上面 accountsText 的中文查。
+    expect(accountsText(scoredShift({ finish: 455, regret: 12, veteranLead: 3 }), TEST_UI)).toMatch(
+      /^\[settlement\.accounts \[settlement\.regretBehind 12\] 15 \[settlement\.ahead \[settlement\.veteran\] 3\] /,
     );
-    expect(challengeText({ tier: 'weekend', result: FAILED, play: 2 }, 'https://x.test/', TEST_UI)).toBe(
-      '[challenge.failedText [tier.weekend] 2 https://x.test/]',
+    expect(busText(busOf({ stamp: 'missed', margin: -7 }), TEST_UI)).toBe('[bus.line 16:20][bus.veteran 16:08 true false]');
+    expect(replayLineText({ kind: 'late', at: 270, who: 'both', room: 1201, deadline: 'vip', minutes: 30 }, 'novice', TEST_UI)).toBe(
+      '[replay.line.late [replay.both] 1201 vip 30]',
+    );
+    const settlement = scoredShift({ finish: 455, veteranLead: 12, regret: -3, stars: { stars: 2, next: null } });
+    const missed = busOf({ stamp: 'missed', finish: 477, margin: -7 });
+    expect(challengeText({ tier: 'weekend', settlement, bus: missed, play: 2 }, 'https://x.test/', TEST_UI)).toBe(
+      '[challenge.text [tier.weekend] [challenge.bus.missed 16:20 7] 16:05 [settlement.stars.2] [settlement.ahead [settlement.veteran] 12] [settlement.regretAhead 3] 2 https://x.test/]',
+    );
+    const failed = busOf({ stamp: 'failed', finish: null, margin: null });
+    expect(challengeText({ tier: 'weekend', settlement: failedShift(), bus: failed, play: 2 }, 'https://x.test/', TEST_UI)).toBe(
+      '[challenge.failedText [tier.weekend] [challenge.bus.failed 16:20] 2 https://x.test/]',
     );
     const practice = {
       play: 2,
@@ -1765,19 +2320,19 @@ describe('换成测试语言包：文字全都取自传进来的表', () => {
       stale: false,
       saved: false,
     };
-    expect(recordLines(practice, TEST_UI)).toEqual(['[records.practice 2 [records.playScored 16:30]]', '[records.newBest 16:30 1 25]']);
-    expect(recordLines({ ...practice, first: FAILED, result: scored(455, 12, 30, true) }, TEST_UI)).toEqual([
+    expect(recordLinesOf(practice, TEST_UI)).toEqual(['[records.practice 2 [records.playScored 16:30]]', '[records.newBest 16:30 1 25]']);
+    expect(recordLinesOf({ ...practice, first: FAILED, result: scored(455, 12, 30, true) }, TEST_UI)).toEqual([
       '[records.practice 2 [records.playFailed]]',
       '[records.thisViolation]',
     ]);
-    expect(recordLines({ ...practice, play: 1, first: FAILED, result: FAILED, previousBest: null }, TEST_UI)).toEqual([
+    expect(recordLinesOf({ ...practice, play: 1, first: FAILED, result: FAILED, previousBest: null }, TEST_UI)).toEqual([
       '[records.firstFailed]',
     ]);
-    expect(recordLines({ ...practice, play: 1, previousBest: null, stale: true }, TEST_UI)).toEqual(['[records.staleFirst]']);
+    expect(recordLinesOf({ ...practice, play: 1, previousBest: null, stale: true }, TEST_UI)).toEqual(['[records.staleFirst]']);
     expect(homeRecordText({ kind: 'stale' }, TEST_UI)).toBe('[records.homeStale]');
-    expect(recordNote(practice, TEST_UI)).toBe('[records.notSaved]');
+    expect(recordNoteOf(practice, TEST_UI)).toBe('[records.notSaved]');
     expect(homeRecordText({ kind: 'last', tier: 'tight', last: scored(455, 0, 9, true) }, TEST_UI)).toBe(
-      '[records.homeLast [tier.tight] [records.playViolation 16:05] [settlement.even] [settlement.regretBehind 9]]',
+      '[records.homeLast [tier.tight] [records.playViolation 16:05] [settlement.even [settlement.novice]] [settlement.regretBehind 9]]',
     );
     expect(homeRecordText({ kind: 'last', tier: 'tight', last: FAILED }, TEST_UI)).toBe('[records.homeLastFailed [tier.tight]]');
     expect(homeRecordText({ kind: 'shift', plays: 2, first: FAILED, best: null }, TEST_UI)).toBe(

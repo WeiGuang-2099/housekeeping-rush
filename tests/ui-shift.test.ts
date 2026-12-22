@@ -5,15 +5,22 @@
  * shiftLink 给出这一班的种子和档（只给 App）。
  * 结算页那一项加的：现在显示哪一屏（page）：开一班是主界面，选和取消不改，确认让班次结束时自动进结算页，show 在班次结束
  * 以后切换、进行中抛错，从结算页 start 回到主界面；settlementProps 只在班次结束以后给出结算数据和 params，没有种子。
+ * 赶车那一项加的：刚确认的那一步以前的状态（before）什么时候记、什么时候清；同一个 world、同一个 state 的 View 是同一个对象，
+ * 这一步的 view 到了下一步就是 before，换一班不串（bus.ts 的 busBar 按 View 对象记着算过的把握，靠的就是这一条）；
+ * openingView 总是开工那一刻的 View，lastRun 照记着的走法在这一班上重走。
  */
 
 import { describe, expect, it } from 'vitest';
 import { GENERAL_POOL } from '../src/content';
 import { apply, generate, initial, observe, PARAMS, type Action } from '../src/engine';
+import { writeMoves } from '../src/ui/moves';
 import { settle } from '../src/ui/settlement';
 import {
+  boardProps,
   homeProps,
+  lastRun,
   openHome,
+  openingView,
   screenProps,
   settlementProps,
   shiftLink,
@@ -25,7 +32,7 @@ import {
 import { act, errorOf } from './helpers/drive';
 import { deepFreeze, TIERS } from './helpers/play';
 import { endingMessages } from './helpers/settlement';
-import { controlledWorld } from './helpers/world';
+import { controlledWorld, patchWorld, stayover } from './helpers/world';
 
 /** 一个不会碰巧出现在 View 或参数里的种子，用来查种子有没有漏给界面。 */
 const SEED = 'ui-shift-seed-7f3a';
@@ -46,10 +53,11 @@ describe('startShift', () => {
     expect(model.world).toStrictEqual(generate(SEED, PARAMS[tier], GENERAL_POOL));
     expect(model.world.params).toBe(PARAMS[tier]);
     expect(model.state).toStrictEqual(initial(model.world));
+    expect(model.before).toBeNull();
     expect(model.selected).toBeNull();
     expect(model.page).toBe('shift');
     expect(model.picking).toBe(false);
-    expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page', 'picking']);
+    expect(Object.keys(model)).toEqual(['world', 'state', 'before', 'selected', 'page', 'picking']);
   });
 
   it.each(TIERS)('%s：每间房都挑到了描述；开工时 View 里的描述都是 null（开门以后才揭晓）', (tier) => {
@@ -178,7 +186,11 @@ describe('切屏：主界面和结算页', () => {
     const { breakEarliest } = world.params.shift;
     const step = world.params.waitStepMinutes;
     const waits = Array.from({ length: breakEarliest / step }, () => confirmed(act.wait(step))).flat();
-    const rested = run({ world, state: initial(world), selected: null, page: 'shift', picking: false }, ...waits, ...confirmed(act.break()));
+    const rested = run(
+      { world, state: initial(world), before: null, selected: null, page: 'shift', picking: false },
+      ...waits,
+      ...confirmed(act.break()),
+    );
     expect(rested.page).toBe('shift');
     const finished = run(rested, ...confirmed(act.finish()));
     expect(finished.state.ended).toBe('returned');
@@ -239,10 +251,11 @@ describe('首页：openHome、pick、begin、home', () => {
       const model = openHome(SEED, tier, picking);
       expect(model.world).toStrictEqual(startShift(SEED, tier).world);
       expect(model.state).toStrictEqual(initial(model.world));
+      expect(model.before).toBeNull();
       expect(model.selected).toBeNull();
       expect(model.page).toBe('home');
       expect(model.picking).toBe(picking);
-      expect(Object.keys(model)).toEqual(['world', 'state', 'selected', 'page', 'picking']);
+      expect(Object.keys(model)).toEqual(['world', 'state', 'before', 'selected', 'page', 'picking']);
     }
   });
 
@@ -333,18 +346,133 @@ describe('homeProps', () => {
 });
 
 describe('screenProps', () => {
-  it('只有 view、params 和正在预览的动作：view 等于 observe 的结果，params 就是 world.params', () => {
-    const model = run(startShift(SEED, 'weekend'), ...confirmed(act.call()), { type: 'select', action: act.wait(4) });
+  it('只有 view、上一步的 View、params 和正在预览的动作：两个 View 都等于 observe 的结果，params 就是 world.params', () => {
+    const opened = startShift(SEED, 'weekend');
+    const model = run(opened, ...confirmed(act.call()), { type: 'select', action: act.wait(4) });
     const props = screenProps(model);
-    expect(Object.keys(props)).toEqual(['view', 'params', 'selected']);
+    expect(Object.keys(props)).toEqual(['view', 'before', 'params', 'selected']);
     expect(props.view).toStrictEqual(observe(model.world, model.state));
+    expect(props.before).toStrictEqual(observe(model.world, opened.state));
     expect(props.params).toBe(model.world.params);
     expect(props.selected).toEqual(act.wait(4));
   });
 
-  it('交给界面的东西里没有种子', () => {
-    const props = screenProps(startShift(SEED, 'standard'));
-    expect(JSON.stringify(props)).not.toContain(SEED);
+  it('boardProps 只有不随预览变的三样，和 screenProps 里的相同；before 的 View 在开工时是 null', () => {
+    const model = run(startShift(SEED, 'weekend'), ...confirmed(act.call()));
+    const board = boardProps(model);
+    expect(Object.keys(board)).toEqual(['view', 'before', 'params']);
+    const { selected, ...rest } = screenProps(model);
+    expect(selected).toBeNull();
+    expect(rest).toStrictEqual(board);
+    expect(boardProps(startShift(SEED, 'weekend')).before).toBeNull();
+  });
+
+  it('交给界面的东西里没有种子，走过一步、带上了上一步的 View 也没有', () => {
+    const opened = startShift(SEED, 'standard');
+    for (const model of [opened, run(opened, ...confirmed(act.call()))]) {
+      expect(JSON.stringify(screenProps(model))).not.toContain(SEED);
+    }
+  });
+});
+
+describe('before：刚确认的那一步以前的状态', () => {
+  it('确认时记下执行之前的 state（同一个对象），下一次确认换成下一步的；选动作、取消都不动它', () => {
+    const opened = startShift(SEED, 'tight');
+    expect(opened.before).toBeNull();
+    const first = run(opened, ...confirmed(act.call()));
+    expect(first.before).toBe(opened.state);
+    const picked = run(first, { type: 'select', action: act.wait(2) });
+    expect(picked.before).toBe(opened.state);
+    expect(run(picked, { type: 'cancel' }).before).toBe(opened.state);
+    const second = shiftReducer(picked, { type: 'confirm' });
+    expect(second.before).toBe(first.state);
+    expect(second.state).not.toBe(first.state);
+  });
+
+  it('让班次结束的那一步也记（结算页看它在，知道是刚下班，先放回放）；show 切过屏就清掉，切回来也不再有', () => {
+    const ended = run(startShift(SEED, 'tight'), ...endingMessages(PARAMS.tight));
+    expect(ended.page).toBe('settlement');
+    expect(ended.before?.ended).toBeNull();
+    expect(ended.before?.log).toHaveLength(ended.state.log.length - 1);
+    const back = shiftReducer(ended, { type: 'show', page: 'shift' });
+    expect(back.before).toBeNull();
+    expect(shiftReducer(back, { type: 'show', page: 'settlement' }).before).toBeNull();
+    // 不经过主界面，在结算页上直接交来 show 也清掉。
+    expect(shiftReducer(ended, { type: 'show', page: 'settlement' }).before).toBeNull();
+  });
+
+  it('开新的一班（start、换一班的 open、home）、开工（begin）都是 null；落在同一班上的 open 原样留着', () => {
+    const played = run(startShift(SEED, 'tight'), ...confirmed(act.call()));
+    expect(played.before).not.toBeNull();
+    const starts: readonly ShiftMessage[] = [
+      { type: 'start', seed: SEED, tier: 'tight' },
+      { type: 'open', seed: 'ui-shift-other', tier: 'tight' },
+      { type: 'home', seed: SEED, tier: 'tight' },
+    ];
+    for (const message of starts) expect(shiftReducer(played, message).before, message.type).toBeNull();
+    expect(run(openHome(SEED, 'tight', true), { type: 'begin' }).before).toBeNull();
+    // 首页上本来就没有上一步和预览；就算带着，开工也清掉。
+    const left = shiftReducer({ ...played, page: 'home', selected: act.call() }, { type: 'begin' });
+    expect([left.before, left.selected]).toEqual([null, null]);
+    expect(shiftReducer(played, { type: 'open', seed: SEED, tier: 'tight' }).before).toBe(played.before);
+  });
+});
+
+describe('同一个 world、同一个 state 的 View 是同一个对象', () => {
+  it('这一步的 view 到了下一步就是 before（同一个引用），一步一步都是；选动作、取消时 view 和 before 都还是原来的对象', () => {
+    let model = startShift(SEED, 'standard');
+    const actions = [act.call(), act.wait(3), act.wait(5), act.call()];
+    for (const action of actions) {
+      const { view } = boardProps(model);
+      const picked = shiftReducer(model, { type: 'select', action });
+      expect(screenProps(picked).view).toBe(view);
+      expect(screenProps(shiftReducer(picked, { type: 'cancel' })).view).toBe(view);
+      const next = shiftReducer(picked, { type: 'confirm' });
+      const board = boardProps(next);
+      expect(board.before).toBe(view);
+      expect(board.view).not.toBe(view);
+      expect(board.view.minute).toBeGreaterThan(view.minute);
+      const again = screenProps(shiftReducer(next, { type: 'select', action: act.wait(1) }));
+      expect([again.view === board.view, again.before === board.before]).toEqual([true, true]);
+      model = next;
+    }
+  });
+
+  it('换一班不串：同一个种子再开一局，内容相同，不是同一个对象；state 相同、world 不同时各照各的 world 算', () => {
+    const first = startShift(SEED, 'standard');
+    const second = startShift(SEED, 'standard');
+    expect(boardProps(second).view).toStrictEqual(boardProps(first).view);
+    expect(boardProps(second).view).not.toBe(boardProps(first).view);
+
+    // 两个世界只差 1201 的客人类型（任务单上看得见），用同一个 state 对象：照 state 一样记着的话，后问的会拿到前一个世界的 View。
+    const world = controlledWorld({ 1201: stayover({ clue: 'business' }) });
+    const other = patchWorld(world, { 1201: { clue: 'family' } });
+    const state = initial(world);
+    const clueIn = (where: typeof world): unknown =>
+      boardProps({ world: where, state, before: null }).view.rooms.find((room) => room.id === 1201)?.clue;
+    expect([clueIn(world), clueIn(other), clueIn(world)]).toEqual(['business', 'family', 'business']);
+  });
+});
+
+describe('openingView 和 lastRun', () => {
+  it('openingView：做到哪一步都是开工那一刻的 View（今天赶哪班车照它定，中途重算也不变）', () => {
+    const opened = startShift(SEED, 'weekend');
+    const played = run(opened, ...confirmed(act.call()), ...confirmed(act.wait(5)));
+    expect(openingView(played)).toStrictEqual(observe(opened.world, initial(opened.world)));
+    expect(openingView(played).log).toEqual([]);
+    expect(JSON.stringify(openingView(played))).not.toContain(SEED);
+  });
+
+  it('lastRun：照记着的走法在这一班的世界里重走一遍，成绩单和 settle 里你的那一份相同，现在做到哪一步不影响；走不通的为 null', () => {
+    const opened = startShift(SEED, 'standard');
+    const ended = run(opened, ...endingMessages(PARAMS.standard));
+    const settled = settle(ended.world, ended.state);
+    if (settled.kind !== 'scored') throw new Error('这一班应当有成绩');
+    const moves = writeMoves(ended.state.log);
+    expect(lastRun(opened, moves)).toStrictEqual(settled.you);
+    expect(lastRun(ended, moves)).toStrictEqual(settled.you);
+    // 开工第一步就收工：还没休息，不合法。
+    expect(lastRun(opened, 'f')).toBeNull();
   });
 });
 

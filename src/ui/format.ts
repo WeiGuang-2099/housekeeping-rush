@@ -1,14 +1,15 @@
 /**
  * 把界面的编号写成文字：rooms.ts 的已知信息和方块说明、引擎的非法动作原因、preview.ts 的预览、房间描述的编号、
- * 动作栏里上一个动作的结果、要回应的事件（说明和选项）、CopyLink.tsx 复制链接和复制挑战的结果、结算页（settlement.ts 的结论、成绩单、遗憾值、事后看
- * 和房里多乱，判负的原因和违规那一句，route.ts 的三边、对手、显示切换、三种记号和章），本机成绩（records.ts：结算页
- * "你的记录"、首页的上次成绩，含判负和违规）和复制挑战的那段话，按编号从语言包取文案，时刻用 clock.ts 换成钟点，
- * 分钟数从 params 读。
+ * 动作栏里上一个动作的结果、要回应的事件（说明和选项）、CopyLink.tsx 复制链接和复制挑战的结果、赶车的章（bus.ts）、结算页
+ * （settlement.ts 的星级、两本账、成绩单、遗憾值、事后看和房里多乱，判负的原因和违规那一句，route.ts 的几边、对手、显示切换、
+ * 三种记号和章），本机成绩（records.ts：结算页"你的记录"、首页的上次成绩，含判负和违规）和复制挑战的那段话，按编号从语言包
+ * 取文案，时刻用 clock.ts 换成钟点，分钟数从 params 读。回放里说的话（replay.ts）、考勤卡（card.ts）、和上一局比
+ * （compare.ts）的句子也在这里拼。
  * 不是组件，不调用 useText，文案表 t 由调用它的组件传进来（组件经 useText() 从 context 取当前语言的表）。每个 switch 都
  * 列全编号，漏写一个就过不了类型检查。
  */
 
-import { isDescriptionId, type LinkText, type UiText } from '../content';
+import { isDescriptionId, noteTags, type LinkText, type UiText } from '../content';
 import {
   recall,
   toClock,
@@ -23,7 +24,12 @@ import {
   type Tier,
   type View,
 } from '../engine';
+import type { BusBar, BusResult } from './bus';
+import { cardScore, cardVerdict, nextPace, type Card, type Punch } from './card';
+import type { CompareDeed, Comparison } from './compare';
 import type { CopyKind, CopyNote } from './CopyLink';
+import type { Door } from './door';
+import type { Deed, Note } from './notes';
 import { cleaningRange, clueHints, type EntryKind, type FlagKind, type MessLean, type StayClueHint } from './outline';
 import { previewAction, type ActionPlan, type DeadlineCheck, type RespondPlan } from './preview';
 import {
@@ -52,7 +58,9 @@ import {
   type RoomTag,
 } from './rooms';
 import { countsForBest, type BestPlay, type HomeRecord, type PlayOutcome, type PlayResult } from './records';
-import type { CrossCause, CrossMark, KnotMark, Rival, RouteShown, RouteStamp, Side, WaitMark } from './route';
+import { BARELY, doneBy, type Race, type ReplayDeed, type ReplayLine, type ReplayWho } from './replay';
+import type { Earliest, SlackParts } from './slack';
+import type { CrossCause, CrossMark, KnotMark, Rival, RouteShown, RouteSide, RouteStamp, WaitMark } from './route';
 import {
   choiceIn,
   verdictOf,
@@ -62,7 +70,9 @@ import {
   type PromptFact,
   type Refusal,
   type ScoreCard,
+  type ScoredSettlement,
   type Segment,
+  type Settlement,
   type Verdict,
   type Violation,
 } from './settlement';
@@ -552,28 +562,33 @@ export function copyNoteText(note: CopyNote, t: UiText): string {
   }
 }
 
-/** 复制挑战要的：这一班的档、这一次的成绩，和这是第几次玩完这一班（还没记下时为 null，当第一次写）。 */
+/** 复制挑战要的：这一班的档、结算、赶没赶上车，和这是第几次玩完这一班（还没记下时为 null，当第一次写）。 */
 export interface ChallengeFacts {
   readonly tier: Tier;
-  readonly result: PlayResult;
+  readonly settlement: Settlement;
+  readonly bus: BusResult;
   readonly play: number | null;
 }
 
 /**
- * 复制挑战的那段话（docs/DESIGN.md 技术架构的"本机成绩"）：和新手、全知比的两个半句同结算页，记了违规的在成绩后面写明，
- * 链接放在最后；判负的只写判负了（没有成绩可比）。
+ * 复制挑战的那段话（docs/DESIGN.md 技术架构的"本机成绩"）：赶的是哪班车、赶没赶上（"成败"一节），几颗星（违规的写不计星），
+ * 和老手、全知比的两个半句同结算页，链接放在最后；判负的只写判负了（没有成绩可比）。
  */
 export function challengeText(facts: ChallengeFacts, href: string, t: UiText): string {
-  const { result } = facts;
+  const { settlement, bus } = facts;
   const tier = t.tier[facts.tier];
   const play = facts.play ?? 1;
-  if (result.kind === 'failed') return t.challenge.failedText(tier, play, href);
+  const line = toClock(bus.line);
+  const chase = bus.stamp === 'missed' ? t.challenge.bus.missed(line, -(bus.margin ?? 0)) : t.challenge.bus[bus.stamp](line);
+  if (settlement.kind === 'failed') return t.challenge.failedText(tier, chase, play, href);
+  const { stars } = settlement;
   return t.challenge.text(
     tier,
-    toClock(result.finish),
-    result.violation,
-    verdictText(verdictOf(result.lead), t),
-    regretText(result.regret, t),
+    chase,
+    toClock(settlement.you.score.equivalentFinish),
+    stars === null ? t.settlement.noStars : t.settlement.stars[stars.stars],
+    versusText(settlement.veteranLead, 'veteran', t),
+    regretText(settlement.regret, t),
     play,
     href,
   );
@@ -639,16 +654,20 @@ export function homeRecordText(record: HomeRecord, t: UiText): string {
       const { last } = record;
       const tier = t.tier[record.tier];
       if (last.kind === 'failed') return t.records.homeLastFailed(tier);
-      return t.records.homeLast(tier, playText(last, t), verdictText(verdictOf(last.lead), t), regretText(last.regret, t));
+      return t.records.homeLast(tier, playText(last, t), versusText(last.lead, 'novice', t), regretText(last.regret, t));
     }
   }
 }
 
-/** 结算页里三边的名字：你、新手、全知。成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。 */
-export function sideName(side: Side, t: UiText): string {
+/** 结算页里每一边的名字：你、上一局、老手、新手、全知。成绩表的列名，对手切换的按钮，图例和提示文字里的"谁"。 */
+export function sideName(side: RouteSide, t: UiText): string {
   switch (side) {
     case 'you':
       return t.settlement.you;
+    case 'last':
+      return t.settlement.last;
+    case 'veteran':
+      return t.settlement.veteran;
     case 'novice':
       return t.settlement.novice;
     case 'oracle':
@@ -663,19 +682,172 @@ export function regretText(regret: Minute, t: UiText): string {
   return t.settlement.regretEven;
 }
 
-/** 和新手比的结论写成一句：早几分钟、晚几分钟、一样。 */
-export function verdictText(verdict: Verdict, t: UiText): string {
+/** 和一个对手比的结论写成一句：早几分钟、晚几分钟、一样。 */
+export function verdictText(verdict: Verdict, rival: Rival, t: UiText): string {
+  const who = sideName(rival, t);
   switch (verdict.code) {
     case 'ahead':
-      return t.settlement.ahead(verdict.minutes);
+      return t.settlement.ahead(who, verdict.minutes);
     case 'behind':
-      return t.settlement.behind(verdict.minutes);
+      return t.settlement.behind(who, verdict.minutes);
     case 'even':
-      return t.settlement.even;
+      return t.settlement.even(who);
   }
 }
 
-/** 轨迹图显示切换的三个按钮的字：只看对手的那个写对手（新手或全知）的名字。 */
+/** 你比一个对手早 lead 分钟（负数是晚），写成一句。 */
+export function versusText(lead: Minute, rival: Rival, t: UiText): string {
+  return verdictText(verdictOf(lead), rival, t);
+}
+
+/**
+ * 星级写成一两句（settlement.ts 的 StarRating）：几颗星，凭什么（三星凭离全知多近，二星凭比老手早，一星凭比新手早，没有星写
+ * 和新手比），再早几分钟就多一颗。违规的写不计星。
+ */
+export function starLines(settlement: ScoredSettlement, params: Params, t: UiText): string[] {
+  const text = t.settlement;
+  const rating = settlement.stars;
+  if (rating === null) return [text.noStars];
+  const lines = [text.rating(text.stars[rating.stars], starWhy(settlement, rating.stars, params, t))];
+  if (rating.next !== null) lines.push(text.nextStar(rating.next.minutes, text.stars[rating.next.stars]));
+  return lines;
+}
+
+function starWhy(settlement: ScoredSettlement, stars: 0 | 1 | 2 | 3, params: Params, t: UiText): string {
+  switch (stars) {
+    case 3:
+      return t.settlement.threeStarWhy(params.stars.threeStarRegret);
+    case 2:
+      return versusText(settlement.veteranLead, 'veteran', t);
+    case 1:
+    case 0:
+      return versusText(settlement.lead, 'novice', t);
+  }
+}
+
+/** 两本账（docs/DESIGN.md 的"不知情的代价"）：离全知还差多少，老手（也）要差多少，你和老手差多少。 */
+export function accountsText(settlement: ScoredSettlement, t: UiText): string {
+  const { regret, priceOfNotKnowing, veteranLead } = settlement;
+  return t.settlement.accounts(regretText(regret, t), priceOfNotKnowing, versusText(veteranLead, 'veteran', t), {
+    also: regret > 0,
+    luck: veteranLead > 0,
+  });
+}
+
+/** 罚过时的班次：几点还完车，罚几分钟，合几点。没罚过为 null。 */
+export function penalisedText(card: ScoreCard, t: UiText): string | null {
+  const { finishMinute, equivalentFinish } = card.score;
+  if (equivalentFinish === finishMinute) return null;
+  return t.settlement.penalised(toClock(finishMinute), equivalentFinish - finishMinute, toClock(equivalentFinish));
+}
+
+/**
+ * 定成败的那扇门揭晓以后动作栏里的一句：哪一档，打扫多久；要是另外两档，今天那班车还有几成把握。真的这一档还有几成写在上面
+ * 那一条里（BusBar.tsx），这里不重复：那是这一步做完以后的把握，把路上看到的、做完时出的事也算进去了，和开门那一刻的不一定一样。
+ */
+export function doorText(door: Door, t: UiText): string | null {
+  const found = door.marks[door.found];
+  if (found === undefined) return null;
+  const others = door.marks.filter((mark) => mark !== found);
+  const { told, otherwise } = t.bus.door;
+  return told(t.mess[found.mess], found.minutes, others.map(({ mess, tenths }) => otherwise(t.mess[mess], tenths)));
+}
+
+/** 章后面跟的一句（bus.ts 的 BusResult）：踩着点、早了几班、车几分钟前开走了、不算赶上；一般的赶上没有，为 null。 */
+export function stampNote(bus: BusResult, t: UiText): string | null {
+  switch (bus.stamp) {
+    case 'caught':
+      if (bus.margin === 0) return t.bus.caughtJust;
+      return bus.busesEarly > 0 ? t.bus.caughtEarly(bus.busesEarly) : null;
+    case 'missed':
+      return t.bus.missedBy(-(bus.margin ?? 0));
+    case 'violation':
+      return t.bus.violationNote;
+    case 'failed':
+      return t.bus.failedNote;
+  }
+}
+
+/** 章下面一句：今天要赶的是几点的车，老手赶没赶上。违规、判负的不和老手比，"也"只在赶上、没赶上时用。 */
+export function busText(bus: BusResult, t: UiText): string {
+  const alike = bus.veteranCaught ? bus.stamp === 'caught' : bus.stamp === 'missed';
+  return `${t.bus.line(toClock(bus.line))}${t.bus.veteran(toClock(bus.veteranFinish), bus.veteranCaught, alike)}`;
+}
+
+/** 主界面那一条的大字（bus.ts 的 busBar）：说的是哪一班（今天那班还说不准时不写），数前面、数、数后面；没有数的只有 before。 */
+export function slackText(bar: BusBar, t: UiText): { which: string; before: string; number: string; after: string } {
+  const { spare, exact, short, towards, violation } = t.bus.bar;
+  if (bar.today === 'void') return { which: '', before: violation, number: '', after: '' };
+  const which = bar.bus === bar.line ? '' : towards(toClock(bar.bus));
+  if (bar.slack === 0) return { which, before: exact, number: '', after: '' };
+  return { which, ...(bar.slack > 0 ? spare : short), number: String(Math.abs(bar.slack)) };
+}
+
+/** 带正负号的分钟数：余量刚才变了多少。 */
+export function signed(minutes: Minute): string {
+  return `${minutes < 0 ? '\u2212' : '+'}${Math.abs(minutes)}`;
+}
+
+/** 主界面那一条的小字：哪一班，十次里有几次赶得上。 */
+export function oddsText({ line, today, bus, tenths }: BusBar, t: UiText): string {
+  const { open, safe, safeNext, lost } = t.bus.bar;
+  const [clock, next] = [toClock(line), toClock(bus)];
+  switch (today) {
+    case 'void':
+      return t.bus.line(clock);
+    case 'open':
+      return open(clock, tenths);
+    case 'safe':
+      return bus === line ? safe(clock) : safeNext(clock, next, tenths);
+    case 'lost':
+      return lost(clock, next, tenths);
+  }
+}
+
+/** 大字的提示文字："最早"是怎么加出来的（slack.ts），是 0 的几项不写。 */
+export function earliestSum(now: Minute, { at, parts }: Earliest, t: UiText): string {
+  const { sum, items } = t.bus.bar;
+  const { clean, walk, rest, restock, back, wait, fine } = parts;
+  const written = (Object.entries({ clean, walk, rest, restock, back, wait, fine }) as [keyof SlackParts, Minute][])
+    .filter(([, minutes]) => minutes > 0)
+    .map(([part, minutes]) => items[part](minutes));
+  return sum(toClock(now), written, toClock(at));
+}
+
+/** 留言卡的落款。 */
+export function noteFrom({ id, deed }: Note, t: UiText): string {
+  const { from } = noteTags(id);
+  switch (from) {
+    case 'desk':
+    case 'engineering':
+      return t.note.from[from];
+    case 'floor':
+      return 'floor' in deed ? t.note.from.floor(deed.floor) : t.note.from.room(deed.room);
+    case 'room':
+      return 'room' in deed ? t.note.from.room(deed.room) : t.note.from.floor(deed.floor);
+  }
+}
+
+/** 留言卡下面的一句：为哪件事收到的。 */
+export function noteWhy(deed: Deed, t: UiText): string {
+  const { why } = t.note;
+  switch (deed.kind) {
+    case 'towels':
+      return why.towels(deed.floor, deed.minutes);
+    case 'impostor':
+      return why.impostor(deed.minutes);
+    case 'askedLater':
+    case 'shower':
+      return why[deed.kind](deed.room, toClock(deed.doneAt));
+    case 'vip':
+    case 'rush':
+      return why[deed.kind](deed.room, toClock(deed.deadline), toClock(deed.doneAt));
+    default:
+      return why[deed.kind](deed.room, deed.minutes);
+  }
+}
+
+/** 轨迹图显示切换的三个按钮的字：只看对手的那个写对手的名字。 */
 export function shownText(shown: RouteShown, rival: Rival, t: UiText): string {
   switch (shown) {
     case 'both':
@@ -687,7 +859,7 @@ export function shownText(shown: RouteShown, rival: Rival, t: UiText): string {
   }
 }
 
-/** 轨迹图的无障碍名称，跟着显示哪几条线：两条都看写你和对手，只看你写你，只看对手写对手（新手或全知）的名字。 */
+/** 轨迹图的无障碍名称，跟着显示哪几条线：两条都看写你和对手，只看你写你，只看对手写对手的名字。 */
 export function routeLabelText(shown: RouteShown, rival: Rival, t: UiText): string {
   const label = t.settlement.routeLabel;
   switch (shown) {
@@ -880,7 +1052,7 @@ export function forcedNote(card: ScoreCard, params: Params, t: UiText): string |
  * 打扫的结的提示文字（route.ts 的 KnotMark）：做完的用 knotTitle，回来接着做完的用 resumedTitle，到下班也没做完的用
  * unfinishedTitle；到门口和做完（停下）的时刻换成钟点。
  */
-export function knotTitle(knot: KnotMark, side: Side, t: UiText): string {
+export function knotTitle(knot: KnotMark, side: RouteSide, t: UiText): string {
   const who = sideName(side, t);
   const from = toClock(knot.start);
   const to = toClock(knot.end);
@@ -889,7 +1061,7 @@ export function knotTitle(knot: KnotMark, side: Side, t: UiText): string {
 }
 
 /** 白跑的叉的提示文字（route.ts 的 CrossMark）：谁、几点到门口、哪间房，按原因各一句；来不及敲门的写 17:00（params）。 */
-export function crossTitle(cross: CrossMark, side: Side, params: Params, t: UiText): string {
+export function crossTitle(cross: CrossMark, side: RouteSide, params: Params, t: UiText): string {
   const who = sideName(side, t);
   const clock = toClock(cross.at);
   const titles = t.settlement.crossTitle;
@@ -916,7 +1088,7 @@ export function stampText(stamp: RouteStamp, t: UiText): string {
 }
 
 /** 等待圆点的提示文字：谁在这个门位一共等了多少分钟。 */
-export function waitTitle(wait: WaitMark, side: Side, t: UiText): string {
+export function waitTitle(wait: WaitMark, side: RouteSide, t: UiText): string {
   return t.settlement.waitTitle(sideName(side, t), wait.minutes);
 }
 
@@ -937,8 +1109,8 @@ export interface HomeFact {
   readonly clock: boolean;
 }
 
-/** 首页表头的四格，按这个顺序：楼层、房间（一共几间）、接班（开工的钟点）、下班。数字从 params 取。 */
-export function homeFacts(params: Params, t: UiText): readonly HomeFact[] {
+/** 首页表头的四格，按这个顺序：楼层、房间（一共几间）、接班（开工的钟点）、下班（今天要赶的那班车）。数字从 params 取。 */
+export function homeFacts(params: Params, line: Minute, t: UiText): readonly HomeFact[] {
   const { floors, rooms, clockIn, clockOut } = t.home.facts;
   const layout = params.layout.floors;
   const count = layout.reduce((sum, floor) => sum + floor.rooms.length, 0);
@@ -946,7 +1118,7 @@ export function homeFacts(params: Params, t: UiText): readonly HomeFact[] {
     { term: floors.term, text: floors.text(layout.map((floor) => floor.floor)), clock: false },
     { term: rooms.term, text: rooms.text(count), clock: false },
     { term: clockIn.term, text: clockIn.text(toClock(0)), clock: true },
-    { term: clockOut.term, text: clockOut.text(), clock: false },
+    { term: clockOut.term, text: clockOut.text(toClock(line)), clock: false },
   ];
 }
 
@@ -959,8 +1131,8 @@ export function flagText(kind: FlagKind, t: UiText): string {
       return t.guide.lateCheckout;
     case 'vip':
       return t.guide.vip;
-    case 'targetFinish':
-      return t.guide.targetFinish;
+    case 'bus':
+      return t.guide.bus;
     case 'hardStop':
       return t.guide.hardStop;
   }
@@ -983,8 +1155,8 @@ export function entryText(kind: EntryKind, params: Params, t: UiText): string {
       return t.guide.liftTo;
     case 'breakLatest':
       return t.guide.breakLatest;
-    case 'targetFinish':
-      return t.guide.targetFinish;
+    case 'bus':
+      return t.guide.busLong;
     case 'hardStop':
       return t.guide.hardStop;
   }
@@ -1059,13 +1231,16 @@ export function clueLines(
 }
 
 /**
- * "怎么玩"最后那几行规矩，按语言包里的顺序：打扫、布草、走路、服务间、意外（发生了才知道，要你选的两种抢快的记违规、
+ * "怎么玩"最后那几行规矩，按语言包里的顺序：赶车、余量、打扫、布草、走路、服务间、意外（发生了才知道，要你选的两种抢快的记违规、
  * 判负）、成绩（三类罚时）、预览（按不出意外算）、操作。
  */
 export function guideNotes(params: Params, t: UiText): readonly { readonly term: string; readonly text: string }[] {
   const text = t.guide;
   const { vipLate, rushLate, unfinished } = params.penalties;
+  const { every, card } = params.bus;
   return [
+    { term: text.catching.term, text: text.catching.text(every, card.rounds, card.need) },
+    { term: text.spare.term, text: text.spare.text() },
     { term: text.cleaning.term, text: text.cleaning.text() },
     { term: text.linen.term, text: text.linen.text(params.cart.capacity, params.cart.restockMinutes) },
     { term: text.walking.term, text: text.walking.text(params.layout.liftMinutes) },
@@ -1075,4 +1250,113 @@ export function guideNotes(params: Params, t: UiText): readonly { readonly term:
     { term: text.previews.term, text: text.previews.text() },
     { term: text.controls.term, text: text.controls.text() },
   ];
+}
+
+/** 回放里的"谁"：你、对手的名字、两边都。 */
+function replayWho(who: ReplayWho, rival: Rival, t: UiText): string {
+  if (who === 'both') return t.replay.both;
+  return sideName(who === 'you' ? 'you' : rival, t);
+}
+
+/** 一步做什么，接在"先""上一局"这些后面。 */
+function deedText(deed: ReplayDeed, t: UiText): string {
+  return deed.type === 'service' ? t.replay.deed.service(deed.room) : t.replay.deed[deed.type];
+}
+
+/** 回放里说的一句话（replay.ts 的 ReplayLine），不带钟点。 */
+export function replayLineText(line: ReplayLine, rival: Rival, t: UiText): string {
+  const text = t.replay.line;
+  switch (line.kind) {
+    case 'start':
+      return text.start(deedText(line.you, t), sideName(rival, t), line.rival === null ? null : deedText(line.rival, t));
+    case 'split':
+      return text.split(deedText(line.you, t), sideName(rival, t), deedText(line.rival, t));
+    case 'onTime':
+      return text.onTime(replayWho(line.who, rival, t), line.room, line.deadline, line.spare, line.spare <= BARELY);
+    case 'late':
+      return text.late(replayWho(line.who, rival, t), line.room, line.deadline, line.minutes);
+    case 'ahead':
+      return text.ahead(replayWho(line.who, rival, t));
+    case 'level':
+      return text.level(replayWho(line.who, rival, t));
+    case 'bus':
+      return text.bus(toClock(line.line), line.spare, line.left);
+    case 'gone':
+      return text.gone;
+    case 'wasted':
+      return text.wasted[line.cause](replayWho(line.who, rival, t), line.room);
+    case 'waited':
+      return text.waited(replayWho(line.who, rival, t), line.minutes);
+    case 'last':
+      return line.who === 'both' ? text.lastTogether : text.last(replayWho(line.who, rival, t), line.also);
+  }
+}
+
+/** 回放走到 minute 时两边比的那一句：同时开工、多做几间少做几间、谁先下班了。放完以后由结算页写早晚。 */
+export function raceText(race: Race, minute: number, rival: Rival, t: UiText): string {
+  const name = sideName(rival, t);
+  if (minute <= 0) return t.replay.together;
+  if (minute >= race.you.back && minute < race.rival.back) return t.replay.youBack(name);
+  if (minute >= race.rival.back && minute < race.you.back) return t.replay.rivalBack(name);
+  const gap = doneBy(race.you, minute) - doneBy(race.rival, minute);
+  if (gap === 0) return t.replay.level;
+  return gap > 0 ? t.replay.ahead(name, gap) : t.replay.behind(name, -gap);
+}
+
+/** 考勤卡一格的结果：赶上（早一班以上的写早几班）、差几分钟、违规、判负。 */
+export function punchText(punch: Punch, params: Params, t: UiText): string {
+  const { line, stamp, finish } = punch;
+  switch (stamp) {
+    case 'caught': {
+      const early = Math.floor((line - (finish ?? line)) / params.bus.every);
+      return early > 0 ? t.card.early(early) : t.card.caught;
+    }
+    case 'missed':
+      return t.card.missedBy((finish ?? line) - line);
+    case 'violation':
+      return t.card.violation;
+    case 'failed':
+      return t.card.failed;
+  }
+}
+
+/** 考勤卡表下那一句：几比几，差几班；过了、没过的写下一张紧一点、松一点还是照旧。一格都没打时为 null。 */
+export function tallyText(card: Card, params: Params, t: UiText): string | null {
+  if (card.punches.length === 0) return null;
+  const { caught, missed } = cardScore(card);
+  const verdict = cardVerdict(card, params);
+  if (verdict === 'open') return t.card.tally(caught, missed, params.bus.card.need);
+  const same = nextPace(card, params) === card.pace;
+  return verdict === 'passed'
+    ? t.card.passed(caught, missed, same ? 'same' : 'tighter')
+    : t.card.lost(caught, missed, same ? 'same' : 'looser');
+}
+
+/** 考勤卡的规则那一句。 */
+export function cardRule(card: Card, params: Params, t: UiText): string {
+  const { rounds, need } = params.bus.card;
+  return t.card.rule(rounds, need, Math.round(params.bus.share[card.pace] * 10));
+}
+
+/** 和上一局比的几句（compare.ts）：早晚，差在哪几项，从哪一步起不一样；一步都没变时只有一句。 */
+export function compareLines(comparison: Comparison, t: UiText): string[] {
+  const { diff, parts, split } = comparison;
+  if (split === null) return [t.compare.same];
+  const lines = [diff === 0 ? t.compare.even : t.compare.versus(diff < 0, Math.abs(diff))];
+  if (parts.length > 0) {
+    lines.push(
+      t.compare.parts(
+        parts.map(({ part, minutes }) =>
+          minutes > 0 ? t.compare.more(t.compare.part[part], minutes) : t.compare.less(t.compare.part[part], -minutes),
+        ),
+      ),
+    );
+  }
+  lines.push(t.compare.split(split.step, toClock(split.at), compareDeedText(split.last, t), compareDeedText(split.now, t)));
+  return lines;
+}
+
+function compareDeedText(deed: CompareDeed, t: UiText): string {
+  if (deed.type === 'respond') return t.compare.respond(deed.proper);
+  return deed.type === 'wait' ? t.compare.waited(deed.minutes) : deedText(deed, t);
 }

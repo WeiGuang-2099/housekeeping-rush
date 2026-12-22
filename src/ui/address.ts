@@ -7,13 +7,13 @@
  *    的第 7 条），这里是网址和剪贴板的那一个。这些函数默认读 window，拿得到这一班的种子，所以只有入口（App.tsx、
  *    main.tsx）能导入这个文件（同一个测试的第 8 条），主界面和部件拿不到。
  * 2. 历史记录：改正网址用 replaceState，不新增记录（否则后退会回到没带种子的网址，又随机出另一班），history.state 原样传回去；
- *    网址已经规范时不改写。换到另一班（结算页的换一局、回首页）用 pushState 新增一条；首页换难度用 replaceState 改写
+ *    网址已经规范时不改写。换到另一班（结算页的再来一班、回首页）用 pushState 新增一条；首页换难度用 replaceState 改写
  *    这一条（replaceLink），后退不会一档一档退回去。打开页面时另外记下网址本来带没带有效的种子（openLanding）：没带的话
  *    首页可以选难度，带了就只开这一班（shift.ts 开头第 2 条）。前进、后退时 popstate 触发，重新读地址栏
  *    （要改正就 replaceState），交给 App 派发 reducer 的 open：同一班（只差 # 后面）原样不动，另一班从 08:30 开始。
  *    进度不在网址里，刷新、后退到上一班都从 08:30 重来。
  * 3. 这些函数只在三处调用：main.tsx 启动时（在渲染之前读一次网址）、effect 里（订阅 popstate）、事件处理函数里
- *    （复制链接、换一局、回首页、首页换难度）。渲染时不调用：严格模式会把渲染和 useReducer 的初始化函数调两次，在那里生成随机种子，
+ *    （复制链接、再来一班、回首页、首页换难度）。渲染时不调用：严格模式会把渲染和 useReducer 的初始化函数调两次，在那里生成随机种子，
  *    网址和世界就对不上了。
  * 4. 复制链接：复制的是按正在玩的这一班生成的链接（shareHref），不是地址栏原样。在函数体里同步调用 writeText，
  *    前面不 await 任何东西：Safari 只认用户手势里同步发起的剪贴板写入。不安全的 http（例如用局域网 IP 打开）和一些
@@ -67,7 +67,7 @@ export function replaceLink(link: ShiftLink, host: BrowserHost = window): void {
   host.history.replaceState(host.history.state, '', linkHref(host.location.href, link));
 }
 
-/** 换到另一班（结算页的换一局、回首页）：pushState 新增一条记录，state 为 null，网址是 linkHref(host.location.href, link)。 */
+/** 换到另一班（结算页的再来一班、回首页）：pushState 新增一条记录，state 为 null，网址是 linkHref(host.location.href, link)。 */
 export function pushLink(link: ShiftLink, host: BrowserHost = window): void {
   host.history.pushState(null, '', linkHref(host.location.href, link));
 }

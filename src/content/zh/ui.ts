@@ -5,6 +5,7 @@
 
 import type { UiText } from '../types';
 import { zhDescriptions } from './descriptions';
+import { zhNotes } from './notes';
 
 /** "几成"里的数字，一到九（二说成"两"）。 */
 const TENTHS = '一两三四五六七八九';
@@ -22,8 +23,8 @@ const TITLE = '客房冲刺';
 
 export const zhUi: UiText = {
   title: TITLE,
-  goal: (vipLate, rushLate, unfinished) =>
-    `成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，催房超时每间罚 ${rushLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
+  goal: (clock, vipLate, rushLate, unfinished) =>
+    `今天要赶 ${clock} 的车：还完车的时刻加上罚时，不晚于它就赶上，越早越好。贵宾房超时每间罚 ${vipLate} 分钟，催房超时每间罚 ${rushLate} 分钟，收工时没做完的房间每间罚 ${unfinished} 分钟`,
   tier: { standard: '标准档', tight: '紧档', weekend: '周末档' },
   kind: { departure: '退房', stayover: '续住', dnd: '请勿打扰' },
   kindShort: { departure: '退', stayover: '续', dnd: '勿扰' },
@@ -49,11 +50,12 @@ export const zhUi: UiText = {
 
   timeline: {
     label: '时间轴',
-    now: (clock) => `现在 ${clock}`,
+    now: '现在',
+    earliest: (clock) => `一点不耽误，最早 ${clock} 还完车`,
     breakWindow: '可以休息',
     breakLatest: '没休息就只能休息',
-    targetFinish: '目标下班',
     hardStop: '强制下班',
+    busTitle: (clock, gone) => (gone ? `${clock} 的车开走了` : `今天要赶 ${clock} 的车`),
     breakTaken: '休息',
     vip: '贵宾',
     rush: '催房',
@@ -276,18 +278,121 @@ export const zhUi: UiText = {
     copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址',
   },
 
+  replay: {
+    title: '今天怎么跑的',
+    mapLabel: (rival) => `回放：你和${rival}同一班，照同一个钟走`,
+    rooms: (count) => `${count} 间`,
+    vip: (clock) => `贵宾 ${clock}`,
+    fine: (minutes) => `罚 ${minutes}`,
+    together: '同时开工',
+    ahead: (rival, rooms) => `领先${rival} ${rooms} 间`,
+    behind: (rival, rooms) => `落后${rival} ${rooms} 间`,
+    level: '一样多',
+    youBack: (rival) => `你下班了，${rival}还没有`,
+    rivalBack: (rival) => `${rival}下班了，你还没有`,
+    skip: '跳到结尾',
+    again: '再放一遍',
+    scrub: '拖到任意时刻',
+    whole: '看整天',
+    line: {
+      start: (you, rivalName, rival) => (rival === null ? `开工，两边都先${you}` : `开工，你先${you}，${rivalName}先${rival}`),
+      split: (you, rivalName, rival) => `从这里起不一样：你${you}，${rivalName}${rival}`,
+      onTime: (who, room, kind, spare, close) =>
+        `${who}做完${kind === 'vip' ? '贵宾房' : '前台催的'} ${room}，${
+          spare === 0 ? '正好赶上时限' : close ? `离时限只剩 ${spare} 分钟` : `比时限早 ${spare} 分钟`
+        }`,
+      late: (who, room, kind, minutes) =>
+        `${kind === 'vip' ? '贵宾房' : '前台催的'} ${room} 到时限了，${who}还没做完，罚 ${minutes} 分钟`,
+      ahead: (who) => `${who}反超了`,
+      level: (who) => `${who}追平了`,
+      bus: (clock, spare, left) =>
+        left > 0 ? `离 ${clock} 的车还有 ${spare} 分钟，你还剩 ${left} 间` : `离 ${clock} 的车还有 ${spare} 分钟，你都做完了`,
+      gone: '今天要赶的车开走了，你还没还完车',
+      wasted: {
+        knockRefused: (who, room) => `${who}去敲 ${room}，没进去，白跑一趟`,
+        showerNoise: (who, room) => `${who}走到 ${room} 门口，听到淋浴声，没敲门`,
+      },
+      waited: (who, minutes) => `${who}等了 ${minutes} 分钟`,
+      last: (who, also) => `${who}${also ? '也' : '先'}做完了最后一间`,
+      lastTogether: '两边同时做完了最后一间',
+    },
+    both: '两边都',
+    deed: {
+      service: (room) => `去 ${room}`,
+      restock: '去补货',
+      call: '打给主管',
+      break: '去休息',
+      wait: '原地等着',
+      finish: '收工',
+    },
+  },
+  card: {
+    title: '考勤卡',
+    rule: (rounds, need, tenths) => `${rounds} 班里赶上 ${need} 班就过。这张卡要赶的车，照任务单估十次里至少 ${tenths} 次赶得上。`,
+    shift: '班',
+    bus: '要赶',
+    finish: '下班',
+    result: '结果',
+    nth: (index) => ['一', '二', '三', '四', '五'][index - 1] ?? String(index),
+    caught: '赶上',
+    early: (buses) => `早 ${buses} 班`,
+    missedBy: (minutes) => `差 ${minutes} 分钟`,
+    violation: '违规',
+    failed: '判负',
+    next: '等你来上',
+    tally: (caught, missed, need) => {
+      const score = `${caught} 比 ${missed}`;
+      if (caught === need - 1 && missed === need - 1) return `${score}，就看最后一班。`;
+      if (caught === need - 1) return `${score}，再赶上一班就过。`;
+      if (missed === need - 1) return `${score}，再漏一班这张卡就没过。`;
+      return `${score}，还要赶上 ${need - caught} 班。`;
+    },
+    passed: (caught, missed, next) =>
+      `${caught} 比 ${missed}，这张卡过了。${next === 'tighter' ? '下一张赶得紧一点。' : '下一张照旧，已经是最紧的一张了。'}`,
+    lost: (caught, missed, next) =>
+      `${caught} 比 ${missed}，这张卡没过。${next === 'looser' ? '下一张赶得松一点。' : '下一张照旧，再来。'}`,
+    practice: '重玩同一班是练习，不打卡。',
+  },
+  compare: {
+    title: '和上一局比',
+    versus: (early, minutes) => `比上一局${early ? '早' : '晚'} ${minutes} 分钟。`,
+    even: '和上一局一样早。',
+    same: '和上一局一步都没变。',
+    parts: (items) => `差在：${items.join('，')}。`,
+    more: (part, minutes) => `${part}多 ${minutes} 分钟`,
+    less: (part, minutes) => `${part}少 ${minutes} 分钟`,
+    part: {
+      walk: '步行',
+      clean: '打扫',
+      wait: '等待',
+      call: '电话',
+      restock: '补货',
+      break: '休息',
+      wasted: '白跑',
+      events: '意外',
+      finish: '还车',
+      penalties: '罚时',
+    },
+    split: (step, clock, last, now) => `第 ${step} 步起不一样：${clock}，上一局${last}，这一局${now}。`,
+    waited: (minutes) => `等 ${minutes} 分钟`,
+    respond: (proper) => (proper ? '按规矩回应' : '没按规矩回应'),
+  },
   challenge: {
     copy: '复制挑战',
     copied: '已复制挑战，发给朋友，打开链接就是同一班',
     copyFailed: '没能自动复制，请从地址栏或浏览器的菜单里复制网址，再写上你的成绩',
-    text: (tier, finish, violation, novice, oracle, play, href) =>
-      `${TITLE}，${tier}：${
-        play > 1 ? `我第 ${play} 次玩这一班（练习），等效下班时间 ${finish}` : `我的等效下班时间是 ${finish}`
-      }${violation ? '（记了违规）' : ''}，${novice}，${oracle}。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
-    failedText: (tier, play, href) =>
-      `${TITLE}，${tier}：${
-        play > 1 ? `我第 ${play} 次玩这一班（练习），判负了` : '我在这一班判负了'
-      }。新手只挑最近的房间，全知事先知道一切。同一班，你来试试：${href}`,
+    bus: {
+      caught: (clock) => `赶 ${clock} 的车，赶上了`,
+      missed: (clock, minutes) => `赶 ${clock} 的车，差 ${minutes} 分钟没赶上`,
+      violation: (clock) => `赶 ${clock} 的车，违规了，不算赶上`,
+      failed: (clock) => `赶 ${clock} 的车，判负了`,
+    },
+    text: (tier, bus, finish, rating, veteran, oracle, play, href) =>
+      `${TITLE}，${tier}：我${
+        play > 1 ? `第 ${play} 次玩这一班（练习），` : ''
+      }${bus}。等效下班时间 ${finish}，${rating}，${veteran}，${oracle}。老手和你看到的一样多，全知事先知道一切。同一班，你来试试：${href}`,
+    failedText: (tier, bus, play, href) =>
+      `${TITLE}，${tier}：我${play > 1 ? `第 ${play} 次玩这一班（练习），` : ''}${bus}。同一班，你来试试：${href}`,
   },
 
   shortcuts: {
@@ -295,32 +400,92 @@ export const zhUi: UiText = {
     cancel: '也可以按 Esc',
   },
 
+  sound: { on: '声音：开', off: '声音：关' },
+
+  bus: {
+    bar: {
+      label: '今天要赶的车',
+      towards: (clock) => `赶 ${clock}`,
+      spare: { before: '还经得起耽误', after: '分钟' },
+      exact: '一分钟都耽误不起了',
+      short: { before: '按预想要晚', after: '分钟' },
+      change: '刚才',
+      changeTitle: (minutes) => (minutes > 0 ? `刚才这一步省出 ${minutes} 分钟` : `刚才这一步耽误了 ${-minutes} 分钟`),
+      open: (clock, tenths) => `赶 ${clock} 的车，十次里有 ${tenths} 次赶得上`,
+      safe: (clock) => `${clock} 的车稳了`,
+      safeNext: (clock, next, tenths) => `${clock} 稳了，${next} 十次里有 ${tenths} 次`,
+      lost: (clock, next, tenths) => `${clock} 赶不上了，${next} ${tenths === 10 ? '稳了' : `十次里有 ${tenths} 次`}`,
+      violation: '违规了，今天不算赶上',
+      sum: (now, items, clock) => `现在 ${now}，${items.join('，')}，最早 ${clock} 还完车`,
+      items: {
+        clean: (minutes) => `还要打扫 ${minutes} 分钟`,
+        walk: (minutes) => `走路 ${minutes}`,
+        rest: (minutes) => `休息 ${minutes}`,
+        restock: (minutes) => `补货 ${minutes}`,
+        back: (minutes) => `还车 ${minutes}`,
+        wait: (minutes) => `等 ${minutes}`,
+        fine: (minutes) => `罚时 ${minutes}`,
+      },
+    },
+    stamp: { caught: '赶上了', missed: '没赶上', violation: '违规', failed: '判负' },
+    caughtJust: '车门正要关',
+    caughtEarly: (buses) => `早了 ${buses} 班`,
+    missedBy: (minutes) => `车 ${minutes} 分钟前开走了`,
+    violationNote: '不算赶上',
+    failedNote: '没有成绩，不算赶上',
+    line: (clock) => `今天要赶的是 ${clock} 的车。`,
+    veteran: (finish, caught, alike) =>
+      `老手 ${finish}，${alike ? '也' : ''}${caught ? '赶上了' : '没赶上'}${alike && !caught ? '：今天这一班难' : ''}。`,
+    door: {
+      stake: '这扇门定成败',
+      legend: (clock) => `几成：赶上 ${clock} 的把握`,
+      knocking: (room) => `敲 ${room} 的门。`,
+      chance: (tenths) => (tenths === 0 ? '赶不上' : tenths === 10 ? '赶得上' : `${tenths} 成`),
+      told: (mess, minutes, others) => `这扇门定成败：${mess}，打扫 ${minutes} 分钟。${others.join('；')}。`,
+      otherwise: (mess, tenths) =>
+        `要是${mess}，${tenths === 0 ? '赶不上' : tenths === 10 ? '赶得上' : `${tenths} 成赶得上`}`,
+    },
+  },
   settlement: {
     title: '结算',
     open: '看结算',
     back: '回到班次',
     you: '你',
+    last: '上一局',
+    veteran: '老手',
     novice: '新手',
     oracle: '全知',
-    ahead: (minutes) => `比新手早 ${minutes} 分钟`,
-    behind: (minutes) => `比新手晚 ${minutes} 分钟`,
-    even: '和新手一样',
-    headline: (you, novice, oracle) => `等效下班时间：你 ${you}，新手 ${novice}，全知 ${oracle}`,
+    ahead: (who, minutes) => `比${who}早 ${minutes} 分钟`,
+    behind: (who, minutes) => `比${who}晚 ${minutes} 分钟`,
+    even: (who) => `和${who}一样`,
+    penalised: (returned, penalty, finish) => `${returned} 还完车，罚 ${penalty} 分钟，合 ${finish}。`,
+    stars: { 0: '没有星', 1: '一星', 2: '二星', 3: '三星' },
+    rating: (stars, why) => `${stars}，${why}`,
+    threeStarWhy: (limit) => `离全知不超过 ${limit} 分钟`,
+    nextStar: (minutes, stars) => `再早 ${minutes} 分钟就是${stars}`,
+    noStars: '违规，不计星',
     regretBehind: (minutes) => `离全知还差 ${minutes} 分钟`,
     regretEven: '和全知一样',
     regretAhead: (minutes) => `比全知还早 ${minutes} 分钟`,
+    accounts: (regret, price, versus, { also, luck }) =>
+      `${regret}。老手看到的和你一样多，${
+        price > 0 ? `${also ? '也要' : '离全知还'}差 ${price} 分钟，这是不知情的代价` : '今天做得和全知一样早'
+      }；你${versus}${luck ? '，里面有运气' : ''}。`,
     violation: {
       lostProperty: (clock, room, saved) => `${clock} 在 ${room} 没登记失物，省了 ${saved} 分钟`,
       impostor: (clock, room, saved) => `${clock} 在 ${room} 门口帮自称客人的人开了门，省了 ${saved} 分钟`,
     },
     violations: (items) => `这一班记了违规：${items.join('；')}。`,
-    failed: '判负',
     failure: (clock, room) => `${clock} 在 ${room} 做完出门时，帮自称客人的人开了门。班次就此结束，没有成绩。`,
-    failedHeadline: (novice, oracle) => `新手和全知照常做完了这一班，等效下班时间：新手 ${novice}，全知 ${oracle}`,
-    formula: '等效下班时间是还完车的时刻加上罚时，越早越好',
-    noviceAbout: '新手和你看到的一样多，每一步都去最近的、看起来能进的房间，不看线索，也不看时限',
+    failedHeadline: (veteran, novice, oracle) =>
+      `三个对手照常做完了这一班，等效下班时间：老手 ${veteran}，新手 ${novice}，全知 ${oracle}。`,
+    formula: '等效下班时间是还完车的时刻加上罚时，越早越好。',
+    rivalsTitle: '三个对手是谁',
+    veteranAbout:
+      '老手和你看到的一样多。每一步它照任务单上的客人类型设想几十种可能，把每个能做的动作都从头推演到下班，挑平均下班最早的。',
+    noviceAbout: '新手和你看到的一样多，每一步都去最近的、看起来能进的房间，不看客人类型，也不看时限。',
     oracleAbout:
-      '全知事先知道每间房的真相（几点退房、客人几点出门、房里多乱、几点摘牌）和这一班会发生的事件，从开工排了一份计划照做。它是搜出来的近似最好成绩，不一定最好',
+      '全知事先知道每间房的真相（几点退房、客人几点出门、房里多乱、几点摘牌）和这一班会发生的事件，从开工排了一份计划照做。它是搜出来的近似最好成绩，不一定最好。',
     tableLabel: '成绩',
     returned: '还完车',
     forced: (hardStop) => `${hardStop} 起强制下班`,
@@ -413,7 +578,8 @@ export const zhUi: UiText = {
     waitTitle: (who, minutes) => `${who}在这里一共等了 ${minutes} 分钟`,
     stamp: { violation: '违规', failed: '判负' },
     replay: '再玩这一局',
-    newShift: '换一局',
+    newShift: '再来一班',
+    nextShift: (clock) => `再来一班，赶 ${clock} 的车`,
     home: '回首页',
   },
 
@@ -451,10 +617,10 @@ export const zhUi: UiText = {
       floors: { term: '楼层', text: (floors) => floors.join('、') },
       rooms: { term: '房间', text: (rooms) => `${rooms} 间` },
       clockIn: { term: '接班', text: (clock) => clock },
-      clockOut: { term: '下班', text: () => '推车回服务间' },
+      clockOut: { term: '下班', text: (clock) => `赶 ${clock} 的车` },
     },
     intro:
-      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，拿成绩和一个只挑最近房间的新手比。',
+      '哪间退了房、客人在不在、房里有多乱，开工时都不知道。先做哪间、什么时候打给主管、门敲不敲，都由你排。下了班，看赶没赶上车，再和新手、老手比一比。',
     pickTitle: '难度',
     tierNote: (capacity, vips, leaveDelay, moreInRoom) =>
       [
@@ -464,6 +630,7 @@ export const zhUi: UiText = {
         ...(moreInRoom ? ['开工时在房里的客人更多'] : []),
       ].join('，'),
     start: '开工',
+    card: (tally) => `考勤卡：${tally}`,
   },
 
   guide: {
@@ -472,9 +639,10 @@ export const zhUi: UiText = {
     start: '接班',
     lateCheckout: '延迟退房',
     vip: '贵宾时限',
-    targetFinish: '目标下班',
+    bus: '要赶的车',
     hardStop: '只能收工',
     lateCheckoutLong: '延迟退房的客人走',
+    busLong: '今天要赶的车开走',
     restBand: (from, minutes) => `${from} 以后可以休息，每班一次，${minutes} 分钟`,
     restFrom: (minutes) => `以后可以休息，每班一次，${minutes} 分钟`,
     liftBand: (from, to) => `${from} 到 ${to} 请勿打扰可能摘牌`,
@@ -497,6 +665,16 @@ export const zhUi: UiText = {
     messLean: { tidier: '偏整洁', usual: '不太乱', messier: '偏乱', messy: '常常很乱' },
     sameClues: '客人类型同续住房',
     notesTitle: '须知',
+    catching: {
+      term: '赶车',
+      text: (every, rounds, need) =>
+        `${every} 分钟一班。今天赶哪班，开工时照任务单估，定在不一定赶得上的地方；还完车的时刻加上罚时，不晚于它就赶上。${rounds} 班里赶上 ${need} 班，这张考勤卡就过，下一张再紧一点。`,
+    },
+    spare: {
+      term: '余量',
+      text: () =>
+        '时间轴上面写着还经得起耽误几分钟：从现在起一路不停，打扫按平均要多久算，离那班车还剩多少。等客人出门、敲门被拒、绕路、打电话，都从里面扣。旁边的十次里有几次，是照普通的做法往下做，把没揭晓的都算进去。',
+    },
     cleaning: { term: '打扫', text: () => '多久看房里多乱，开了门才知道；任务单上的客人类型能看出个大概，见三种房间。' },
     linen: {
       term: '布草',
@@ -512,7 +690,7 @@ export const zhUi: UiText = {
     score: {
       term: '成绩',
       text: (vipLate, rushLate, unfinished) =>
-        `还完车的时刻加罚时，越早越好：贵宾房超时每间罚 ${vipLate} 分钟，前台催房超时每间罚 ${rushLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
+        `还完车的时刻加罚时：贵宾房超时每间罚 ${vipLate} 分钟，前台催房超时每间罚 ${rushLate} 分钟，收工时没做完的每间罚 ${unfinished} 分钟。`,
     },
     previews: { term: '预览', text: () => '预览按不出意外算；出了意外，动作栏会写明。' },
     controls: {
@@ -522,4 +700,29 @@ export const zhUi: UiText = {
   },
 
   descriptions: zhDescriptions,
+
+  note: {
+    title: '前台转来一张卡',
+    from: {
+      room: (room) => String(room),
+      floor: (floor) => `${floor} 楼的客人`,
+      desk: '前台',
+      engineering: '工程部',
+    },
+    why: {
+      towels: (floor, minutes) => `你在 ${floor} 楼走廊停下来送了毛巾，花了 ${minutes} 分钟。`,
+      wallet: (room, minutes) => `你把 ${room} 捡到的钱包装袋登记，又打电话报了，花了 ${minutes} 分钟。`,
+      item: (room, minutes) => `你把 ${room} 捡到的东西装袋登记，花了 ${minutes} 分钟。`,
+      walletLeft: (room, minutes) => `你没管 ${room} 捡到的钱包，省了 ${minutes} 分钟。`,
+      itemLeft: (room, minutes) => `你没管 ${room} 捡到的东西，省了 ${minutes} 分钟。`,
+      impostor: (minutes) => `有人请你开门，你请对方用自己的房卡，花了 ${minutes} 分钟。`,
+      askedLater: (room, doneAt) => `${room} 的客人回来请你晚点再来，你 ${doneAt} 回去做完了。`,
+      shower: (room, doneAt) => `${room} 里有淋浴声，你没敲门，${doneAt} 才做完。`,
+      repair: (room, minutes) => `你给 ${room} 报了修，花了 ${minutes} 分钟。`,
+      vip: (room, deadline, doneAt) => `贵宾房 ${room} 的时限是 ${deadline}，你 ${doneAt} 就做完了。`,
+      rush: (room, deadline, doneAt) => `前台催 ${room}，要 ${deadline} 前做完，你 ${doneAt} 做完了。`,
+    },
+  },
+
+  notes: zhNotes,
 };

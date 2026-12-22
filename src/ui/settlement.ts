@@ -1,20 +1,24 @@
 /**
- * 结算的数据（docs/DESIGN.md 屏幕清单的"结算"和设计里的"事后看"）：班次结束以后，你、新手和全知这一班的成绩单，你比新手
- * 早多少分钟，离全知还差多少分钟（遗憾值），这一班房里比按线索估的乱多少；以及事后看亏得最多的几步（hindsight）。
- * 阶段 1 只和新手比（docs/TASKS.md 结算页那一项，2026-11-25 用户定）；关口以后的第 2 批（2026-12-14）提前加了全知和事后看，
- * 星级、老手和两本账仍等阶段 2。事件进界面时（阶段 2 事件一项的第三步，docs/specs/2026-12-19-事件的界面.md 第 6 节）加了
- * 判负的班次、违规那一句和事后看里事件的说法。
+ * 结算的数据（docs/DESIGN.md 屏幕清单的"结算"和设计里的"事后看"）：班次结束以后，你、老手、新手和全知这一班的成绩单，几颗星，
+ * 你比老手、比新手早多少分钟，离全知还差多少分钟（遗憾值）、其中多少是不知情的代价，这一班房里比按线索估的乱多少；以及事后看
+ * 亏得最多的几步（hindsight）。赶没赶上今天那班车不在这里，在 bus.ts。
+ * 阶段 1 只和新手比（docs/TASKS.md 结算页那一项，2026-11-25 用户定）；关口以后的第 2 批（2026-12-14）提前加了全知和事后看；
+ * 事件进界面时（docs/specs/2026-12-19-事件的界面.md 第 6 节）加了判负的班次、违规那一句和事后看里事件的说法；老手、星级和
+ * 两本账是 2026-12-22 加的（docs/specs/2026-12-22-老手.md 第 5 节）。
  *
- * 1. 只在班次结束以后算，第一句就查：班次还没结束时抛错，这时不跑新手和全知，也不计分（硬约束 10：班次进行中不泄露幽灵的
+ * 1. 只在班次结束以后算，第一句就查：班次还没结束时抛错，这时不跑三个幽灵，也不计分（硬约束 10：班次进行中不泄露幽灵的
  *    位置）。这一句在 score、runShift 和 oraclePlan 之前，进行中调用时抛出的是结算自己的报错。hindsight 也一样。
- * 2. 新手经共用驱动函数 runShift 从开工做一班（起始状态是默认的 initial(world)）：同一个 world 就是同一个种子的世界，
- *    隐藏信息和事件都和你的一样（硬约束 3）；新手每一步只拿到深度冻结的 View 和 world.params（硬约束 2、11，
- *    src/engine/drive.ts），这就是 drive.ts 开头说的"界面里的幽灵"。新手在主线程同步跑，一班几毫秒，不放 Web Worker；
- *    阶段 2 的老手和全知放进 Worker 时，结算改成异步（先显示你的成绩，幽灵的算完再补）。新手和全知按规矩回应事件
- *    （docs/DESIGN.md 的"违规和判负"），总有成绩。
- * 3. 全知（oracleCard）：从开工（initial(world)）搜一份计划（oraclePlan，一次束搜索，界面上标"近似全知"），用 apply 照做
- *    一班，成绩单和你、新手的一样算。不用逐步重搜的全知幽灵（runShift 加 oracle）：模拟器里那样平均只早 1 分钟左右，却要
- *    多搜二十几次。这份计划只由 world 定，和你怎么走无关，同一个种子的人看到的全知一样。regret 是你的等效下班时间减它的。
+ * 2. 新手和老手经共用驱动函数 runShift 从开工做一班（起始状态是默认的 initial(world)）：同一个 world 就是同一个种子的世界，
+ *    隐藏信息和事件都和你的一样（硬约束 3）；它们每一步只拿到深度冻结的 View 和 world.params（硬约束 2、11，
+ *    src/engine/drive.ts），这就是 drive.ts 开头说的"界面里的幽灵"。都在主线程同步跑：新手一班几毫秒，老手平均不到 50 毫秒
+ *    （桌面），收工还车以后等这一下看不出来，所以不放 Web Worker。三个幽灵都按规矩回应事件（docs/DESIGN.md 的"违规和
+ *    判负"），总有成绩。
+ * 3. 全知：三份走法里等效下班时间最早的一份，用 apply 照做一班，成绩单和别人的一样算。三份是：从开工（initial(world)）搜的
+ *    计划（oraclePlan，一次束搜索，界面上标"近似全知"；新手的走法本来就是它的候选），和老手的走法。全知是近似的，偶尔不如
+ *    老手，不取最早的，"不知情的代价"就会是负数；一样早时取自己搜的计划。不用逐步重搜的全知幽灵（runShift 加 oracle）：
+ *    模拟器里那样平均只早 1 分钟左右，却要多搜二十几次。这份走法只由 world 定，和你怎么走无关，同一个种子的人看到的全知一样。
+ *    regret 是你的等效下班时间减它的，priceOfNotKnowing 是老手的减它的。
+ *    三个幽灵按 world 对象存一份（ghostsOf 的 WeakMap），结算和事后看共用，只为省得重算：它们只由 world 定，结果不变。
  * 4. 罚在哪几间房，用 score 逐间探测（penaltyRoomsOf），口径就是 score，不另写一份，也不改引擎。和 src/sim/run.ts 的
  *    countRooms（每间罚 1 分钟再算一遍）是同一个思路，score 的口径改了，两处要一起看。
  *    收工时还挂着请勿打扰、不算没做完的房间（hungAtQuit）也从这个结果推：没做完、又不在没做完的罚时里的房间。score 的口径
@@ -29,7 +33,8 @@
  *      就抛错（state 不是从这个 world 的开工走出来的）。
  *    - 切段（segmentStarts）：一个动作一段，连着的几次等待合成一段。每段开头的状态上搜一份计划（oraclePlan）。上一段的
  *      动作正好是上一份计划开头的那几个（逐个相同，等待的分钟数也相同）时，那份计划剩下的部分从这一段开头照样走得通，
- *      等效下班时间不变；它更早就接着用它（束搜索不是时间一致的，这样照着全知走的段不会算亏）。
+ *      等效下班时间不变；它更早就接着用它（束搜索不是时间一致的，这样照着全知走的段不会算亏）。第一段的计划就是第 3 条
+ *      里全知照做的那一份。
  *    - 值：每段开头那份计划的等效下班时间，最后再加上你的等效下班时间。倒着取最小（从前面的状态照你的路走到后面、再照后面
  *      的计划做，也是走得通的一条路），再和全知的成绩（第一段的计划，就是第 3 条那一份）取大。相邻两个值的差就是这一段
  *      亏的分钟数：都不是负数，加起来正好是遗憾值，你比全知早时都是 0。
@@ -46,14 +51,17 @@
  *    - 回应（responsesOf）从日志推：做完房间那一步的事件记录里的失物和冒充者，按发生的先后排队（同引擎弹出的顺序），每一条
  *      回应取队头，选项照引擎的 eventPrompt 重建（选项只在引擎里写一份）。回应和队头对不上就抛错。
  *    - 判负的班次（ended 为 'failed'）没有成绩，score 会抛错，所以不给你算成绩单：你那一边只有日志和步行的分钟数，加上
- *      判负的那一刻（failure：最后一次回应的时刻和那间房）；新手和全知照常算。没有比新手早晚、遗憾值和房里多乱，也不算
+ *      判负的那一刻（failure：最后一次回应的时刻和那间房）；三个幽灵照常算。没有早晚、星级、遗憾值和房里多乱，也不算
  *      事后看（hindsight 抛错，App 不调它）。
- *    - 违规的班次照常计分、照常比。violations 列出每一次违规（选了违规、不判负的选项）：时刻、哪间房、什么事，省了几分钟
- *      （按规矩的选项要花的分钟数减选的）。0 分钟的违规选项让你显得早，结算页在结论下面写一句。
+ *    - 违规的班次照常计分、照常比，不计星（stars 为 null）。violations 列出每一次违规（选了违规、不判负的选项）：时刻、
+ *      哪间房、什么事，省了几分钟（按规矩的选项要花的分钟数减选的）。0 分钟的违规选项让你显得早，结算页在结论下面写一句。
  * 8. 不从 src/sim 导入，界面不依赖批量模拟器。src/ui 里拿 World 和 State 的只有 shift.ts 和这个文件，界面里导入策略的
- *    只有这个文件，导入新手和全知的 oraclePlan（tests/ui-boundary.test.ts 的第 3、9 条）。结算页和轨迹图的组件只拿
- *    Settlement、Hindsight 和 params。
- * 9. 纯函数：没有随机数，不读系统时间；不修改 world 和 state（runShift 对只看 View 的策略，只冻结它自己新建的 View 和
+ *    幽灵的只有这个文件：新手、老手和全知的 oraclePlan（tests/ui-boundary.test.ts 的第 3、9 条；bus.ts 导入的 odds.ts 不是
+ *    幽灵，收不到 World）。结算页和轨迹图的组件只拿 Settlement、Hindsight 和 params。
+ * 9. 星级（starsOf，docs/DESIGN.md 的"计分"）：取够得着的最高一条。三星是遗憾值不超过 params.stars.threeStarRegret，二星是
+ *    早于老手，一星是早于新手，都换成"最晚几点下班还够得着"的钟点来比。next 是再早几分钟能多一颗星：比现在多的那几条里
+ *    钟点最晚的一条（离全知只差一点时，下一颗可能直接是三星）。
+ * 10. 纯函数：没有随机数，不读系统时间；不修改 world 和 state（runShift 对只看 View 的策略，只冻结它自己新建的 View 和
  *    新手自己的日志条目；探测用的 world、state 都是展开出来的新对象；initial、apply、oraclePlan 不修改传入的参数），深度
  *    冻结的 world 和 state 也能用；同样的输入给出相同的结果。结算数据和事后看里只有数字、布尔值、房号、动作、日志条目和
  *    事件的公开内容，没有 World、State 和种子。
@@ -64,16 +72,15 @@ import {
   cleanMinutes,
   eventPrompt,
   initial,
+  MESS_LEVELS,
+  messDistribution,
   runShift,
   score,
   type Action,
-  type Clue,
-  type DepartureClue,
   type EventOption,
   type EventPrompt,
   type Ghost,
   type LogEntry,
-  type MessLevel,
   type Minute,
   type Outcome,
   type Params,
@@ -84,6 +91,8 @@ import {
 } from '../engine';
 import { novice } from '../policies/novice';
 import { oraclePlan } from '../policies/oracle';
+import { veteran } from '../policies/veteran';
+import { readMoves } from './moves';
 
 /** 罚时的三类：score 的 penalties 的三个键。 */
 export type PenaltyKind = keyof Score['penalties'];
@@ -96,7 +105,7 @@ type MustBeTrue<T extends true> = T;
 /** PENALTY_KINDS 正好是 PenaltyKind 的全部：引擎的 Score.penalties 多一类或少一类，这一行就过不了类型检查。 */
 export type PenaltyKindsComplete = MustBeTrue<Exactly<(typeof PENALTY_KINDS)[number], PenaltyKind>>;
 
-/** 一个参与者（你、新手或全知）一班的成绩单。只有数字、布尔值、房号和日志条目，没有 World、State 和种子。 */
+/** 一个参与者（你、老手、新手或全知）一班的成绩单。只有数字、布尔值、房号和日志条目，没有 World、State 和种子。 */
 export interface ScoreCard {
   readonly score: Score;
   /**
@@ -143,27 +152,52 @@ export interface Violation {
   readonly saved: Minute;
 }
 
+/** 几颗星。 */
+export type Stars = 0 | 1 | 2 | 3;
+
+/** 星级（文件开头第 9 条）。 */
+export interface StarRating {
+  readonly stars: Stars;
+  /** 再早几分钟（minutes，至少 1）就有几颗星；已经三星为 null。 */
+  readonly next: { readonly stars: Stars; readonly minutes: Minute } | null;
+}
+
 /** 有成绩的班次（自己收工或者强制下班）的结算。 */
 export interface ScoredSettlement {
   readonly kind: 'scored';
   readonly you: ScoreCard;
+  readonly veteran: ScoreCard;
   readonly novice: ScoreCard;
-  /** 全知：从开工搜的那一份计划照做一班（文件开头第 3 条）。 */
+  /** 全知：三份走法里最早的一份照做一班（文件开头第 3 条）。 */
   readonly oracle: ScoreCard;
   /** 你比新手早多少分钟：新手的等效下班时间减你的。正数是你早，负数是你晚，0 是一样。 */
   readonly lead: Minute;
+  /** 你比老手早多少分钟：老手的等效下班时间减你的，正负同 lead。 */
+  readonly veteranLead: Minute;
   /** 遗憾值：你的等效下班时间减全知的。正数是你晚，0 是一样，负数是你比全知还早（全知是近似的）。 */
   readonly regret: Minute;
+  /** 不知情的代价：老手的等效下班时间减全知的，不会是负数。 */
+  readonly priceOfNotKnowing: Minute;
+  /** 几颗星；违规的班次不计星，为 null。 */
+  readonly stars: StarRating | null;
   /** 这一班房里有多乱（文件开头第 5 条）。 */
   readonly mess: MessLuck;
   /** 你这一班的违规，按时刻；没违规是空数组（文件开头第 7 条）。 */
   readonly violations: readonly Violation[];
+  readonly vips: readonly VipRoom[];
 }
 
-/** 判负的班次的结算（文件开头第 7 条）：你没有成绩，新手和全知照常算。 */
+/** 一间贵宾房和它的时限，任务单上本来就写着；按 world.rooms 的顺序。回放里说它赶没赶上时限。 */
+export interface VipRoom {
+  readonly room: RoomId;
+  readonly deadline: Minute;
+}
+
+/** 判负的班次的结算（文件开头第 7 条）：你没有成绩，三个幽灵照常算。 */
 export interface FailedSettlement {
   readonly kind: 'failed';
   readonly you: FailedCard;
+  readonly veteran: ScoreCard;
   readonly novice: ScoreCard;
   /** 全知：同 ScoredSettlement。 */
   readonly oracle: ScoreCard;
@@ -255,20 +289,21 @@ export interface Hindsight {
 /** 事后看最多列几段。只管界面上列多少，不是玩法数值。 */
 export const HINDSIGHT_MOMENTS = 3;
 
-/** 和新手比的结论：早、晚、一样。 */
+/** 和一个对手比的结论：早、晚、一样。 */
 export type VerdictCode = 'ahead' | 'behind' | 'even';
 
-/** 和新手比的结论；minutes 是相差的分钟数，不是负数。 */
+/** 和一个对手比的结论；minutes 是相差的分钟数，不是负数。 */
 export interface Verdict {
   readonly code: VerdictCode;
   readonly minutes: Minute;
 }
 
-/** 新手幽灵：只看 View 的策略。 */
+/** 新手和老手：只看 View 的策略。 */
 const NOVICE: Ghost = { kind: 'view', policy: novice };
+const VETERAN: Ghost = { kind: 'view', policy: veteran };
 
 /**
- * 班次结束以后的结算，见文件开头。班次还没结束时抛错，这时不跑新手，也不计分。判负的班次给 FailedSettlement，不计你的分
+ * 班次结束以后的结算，见文件开头。班次还没结束时抛错，这时不跑幽灵，也不计分。判负的班次给 FailedSettlement，不计你的分
  * （文件开头第 7 条）。score 的报错（最后一条日志不是收工还车、state 和 world 的房间对不上）原样抛出；日志里的回应和弹出的
  * 事件对不上时抛错。
  */
@@ -277,38 +312,111 @@ export function settle(world: World, state: State): Settlement {
   if (state.ended === 'failed') return failedSettlement(world, state);
   const you = cardOf(world, state);
   const violations = violationsOf(responsesOf(state.log, world.params));
-  const { rival, oracle } = ghostCards(world);
+  const ghosts = ghostsOf(world);
+  const finish = you.score.equivalentFinish;
+  const finishes = {
+    novice: ghosts.novice.score.equivalentFinish,
+    veteran: ghosts.veteran.score.equivalentFinish,
+    oracle: ghosts.oracle.score.equivalentFinish,
+  };
   return {
     kind: 'scored',
     you,
-    novice: rival,
-    oracle,
-    lead: rival.score.equivalentFinish - you.score.equivalentFinish,
-    regret: you.score.equivalentFinish - oracle.score.equivalentFinish,
+    veteran: ghosts.veteran,
+    novice: ghosts.novice,
+    oracle: ghosts.oracle,
+    lead: finishes.novice - finish,
+    veteranLead: finishes.veteran - finish,
+    regret: finish - finishes.oracle,
+    priceOfNotKnowing: finishes.veteran - finishes.oracle,
+    stars: violations.length > 0 ? null : starsOf(finish, finishes, world.params),
     mess: messLuckOf(world),
     violations,
+    vips: world.rooms.flatMap(({ id, vipDeadline }) => (vipDeadline === null ? [] : [{ room: id, deadline: vipDeadline }])),
   };
+}
+
+/** 几颗星，再早几分钟能多一颗（文件开头第 9 条）。finish 是你的等效下班时间，finishes 是三个幽灵的。 */
+export function starsOf(
+  finish: Minute,
+  finishes: { readonly novice: Minute; readonly veteran: Minute; readonly oracle: Minute },
+  params: Params,
+): StarRating {
+  // 每一条最晚几点下班还够得着，星多的排前面：一样晚时取星多的那一条。
+  const bars: readonly { stars: Stars; latest: Minute }[] = [
+    { stars: 3, latest: finishes.oracle + params.stars.threeStarRegret },
+    { stars: 2, latest: finishes.veteran - 1 },
+    { stars: 1, latest: finishes.novice - 1 },
+  ];
+  const stars = bars.find(({ latest }) => finish <= latest)?.stars ?? 0;
+  let next: { stars: Stars; latest: Minute } | null = null;
+  for (const bar of bars) {
+    if (bar.stars > stars && (next === null || bar.latest > next.latest)) next = bar;
+  }
+  return { stars, next: next === null ? null : { stars: next.stars, minutes: finish - next.latest } };
 }
 
 /** 判负的班次的结算（文件开头第 7 条）。 */
 function failedSettlement(world: World, state: State): FailedSettlement {
   const failure = failureOf(responsesOf(state.log, world.params));
-  const { rival, oracle } = ghostCards(world);
+  const { veteran: veteranCard, novice: noviceCard, oracle } = ghostsOf(world);
   return {
     kind: 'failed',
     you: { walkedMinutes: state.log.reduce((sum, entry) => sum + entry.walk, 0), log: [...state.log] },
-    novice: rival,
+    veteran: veteranCard,
+    novice: noviceCard,
     oracle,
     failure,
   };
 }
 
-/** 新手和全知的成绩单（文件开头第 2、3 条），只由 world 定。 */
-function ghostCards(world: World): { readonly rival: ScoreCard; readonly oracle: ScoreCard } {
-  return {
-    rival: cardOf(world, runShift(world, NOVICE).final),
-    oracle: cardOf(world, follow(world, oraclePlan(world, initial(world)).actions)),
+/**
+ * 上一局的你（docs/DESIGN.md 的"成败"第二节）：照本机成绩里存的走法（moves.ts）在同一个世界里重走一遍，成绩单和别人的一样算。
+ * 走法是从存储里读出来的，认不出、走不通、没走到下班，还有判负的（没有成绩可比），都给 null，当没有上一局。
+ */
+export function lastRunOf(world: World, moves: string): ScoreCard | null {
+  const actions = readMoves(moves);
+  if (actions === null) return null;
+  let final: State;
+  try {
+    final = follow(world, actions);
+  } catch {
+    return null;
+  }
+  return final.ended === null || final.ended === 'failed' ? null : cardOf(world, final);
+}
+
+/** 三个幽灵这一班的成绩单，和全知照做的那一份走法（文件开头第 2、3 条）。 */
+interface Ghosts {
+  readonly veteran: ScoreCard;
+  readonly novice: ScoreCard;
+  readonly oracle: ScoreCard;
+  readonly plan: Plan;
+}
+
+/** 按 world 对象存的那一份（文件开头第 3 条末尾）。 */
+const GHOSTS = new WeakMap<World, Ghosts>();
+
+/** 三个幽灵（文件开头第 2、3 条），只由 world 定。 */
+function ghostsOf(world: World): Ghosts {
+  const known = GHOSTS.get(world);
+  if (known !== undefined) return known;
+  const noviceCard = cardOf(world, runShift(world, NOVICE).final);
+  const veteranRun = runShift(world, VETERAN);
+  const veteranCard = cardOf(world, veteranRun.final);
+  const searched = oraclePlan(world, initial(world));
+  const plan: Plan =
+    veteranCard.score.equivalentFinish < searched.equivalentFinish
+      ? { actions: veteranRun.actions, equivalentFinish: veteranCard.score.equivalentFinish }
+      : searched;
+  const ghosts: Ghosts = {
+    veteran: veteranCard,
+    novice: noviceCard,
+    oracle: cardOf(world, follow(world, plan.actions)),
+    plan,
   };
+  GHOSTS.set(world, ghosts);
+  return ghosts;
 }
 
 /** 从开工照 actions 一个个做（apply），返回最后的状态。 */
@@ -330,10 +438,8 @@ export function verdictOf(lead: Minute): Verdict {
  * 空数组。
  */
 export function penaltyRows(settlement: Settlement): PenaltyKind[] {
-  const cards =
-    settlement.kind === 'failed'
-      ? [settlement.novice, settlement.oracle]
-      : [settlement.you, settlement.novice, settlement.oracle];
+  const ghosts = [settlement.veteran, settlement.novice, settlement.oracle];
+  const cards = settlement.kind === 'failed' ? ghosts : [settlement.you, ...ghosts];
   return PENALTY_KINDS.filter((kind) => cards.some((card) => card.penaltyRooms[kind].length > 0));
 }
 
@@ -455,14 +561,6 @@ function violationsOf(responses: readonly EventResponse[]): Violation[] {
     });
 }
 
-/** 三个脏乱档位（同 generate.ts）。 */
-const MESS_LEVELS = ['tidy', 'normal', 'disaster'] as const satisfies readonly MessLevel[];
-
-/** 线索是退房房的那一种（按 params 里退房线索的表认）。 */
-function isDepartureClue(clue: Clue, params: Params): clue is DepartureClue {
-  return Object.hasOwn(params.departureClues, clue);
-}
-
 /** 这一班房里有多乱，见文件开头第 5 条。 */
 function messLuckOf(world: World): MessLuck {
   const { params } = world;
@@ -471,7 +569,7 @@ function messLuckOf(world: World): MessLuck {
   let expected = 0;
   for (const room of world.rooms) {
     if (room.kind === 'dnd' && room.dndLiftsAt === null) continue;
-    const odds = isDepartureClue(room.clue, params) ? params.departureClues[room.clue].mess : params.stayClues[room.clue].mess;
+    const odds = messDistribution(room.clue, params);
     const weight = MESS_LEVELS.reduce((sum, level) => sum + odds[level], 0);
     const mean = MESS_LEVELS.reduce((sum, level) => sum + odds[level] * cleanMinutes(room.kind, level, params), 0) / weight;
     rooms += 1;
@@ -529,7 +627,8 @@ export function hindsightSegments(world: World, state: State): Segment[] {
 
   const plans: Plan[] = [];
   starts.forEach((start, index) => {
-    const searched = oraclePlan(world, itemAt(before, start));
+    // 第一段从开工起，用全知照做的那一份（文件开头第 3 条）。
+    const searched = index === 0 ? ghostsOf(world).plan : oraclePlan(world, itemAt(before, start));
     const previous = plans[index - 1];
     const from = starts[index - 1];
     if (previous !== undefined && from !== undefined) {

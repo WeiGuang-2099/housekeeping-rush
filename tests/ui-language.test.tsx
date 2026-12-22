@@ -2,7 +2,7 @@
  * 语言切换的结构（"语言包结构"那一项）：注册表、记住选择的存储、切换、context 的默认值和 Provider，
  * 以及组件真的从 context 取字。在 Node 里用 react-dom/server 渲染，不需要浏览器环境；react-dom/server 不执行 effect，
  * 也不执行状态更新，所以切换这一步由 languageState 的单元测试查，开局用哪种语言由渲染查，Provider 把它们接起来的几行
- * 照源码查（第 9 条）。测试语言包、测试注册表和假存储在 tests/helpers/language.tsx。
+ * 照源码查（第 10 条）。测试语言包、测试注册表和假存储在 tests/helpers/language.tsx。
  *
  * 1. 注册表：正式的自洽，index.html 的 lang 是默认语言包的；测试注册表自洽。
  * 2. resolveLanguage：单元和性质。
@@ -10,13 +10,16 @@
  * 4. languageState：切换写存储、调 setCurrent；不认识的编号什么也不做；写不进存储也照样切换。
  * 5. 没套 Provider：中文，不能切换。
  * 6. Provider 开局的语言：存储里记着认识的语言就用它，否则用默认；渲染不写存储。
- * 7. 用测试语言画主界面的几种情形（页头带复制链接，班次结束时动作栏带"看结算"，没选动作时上一个动作的各种结果），
- *    以及复制链接的三种状态、App、结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没罚过；事后看正在算
- *    和算好了各画一遍，另有一份写好的事后看，每种动作、两种打算、敲门被拒、比全知还早、房里整洁都有）、两种对手只看一边的
- *    轨迹图和结算页那一屏的 AppView，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
- * 8. 测试语言包的自检。
- * 9. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore()（App 的属性和读网址的接线在
- *    tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
+ * 7. 用测试语言画主界面的几种情形（页头带声音开关和复制链接，上面是赶车的那一条，班次结束时动作栏带"看结算"，没选动作时
+ *    上一个动作的各种结果），以及复制链接的三种状态、App、结算页（八个局面，含强制下班、截断、被拒、请勿打扰按真相算、一类都没
+ *    罚过；事后看正在算和算好了各画一遍，另有一份写好的事后看，每种动作、两种打算、敲门被拒、比全知还早、房里整洁都有）、
+ *    四种对手只看一边的轨迹图和结算页那一屏的 AppView，HTML 里一个中文字符都没有，测试语言的标记确实出现了。
+ * 8. 赶车的几块（docs/DESIGN.md 的"成败"）：主界面那一条、慢开的门、下班回放、考勤卡、留言卡、和上一局比、结算页的新句子、
+ *    声音开关，每种写法都用测试语言画一遍，一个中文字符都没有。语言包里这几节的每个叶子都至少画出来一次：以后加了字、没有画到，
+ *    这里会报；真的画不出来的列在例外名单里，写明为什么。
+ * 9. 测试语言包的自检。
+ * 10. 入口的接线：src/main.tsx 把 App 套在 LanguageProvider 里（中间还有 SoundProvider），存储是 browserStore()（App 的属性
+ *    和读网址的接线在 tests/ui-app.test.tsx 查）。LanguageProvider 的三行接线
  *    （开局读存储、切换以后换 context 的值、<html lang> 跟着语言包、渲染时不写存储）照源码查；自检把几种写错的样子
  *    写进源码试过，都会被抓到。要在真的 DOM 里查切换，得加一个 DOM 测试环境的开发依赖，现在没加。
  */
@@ -32,6 +35,7 @@ import {
   DEFAULT_LANGUAGE,
   LANGUAGE_REGISTRY,
   LANGUAGES,
+  NOTE_IDS,
   PACKS,
   packOf,
   resolveLanguage,
@@ -43,17 +47,41 @@ import {
 } from '../src/content';
 import { zhUi } from '../src/content/zh/ui';
 import { App, AppView } from '../src/App';
-import { initial, observe, type Action, type State, type World } from '../src/engine';
+import { initial, observe, PARAMS, type Action, type Params, type State, type World } from '../src/engine';
+import { ActionBar } from '../src/ui/ActionBar';
+import { busResult, type BusBar as Bar, type BusResult } from '../src/ui/bus';
+import { BusBar, type BusBarProps } from '../src/ui/BusBar';
+import { CardBlock } from '../src/ui/CardBlock';
 import { CopyLinkView, type CopyStatus } from '../src/ui/CopyLink';
-import type { PlayOutcome } from '../src/ui/records';
+import { doorOf, revealAt } from '../src/ui/door';
+import { DoorReveal } from '../src/ui/DoorReveal';
+import { floorGeometry } from '../src/ui/floorGeometry';
 import { chooseLanguage, LANGUAGE_KEY, languageState, loadLanguage, setDocumentLanguage } from '../src/ui/language';
 import { LanguageProvider } from '../src/ui/LanguageProvider';
+import { NoteBlock } from '../src/ui/NoteBlock';
+import { RaceStage } from '../src/ui/RaceStage';
+import { EMPTY_BOOK, RECORDS_KEY, serializeBook, type PlayOutcome, type ShiftRecord } from '../src/ui/records';
+import { raceOf, type Race, type ReplayLine } from '../src/ui/replay';
+import { RIVALS, type Rival } from '../src/ui/route';
 import { RouteMap } from '../src/ui/RouteMap';
-import { hindsight, settle, type Hindsight, type KeyMoment, type PromptFact, type Settlement } from '../src/ui/settlement';
-import { SettlementScreen } from '../src/ui/SettlementScreen';
+import {
+  hindsight,
+  settle,
+  type Hindsight,
+  type KeyMoment,
+  type PromptFact,
+  type ScoredSettlement,
+  type Settlement,
+} from '../src/ui/settlement';
+import { SettlementScreen, type SettlementScreenProps } from '../src/ui/SettlementScreen';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { shiftReducer, startShift } from '../src/ui/shift';
+import type { Earliest } from '../src/ui/slack';
+import { SOUND_KEY } from '../src/ui/sound';
+import { SoundProvider, SoundSwitch } from '../src/ui/SoundProvider';
 import { browserStore, readItem, tryReadItem, writeItem, type KeyValueStore } from '../src/ui/storage';
+import { quietWorld } from './helpers/bus';
+import { card, noteOf, punch } from './helpers/cards';
 import { act, errorOf, play, waitUntil } from './helpers/drive';
 import {
   brokenStore,
@@ -65,6 +93,7 @@ import {
   TEST_UI,
 } from './helpers/language';
 import { deepFreeze } from './helpers/play';
+import { cardOf } from './helpers/race';
 import {
   behindGame,
   cleanGame,
@@ -402,21 +431,32 @@ const ignore = (): void => undefined;
 /** 不做任何事的复制回调。 */
 const copyNothing = (): Promise<boolean> => Promise.resolve(false);
 
-/** 用测试语言画 world 这一刻的主界面（和 App 一样带复制链接和看结算），selected 是正在预览的动作。 */
-function testScreen(world: World, state: State, selected: Action | null = null): string {
-  return renderToStaticMarkup(
-    inTestLanguage(
-      <ShiftScreen
-        view={deepFreeze(observe(world, state))}
-        params={world.params}
-        selected={selected}
-        onSelect={ignore}
-        onCancel={ignore}
-        onConfirm={ignore}
-        onCopyLink={copyNothing}
-        onSettlement={ignore}
-      />,
-    ),
+/** 今天要赶的车：16:00。 */
+const BUS = 450;
+
+/** 用测试语言画 element。 */
+function draw(element: ReactElement): string {
+  return renderToStaticMarkup(inTestLanguage(element));
+}
+
+/**
+ * 用测试语言画 world 这一刻的主界面（和 App 一样带复制链接和看结算），selected 是正在预览的动作，before 是上一步以前的状态，
+ * 不给就和刚打开页面一样，不写刚才变了多少。
+ */
+function testScreen(world: World, state: State, selected: Action | null = null, before: State | null = null): string {
+  return draw(
+    <ShiftScreen
+      view={deepFreeze(observe(world, state))}
+      before={before === null ? null : deepFreeze(observe(world, before))}
+      params={world.params}
+      selected={selected}
+      line={BUS}
+      onSelect={ignore}
+      onCancel={ignore}
+      onConfirm={ignore}
+      onCopyLink={copyNothing}
+      onSettlement={ignore}
+    />,
   );
 }
 
@@ -424,7 +464,8 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
   const world = controlledWorld({
     1201: departure(),
     1202: departure({ vipDeadline: 270 }),
-    1203: stayover({ availableFrom: 100 }),
+    // 游客在的话 08:45 到 11:00 出门，这一位 10:10。
+    1203: stayover({ clue: 'tourist', availableFrom: 100 }),
     1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
   });
   const { breakEarliest, breakLatest, hardStop } = world.params.shift;
@@ -453,15 +494,28 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(chineseIn(testScreen(world, state, selected))).toEqual([]);
   });
 
-  it('测试语言的标记确实画出来了：游戏名、目标和计分、时间轴的说明、复制链接、任务单的摘牌时段、上一个动作的三种结果、预览里的新句子和挂牌的原因、房间描述、提示文字里的描述，免得空过', () => {
+  it('测试语言的标记确实画出来了：游戏名、目标和计分、赶车的那一条、时间轴的说明、声音开关、复制链接、任务单的摘牌时段、上一个动作的三种结果、预览里的新句子和挂牌的原因、房间描述、提示文字里的描述，免得空过', () => {
     const html = cases.map(([, state, selected]) => testScreen(world, state, selected)).join('\n');
     const markers = [
       '[title]',
       '[tier.standard]',
-      `<p class="shift-goal">[goal ${world.params.penalties.vipLate} ${world.params.penalties.rushLate} ${world.params.penalties.unfinished}]</p>`,
+      `<p class="shift-goal">[goal 16:00 ${world.params.penalties.vipLate} ${world.params.penalties.rushLate} ${world.params.penalties.unfinished}]</p>`,
+      '<section class="bus-bar" aria-label="[bus.bar.label]">',
+      '>[timeline.now]<',
+      // 去 1207：4 到门口，灾难的续住房 24 分钟，28 是 08:58。
+      '>[timeline.previewTo 08:58]<',
+      '[bus.bar.spare.before]',
+      '[bus.bar.short.before]',
+      '<p class="bb-odds">[bus.bar.lost 16:00 ',
+      // 班次结束以后只写今天要赶哪班。
+      '<p class="bb-odds">[bus.line 16:00]</p>',
+      '>[timeline.breakWindow]<',
       '>[timeline.breakLatest]<',
-      '>[timeline.targetFinish]<',
       '>[timeline.hardStop]<',
+      '[timeline.busTitle 16:00 false]',
+      '[timeline.busTitle 16:00 true]',
+      '[timeline.earliest ',
+      '>[sound.off]</button>',
       '[link.copy]',
       '[preview.opened 1207 [descriptions.',
       '<p class="ab-result" data-result="refused">[preview.refused 1203 10:15]</p>',
@@ -481,6 +535,14 @@ describe('组件从 context 取字：用测试语言画主界面，一个中文�
     expect(testScreen(world, opened)).toContain(
       '<span class="ts-desc">[descriptions.stayover.business.normal.1.text]</span>',
     );
+  });
+
+  it('上一步以前的样子也给它：写刚才余量变了多少，也没有中文；不给就不写', () => {
+    const html = testScreen(world, refused, null, opened);
+    expect(chineseIn(html)).toEqual([]);
+    expect(html).toContain('title="[bus.bar.changeTitle ');
+    expect(html).toContain('[bus.bar.change]');
+    expect(testScreen(world, refused)).not.toContain('[bus.bar.change');
   });
 });
 
@@ -514,6 +576,48 @@ describe('补完货、休息完、在门口看到摘牌这几句结果也从 con
   });
 });
 
+/** 练习的一次：和以前最好的一次比早了，没存进去；考勤卡一比一，不打卡，也没有留言卡。 */
+const PRACTICE: PlayOutcome = {
+  play: 3,
+  result: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false },
+  first: { kind: 'scored', finish: 480, lead: 0, regret: 50, violation: false },
+  previousBest: { finish: 461, lead: 6, regret: 36, play: 2 },
+  previousMoves: null,
+  stale: false,
+  saved: false,
+  card: card('ox'),
+  note: null,
+};
+
+/** 结算页的属性里每个用例会换的几样。 */
+type Shown = Partial<Pick<SettlementScreenProps, 'bus' | 'last' | 'hindsight' | 'record' | 'next' | 'fresh'>>;
+
+/**
+ * 用测试语言画结算页。默认从主界面回来看（不放回放），要赶 16:00 的车，事后看还没算好，没有上一局，下一班还没挑好，记下的是
+ * 练习的那一次；要换的写在 shown 里。
+ */
+function screenIn(settlement: Settlement, params: Params, shown: Shown = {}): string {
+  return draw(
+    <SettlementScreen
+      settlement={settlement}
+      params={params}
+      bus={busResult(settlement, BUS, params)}
+      last={null}
+      hindsight={null}
+      record={PRACTICE}
+      next={null}
+      fresh={false}
+      onBack={ignore}
+      onReplay={ignore}
+      onNewShift={ignore}
+      onHome={ignore}
+      onCopyLink={copyNothing}
+      onCopyChallenge={copyNothing}
+      {...shown}
+    />,
+  );
+}
+
 describe('结算页也从 context 取字：用测试语言画结算页和轨迹图，一个中文字符都没有', () => {
   const games: readonly (readonly [string, Game])[] = [
     ['你比新手早', leadGame()],
@@ -526,45 +630,11 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     ['一类都没罚过', cleanGame()],
   ];
 
-  /** 练习的一次：和以前最好的一次比早了，没存进去。 */
-  const PRACTICE: PlayOutcome = {
-    play: 3,
-    result: { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false },
-    first: { kind: 'scored', finish: 480, lead: 0, regret: 50, violation: false },
-    previousBest: { finish: 461, lead: 6, regret: 36, play: 2 },
-    stale: false,
-    saved: false,
-  };
-
-  /** 用测试语言画结算页：结算数据、事后看（null 是还没算好）和记下的这一次（默认是练习的一次）。 */
-  function screenIn(
-    settlement: Settlement,
-    game: Game,
-    found: Hindsight | 'failed' | null,
-    record: PlayOutcome | null = PRACTICE,
-  ): string {
-    return renderToStaticMarkup(
-      inTestLanguage(
-        <SettlementScreen
-          settlement={settlement}
-          params={game.world.params}
-          hindsight={found}
-          record={record}
-          onBack={ignore}
-          onReplay={ignore}
-          onNewShift={ignore}
-          onHome={ignore}
-          onCopyLink={copyNothing}
-          onCopyChallenge={copyNothing}
-        />,
-      ),
-    );
-  }
-
   /** 用测试语言画一个局面的结算页：事后看还没算好、算好了各一份。 */
   function settlementPages(game: Game): readonly [string, string] {
     const settlement = scoredSettle(game.world, game.state);
-    return [screenIn(settlement, game, null), screenIn(settlement, game, hindsight(game.world, game.state))];
+    const { params } = game.world;
+    return [screenIn(settlement, params), screenIn(settlement, params, { hindsight: hindsight(game.world, game.state) })];
   }
 
   /** 待回应的事件：1207 的贵重失物（选项照 rules.ts 的 eventPrompt）。 */
@@ -647,7 +717,9 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
   it('写好的事后看（每种动作、几种打算、白跑）、比全知还早、房里比估的整洁：没有中文，每种的标记都在', () => {
     const game = leadGame();
     const settlement = scoredSettle(game.world, game.state);
-    const html = screenIn({ ...settlement, regret: -3, mess: { rooms: 2, actual: 40, expected: 49.6 } }, game, everyStep());
+    const html = screenIn({ ...settlement, regret: -3, mess: { rooms: 2, actual: 40, expected: 49.6 } }, game.world.params, {
+      hindsight: everyStep(),
+    });
     expect(chineseIn(html)).toEqual([]);
     const markers = [
       '[settlement.regretAhead 3]',
@@ -686,7 +758,8 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
   it('你的记录：练习的几句、第一次、存下了，都没有中文，标记都在；复制挑战的按钮也是', () => {
     const game = leadGame();
     const settlement = scoredSettle(game.world, game.state);
-    const practice = screenIn(settlement, game, null);
+    const { params } = game.world;
+    const practice = screenIn(settlement, params);
     expect(chineseIn(practice)).toEqual([]);
     for (const marker of [
       '<h2>[records.title]</h2>',
@@ -699,35 +772,34 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       expect(practice, marker).toContain(marker);
     }
     const first: PlayOutcome = { ...PRACTICE, play: 1, first: PRACTICE.result, previousBest: null, stale: false, saved: true };
-    const firstPage = screenIn(settlement, game, null, first);
+    const firstPage = screenIn(settlement, params, { record: first });
     expect(chineseIn(firstPage)).toEqual([]);
     expect(firstPage).toContain('<p>[records.firstPlay]</p><p class="st-record-note">[records.local]</p>');
-    const stalePage = screenIn(settlement, game, null, { ...first, stale: true });
+    const stalePage = screenIn(settlement, params, { record: { ...first, stale: true } });
     expect(chineseIn(stalePage)).toEqual([]);
     expect(stalePage).toContain('<p>[records.staleFirst]</p><p class="st-record-note">[records.local]</p>');
-    expect(screenIn(settlement, game, null, null)).not.toContain('[records.title]');
+    expect(screenIn(settlement, params, { record: null })).not.toContain('[records.title]');
   });
 
   it('事后看算的时候抛了错：没有中文，写没算出来的标记，不再写正在算', () => {
     const game = leadGame();
-    const html = screenIn(settle(game.world, game.state), game, 'failed');
+    const html = screenIn(settle(game.world, game.state), game.world.params, { hindsight: 'failed' });
     expect(chineseIn(html)).toEqual([]);
     expect(html).toContain('[settlement.hindsightFailed]');
     expect(html).not.toContain('[settlement.pending]');
   });
 
-  it('两种对手只看你、只看对手的轨迹图', () => {
+  it('四种对手只看你、只看对手的轨迹图', () => {
     const game = refusedGame();
     const settlement = settle(game.world, game.state);
-    const logs = { you: settlement.you.log, novice: settlement.novice.log, oracle: settlement.oracle.log };
-    for (const rival of ['novice', 'oracle'] as const) {
+    for (const rival of RIVALS) {
+      // 上一局的你没有另外的走法，拿你这一局的代替：这里只看写的是谁。
+      const logs = { you: settlement.you.log, rival: rival === 'last' ? settlement.you.log : settlement[rival].log };
       for (const [shown, side] of [
         ['you', 'you'],
         ['rival', rival],
       ] as const) {
-        const html = renderToStaticMarkup(
-          inTestLanguage(<RouteMap logs={logs} params={game.world.params} shown={shown} rival={rival} stamp="violation" />),
-        );
+        const html = draw(<RouteMap logs={logs} params={game.world.params} shown={shown} rival={rival} stamp="violation" />);
         const label = `${rival} ${shown}`;
         expect(chineseIn(html), label).toEqual([]);
         expect(html, label).toContain(`[settlement.line [settlement.${side}]]`);
@@ -748,23 +820,27 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
     expect(html).toContain('[settlement.title]');
   });
 
-  it('测试语言的标记确实画出来了：页头、结论三种、结论下面几句、成绩表、罚时的格子、强制下班、表下的说明、事后看、按钮、两排切换、图例和记号的提示文字', () => {
+  it('测试语言的标记确实画出来了：页头、章、结论下面几句、成绩表、罚时的格子、强制下班、表下的说明、三个对手是谁、事后看、按钮、两排切换、图例和记号的提示文字', () => {
     const html = games.flatMap(([, game]) => settlementPages(game)).join(' ');
     const markers = [
       '[title]',
       '[settlement.title]',
+      '>[sound.off]</button>',
       '[settlement.back]',
-      '[settlement.ahead ',
-      '[settlement.even]',
-      '[settlement.behind 5]',
-      '[settlement.headline ',
-      '[settlement.regretEven]',
-      '[settlement.regretBehind ',
+      '<span class="st-stamp">[bus.stamp.caught]</span>',
+      '<span class="st-stamp">[bus.stamp.missed]</span>',
+      '[bus.line 16:00][bus.veteran ',
+      '[settlement.penalised ',
+      '[settlement.rating [settlement.stars.',
+      '[settlement.accounts [settlement.regret',
       '[settlement.formula]',
+      '[settlement.rivalsTitle]',
+      '[settlement.veteranAbout]',
       '[settlement.noviceAbout]',
       '[settlement.oracleAbout]',
       '[settlement.tableLabel]',
       '[settlement.you]',
+      '[settlement.veteran]',
       '[settlement.novice]',
       '[settlement.oracle]',
       '[settlement.hindsightTitle]',
@@ -796,12 +872,12 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[settlement.replay]',
       '[settlement.newShift]',
       '[link.copy]',
-      '[settlement.routeTitle]',
-      '[settlement.routeLabel.both [settlement.novice]]',
+      '[replay.title]',
+      '[settlement.routeLabel.both [settlement.veteran]]',
       '[settlement.shownLabel]',
       '[settlement.shownBoth]',
       '[settlement.shownYou]',
-      '[settlement.shownRival [settlement.novice]]',
+      '[settlement.shownRival [settlement.veteran]]',
       '[settlement.line [settlement.you]]',
       '[settlement.knot]',
       '[settlement.unfinished]',
@@ -816,6 +892,306 @@ describe('结算页也从 context 取字：用测试语言画结算页和轨迹�
       '[floorPlan.servicePoint]',
     ];
     for (const marker of markers) expect(html, marker).toContain(marker);
+  });
+});
+
+/** 判负的一班：1201 续住房，20 出发，21 到门口，36 做完出门时有人自称客人请你开门，你开了。 */
+function failedGame(): Game {
+  const world = controlledWorld({ 1201: stayover() }, { events: [{ type: 'impostor', at: 30 }] });
+  const state = play(world, waitUntil(world, initial(world), 20), act.service(1201), act.respond('open'));
+  expect(state.ended).toBe('failed');
+  return { world, state };
+}
+
+/** 一页：说明和 HTML。 */
+type Page = readonly [string, string];
+
+describe('赶车的几块也从 context 取字：主界面那一条、慢开的门、回放、考勤卡、留言卡、和上一局比、结算页的新句子、声音开关', () => {
+  const STANDARD = PARAMS.standard;
+
+  /** 主界面那一条的每种写法，数是手写的。 */
+  function barPages(): Page[] {
+    const earliest: Earliest = { at: 446, parts: { clean: 60, walk: 12, rest: 30, restock: 5, back: 5, wait: 4, fine: 30 } };
+    const bar = (changes: Partial<Bar> = {}): Bar => ({ line: BUS, today: 'open', bus: BUS, tenths: 4, slack: 4, earliest, ...changes });
+    const rows: readonly (readonly [string, Partial<BusBarProps>])[] = [
+      ['说不准，正在预览，刚才省出几分钟', { until: 332, bar: bar(), change: 6 }],
+      ['照预想要晚，刚才耽误了', { bar: bar({ slack: -16 }), change: -18 }],
+      ['正好', { bar: bar({ slack: 0 }) }],
+      ['稳了', { bar: bar({ today: 'safe', tenths: 10 }) }],
+      ['稳了，说前一班', { bar: bar({ today: 'safe', bus: 430, tenths: 6, slack: -16 }) }],
+      ['赶不上了', { bar: bar({ today: 'lost', bus: 470, tenths: 7, slack: 24 }) }],
+      ['违规了', { bar: bar({ today: 'void', tenths: 0 }) }],
+      ['班次结束', { bar: null }],
+    ];
+    return rows.map(([label, props]) => [
+      `那一条：${label}`,
+      draw(<BusBar now={300} until={null} line={BUS} bar={null} change={0} {...props} />),
+    ]);
+  }
+
+  /**
+   * 慢开的门：两间续住房先做完了，只剩 1201 一间灾难级的退房房，休息过、问过已退，410 从服务间去。整洁的 441、普通的 447
+   * 还完车，赶得上 450 的车，灾难的 465，赶不上（tests/helpers/bus.ts 的手算）。
+   */
+  function doorPages(): Page[] {
+    const world = quietWorld({ 1201: departure({ mess: 'disaster' }), 1202: stayover(), 1203: stayover() });
+    const cleaned = play(world, initial(world), act.service(1202), act.service(1203));
+    const rested = play(world, waitUntil(world, cleaned, world.params.shift.breakEarliest), act.break(), act.call());
+    const ready = waitUntil(world, rested, 410);
+    const opened = play(world, ready, act.service(1201));
+    const view = observe(world, opened);
+    const door = doorOf(observe(world, ready), view, world.params, BUS);
+    if (door === null) throw new Error('测试：这扇门应当定成败');
+    const actionBar = (told: boolean): string =>
+      draw(
+        <ActionBar
+          view={view}
+          params={world.params}
+          preview={null}
+          door={{ ...door, told }}
+          onSelect={ignore}
+          onCancel={ignore}
+          onConfirm={ignore}
+        />,
+      );
+    return [
+      ['慢开的门：在敲门', draw(<DoorReveal door={door} line={BUS} ms={0} />)],
+      ['慢开的门：揭晓了', draw(<DoorReveal door={door} line={BUS} ms={revealAt(door)} />)],
+      ['慢开的门：动作栏，揭晓以前', actionBar(false)],
+      ['慢开的门：动作栏，揭晓以后', actionBar(true)],
+      ['慢开的门：主界面', testScreen(world, opened, null, ready)],
+    ];
+  }
+
+  /** 回放里说的每种话，写在第 0 分钟；两边各做什么、谁怎么样都换着写。 */
+  const LINES: readonly ReplayLine[] = [
+    { kind: 'start', at: 0, you: { type: 'call' }, rival: null },
+    { kind: 'start', at: 0, you: { type: 'service', room: 1201 }, rival: { type: 'restock' } },
+    { kind: 'split', at: 0, you: { type: 'break' }, rival: { type: 'wait', minutes: 5 } },
+    { kind: 'split', at: 0, you: { type: 'finish' }, rival: { type: 'call' } },
+    { kind: 'onTime', at: 0, who: 'both', room: 1307, deadline: 'vip', spare: 0 },
+    { kind: 'late', at: 0, who: 'rival', room: 1202, deadline: 'rush', minutes: 20 },
+    { kind: 'ahead', at: 0, who: 'you', until: null },
+    { kind: 'level', at: 0, who: 'rival', until: null },
+    { kind: 'bus', at: 0, line: BUS, spare: 30, left: 2 },
+    { kind: 'gone', at: 0 },
+    { kind: 'wasted', at: 0, who: 'you', room: 1203, cause: 'knockRefused' },
+    { kind: 'wasted', at: 0, who: 'rival', room: 1205, cause: 'showerNoise' },
+    { kind: 'waited', at: 0, who: 'rival', minutes: 12 },
+    { kind: 'last', at: 0, who: 'you', also: false },
+    { kind: 'last', at: 0, who: 'both', also: false },
+  ];
+
+  /**
+   * 下班回放。你早的一场：1307 你 40 做完、对手 57，1201 你 64、对手 16，你 155 下班、对手 286（tests/ui-race-render.test.tsx
+   * 的算法），所以 0 是同时开工，20 落后，45 一样多，200 你下班了；换过来的一场，20 领先，200 对手下班了。
+   */
+  function replayPages(): Page[] {
+    const [early, late] = [leadGame(), evenGame()];
+    const geometry = floorGeometry(STANDARD);
+    const vips = [{ room: 1307, deadline: 40 }];
+    const race = (you: Game, against: Game): Race =>
+      raceOf(cardOf(you.world, you.state), cardOf(against.world, against.state), 'novice', vips, BUS, STANDARD, geometry);
+    const stage = (label: string, shown: Race, rival: Rival, minute: number | null, playing = false): Page => [
+      `回放：${label}`,
+      draw(
+        <RaceStage
+          race={shown}
+          geometry={geometry}
+          vips={vips}
+          params={STANDARD}
+          rival={rival}
+          rivals={RIVALS}
+          lead={0}
+          minute={minute}
+          playing={playing}
+          stamp={null}
+          whole={null}
+          switches={null}
+          headingRef={{ current: null }}
+          onRival={ignore}
+          onSkip={ignore}
+          onAgain={ignore}
+          onMinute={ignore}
+        />,
+      ),
+    ];
+    const [winning, losing] = [race(early, late), race(late, early)];
+    return [
+      stage('正在放', winning, 'novice', 0, true),
+      ...[20, 45, 200].map((minute) => stage(`你早，${minute}`, winning, 'novice', minute)),
+      ...[20, 200].map((minute) => stage(`你晚，${minute}`, losing, 'veteran', minute)),
+      stage('看整天', winning, 'last', null),
+      ...LINES.map((line) => stage(`说的话，${line.kind}`, { ...winning, lines: [line] }, 'oracle', 0)),
+    ];
+  }
+
+  /** 考勤卡：每种结果、下一行、过了、没过、练习。 */
+  function cardPages(): Page[] {
+    const early = { pace: 'tight', punches: [punch('caught', 440), ...card('vf').punches] } as const;
+    return [
+      ['考勤卡：早一班、违规、判负，下一行等你来上', draw(<CardBlock card={early} punched waiting={false} next={480} params={STANDARD} />)],
+      ['考勤卡：赶上、没赶上，练习', draw(<CardBlock card={card('ox')} punched={false} waiting={false} next={null} params={STANDARD} />)],
+      ['考勤卡：过了', draw(<CardBlock card={card('ooo')} punched waiting={false} next={null} params={STANDARD} />)],
+      ['考勤卡：没过', draw(<CardBlock card={card('xxx')} punched waiting={false} next={null} params={STANDARD} />)],
+    ];
+  }
+
+  /**
+   * 和上一局比，经结算页画。第一对几乎每一项都不一样：1201 续住房（要报修）、1203 游客 10:10 才出门；这一局 1201 做完去敲 1203
+   * 被拒，休息，补货，做完 1203，打电话，收工；上一局什么都没做，休息过，等到 17:00。第二对只差回应失物。第三对先等几分钟
+   * 不一样，下班一样早。第四对一步都没变。
+   */
+  function comparePages(): Page[] {
+    const page = (label: string, world: World, now: State, last: State): Page => [
+      `和上一局比：${label}`,
+      screenIn(scoredSettle(world, now), world.params, { last: cardOf(world, last) }),
+    ];
+    const busy = controlledWorld(
+      { 1201: stayover(), 1203: stayover({ clue: 'tourist', availableFrom: 100 }) },
+      { events: [{ type: 'maintenance', room: 1201 }] },
+    );
+    const { breakEarliest, hardStop } = busy.params.shift;
+    const knocked = play(busy, initial(busy), act.service(1201), act.service(1203));
+    const tidied = play(busy, waitUntil(busy, knocked, breakEarliest), act.break(), act.restock(), act.service(1203), act.call(), act.finish());
+    const rested = play(busy, waitUntil(busy, initial(busy), breakEarliest), act.break());
+    const idle = play(busy, waitUntil(busy, rested, hardStop), act.finish());
+
+    const found = controlledWorld({ 1201: departure() }, { events: [{ type: 'lostProperty', room: 1201, valuable: false }] });
+    const answered = (option: string): State => {
+      const state = play(found, initial(found), act.call(), act.service(1201), act.respond(option));
+      return play(found, waitUntil(found, state, breakEarliest), act.break(), act.finish());
+    };
+
+    const calm = controlledWorld({ 1201: stayover() });
+    const waited = (first: number, second: number): State => {
+      const state = play(calm, initial(calm), act.wait(first), act.wait(second), act.service(1201));
+      return play(calm, waitUntil(calm, state, breakEarliest), act.break(), act.finish());
+    };
+    return [
+      page('几乎每一项都不一样', busy, tidied, idle),
+      page('回应失物不一样', found, answered('register'), answered('ignore')),
+      page('只差先等几分钟', calm, waited(3, 5), waited(5, 3)),
+      page('一步都没变', calm, waited(3, 5), waited(3, 5)),
+    ];
+  }
+
+  /** 结算页的新句子：章的几种、几颗星、几本账、罚过时、违规、判负、刚下班、下一班要赶的车。数改在 leadGame 真的结算上。 */
+  function resultPages(): Page[] {
+    const { world, state } = leadGame();
+    const { params } = world;
+    const settlement = scoredSettle(world, state);
+    const bus = busResult(settlement, BUS, params);
+    const page = (label: string, changes: Partial<ScoredSettlement>, result: Partial<BusResult> = {}, shown: Shown = {}): Page => [
+      `结算页：${label}`,
+      screenIn({ ...settlement, ...changes }, params, { bus: { ...bus, ...result }, ...shown }),
+    ];
+    const { score } = settlement.you;
+    const failed = failedGame();
+    return [
+      page('踩着点，三星，和全知一样', { regret: 0, stars: { stars: 3, next: null } }, { margin: 0, busesEarly: 0 }),
+      page('早了两班，二星，再早几分钟就是三星', { veteranLead: 8, stars: { stars: 2, next: { stars: 3, minutes: 2 } } }, { margin: 45, busesEarly: 2 }, { next: 460 }),
+      page('没赶上，一星', { veteranLead: -20, stars: { stars: 1, next: { stars: 2, minutes: 21 } } }, { stamp: 'missed', margin: -5, busesEarly: 0 }),
+      page('没有星，和老手一样，比全知还早', { regret: -3, veteranLead: 0, stars: { stars: 0, next: { stars: 1, minutes: 4 } } }),
+      page('罚过时', { you: { ...settlement.you, score: { ...score, equivalentFinish: score.finishMinute + 30 } } }),
+      page(
+        '违规',
+        {
+          stars: null,
+          violations: [
+            { at: 113, room: 1207, event: 'lostProperty', saved: 3 },
+            { at: 200, room: 1301, event: 'impostor', saved: 1 },
+          ],
+        },
+        { stamp: 'violation', busesEarly: 0 },
+      ),
+      ['结算页：判负', screenIn(settle(failed.world, failed.state), failed.world.params)],
+      page('刚下班，回放从头放起', {}, {}, { fresh: true }),
+      page('留言卡', {}, {}, { record: { ...PRACTICE, play: 1, previousBest: null, note: noteOf('shower.1') } }),
+    ];
+  }
+
+  /** 声音开关：开着、关着。主界面和结算页的页头用的是同一个。 */
+  function soundPages(): Page[] {
+    return (['on', 'off'] as const).map((sound) => [
+      `声音：${sound}`,
+      draw(
+        <SoundProvider store={memoryStore({ [SOUND_KEY]: sound })}>
+          <SoundSwitch />
+        </SoundProvider>,
+      ),
+    ]);
+  }
+
+  /** 画过的页，几条用例共用，只画一次。 */
+  let drawn: readonly Page[] | null = null;
+  function pages(): readonly Page[] {
+    drawn ??= [
+      ...barPages(),
+      ...doorPages(),
+      ...replayPages(),
+      ...cardPages(),
+      ...NOTE_IDS.map((id): Page => [`留言卡：${id}`, draw(<NoteBlock note={noteOf(id)} />)]),
+      ...comparePages(),
+      ...resultPages(),
+      ...soundPages(),
+    ];
+    return drawn;
+  }
+
+  it('每一页都没有中文', () => {
+    for (const [label, html] of pages()) expect(chineseIn(html), label).toEqual([]);
+  });
+
+  /** 语言包里专给这几块的几节，每个叶子都要画到。 */
+  const SECTIONS = ['bus', 'replay', 'card', 'compare', 'note', 'notes', 'sound'];
+  /** 结算页一节里跟着赶车新加、换过的几句；别的（事后看、轨迹图的图例）在上面"结算页也从 context 取字"里查。 */
+  const RESULT_TEXTS = [
+    'last',
+    'veteran',
+    'ahead',
+    'behind',
+    'even',
+    'penalised',
+    'stars',
+    'rating',
+    'threeStarWhy',
+    'nextStar',
+    'noStars',
+    'regretBehind',
+    'regretEven',
+    'regretAhead',
+    'accounts',
+    'violation',
+    'violations',
+    'failure',
+    'failedHeadline',
+    'failedCell',
+    'noScore',
+    'rivalsTitle',
+    'veteranAbout',
+    'stamp',
+    'newShift',
+    'nextShift',
+  ];
+  /** 画不出来的：每一班正好休息一次、还车一次，分钟数是固定的，两局不会差在这两项。这两个词由 tests/ui-format.test.ts 查。 */
+  const NEVER_DRAWN = ['compare.part.break', 'compare.part.finish'];
+
+  it('这几节的每个叶子都画出来过：少画了一种写法，或者加了字没有画，这里会报', () => {
+    const html = pages()
+      .map(([, page]) => page)
+      .join('\n');
+    const wanted = leavesOf(TEST_UI).flatMap(([path, leaf]) => {
+      const [section = '', name = ''] = path.split('.');
+      const ours = SECTIONS.includes(section) || (section === 'settlement' && RESULT_TEXTS.includes(name));
+      return ours && typeof leaf !== 'boolean' ? [path] : [];
+    });
+    // 名单里每一样都真的有，写错了名字不会空过。
+    for (const section of SECTIONS) expect(wanted.some((path) => path.startsWith(`${section}.`)), section).toBe(true);
+    for (const name of RESULT_TEXTS) {
+      expect(wanted.some((path) => path === `settlement.${name}` || path.startsWith(`settlement.${name}.`)), name).toBe(true);
+    }
+    expect(wanted.filter((path) => !html.includes(`[${path}]`) && !html.includes(`[${path} `))).toEqual(NEVER_DRAWN);
   });
 });
 
@@ -836,8 +1212,22 @@ describe('复制链接和 App 也从 context 取字', () => {
   });
 
   it('App：用测试语言画出来一个中文字符都没有（种子是中文也只在网址里，首页不画种子），能选难度和不能选的首页都是', () => {
+    // 本机存着上次玩完的一班和一张一比一的考勤卡，首页各写一句。
+    const result = { kind: 'scored', finish: 455, lead: 12, regret: 30, violation: false } as const;
+    const last: ShiftRecord = {
+      seed: 'k7m2qx',
+      tier: 'standard',
+      version: '1.00000000',
+      plays: 1,
+      first: result,
+      best: { finish: 455, lead: 12, regret: 30, play: 1 },
+      last: result,
+      line: 460,
+      moves: null,
+    };
+    const store = memoryStore({ [RECORDS_KEY]: serializeBook({ ...EMPTY_BOOK, shifts: [last], card: card('ox') }) });
     for (const picking of [true, false]) {
-      const html = renderToStaticMarkup(inTestLanguage(<App landing={{ link: { seed: '小样 1', tier: 'weekend' }, picking }} />));
+      const html = draw(<App landing={{ link: { seed: '小样 1', tier: 'weekend' }, picking }} store={store} />);
       expect(chineseIn(html), String(picking)).toEqual([]);
       const markers = [
         '[title]',
@@ -846,8 +1236,12 @@ describe('复制链接和 App 也从 context 取字', () => {
         '[home.pickTitle]',
         '[home.intro]',
         '[home.facts.floors.term]',
-        '[home.facts.clockOut.text]',
+        // 要赶哪班照任务单估，写成几点几十分。
+        '[home.facts.clockOut.text 1',
+        '[records.homeLast [tier.standard] ',
+        '[home.card [card.tally 1 1 3]]',
         '[guide.timeTitle]',
+        '[guide.bus]',
         '[guide.roomsTitle]',
         '[guide.notesTitle]',
         '[floorPlan.legend.locked]',
@@ -957,10 +1351,12 @@ function providerWiringProblems(source: string): string[] {
 }
 
 describe('入口的接线', () => {
-  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore() 取的那一个（App 的属性在 tests/ui-app.test.tsx 查）', () => {
+  it('src/main.tsx 把 App 套在 LanguageProvider 里，存储是 browserStore() 取的那一个；SoundProvider 在中间，用同一个（App 的属性在 tests/ui-app.test.tsx 查）', () => {
     const code = stripComments(mainSource);
     expect(code).toMatch(/\bconst\s+store\s*=\s*browserStore\(\)\s*;/);
-    expect(code).toMatch(/<LanguageProvider\s+store=\{\s*store\s*\}\s*>\s*<App\b[^<>]*\/>\s*<\/LanguageProvider>/);
+    expect(code).toMatch(
+      /<LanguageProvider\s+store=\{\s*store\s*\}\s*>\s*<SoundProvider\s+store=\{\s*store\s*\}\s*>\s*<App\b[^<>]*\/>\s*<\/SoundProvider>\s*<\/LanguageProvider>/,
+    );
   });
 
   it('LanguageProvider 的接线：开局读存储；切换走 languageState、交给它 useState 的 setter，当前语言变了就换 context 的值；<html lang> 跟着；渲染时不写存储', () => {

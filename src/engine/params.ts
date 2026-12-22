@@ -151,7 +151,27 @@ export interface Params {
    */
   veteran: { scenarios: number; deviateErrors: number };
 
+  /**
+   * 每班赶一班车（docs/DESIGN.md 的"成败"，src/policies/odds.ts）用的数值，不是规则：引擎、计分和幽灵都不读，改了不影响成绩。
+   * every：几分钟一班，从整点数起，20 就是整点、20 分、40 分各一班。scenarios：每次抽多少个"可能的世界"来估，越多越稳，也越慢。
+   * share：今天要赶的那班，是至少有这么大一部分世界里赶得上的最早一班，按考勤卡的松紧分四档（第一张卡用 normal）。
+   * settled：赶上的把握不到它算赶不上了，高过 1 减它算稳了。decides：第一次开门以前，三种脏乱的把握最高和最低差到这么多，
+   * 这扇门就慢慢开。glance：先拿 scenarios 个世界看一眼，差得比 decides 还少 short 以上的就不往下算了（十扇门里有七扇这样）。
+   * card：一张考勤卡最多 rounds 班，赶上 need 班就过。三档共用一个对象。
+   */
+  bus: {
+    every: Minute;
+    scenarios: number;
+    share: Record<BusPace, number>;
+    settled: number;
+    decides: number;
+    glance: { scenarios: number; short: number };
+    card: { rounds: number; need: number };
+  };
 }
+
+/** 今天要赶的车定得多紧：松、平常、紧、最紧。考勤卡过了一张，下一张紧一档，没过就松一档（src/ui/card.ts）。 */
+export type BusPace = 'loose' | 'normal' | 'tight' | 'hard';
 
 const STANDARD: Params = {
   tier: 'standard',
@@ -247,6 +267,16 @@ const STANDARD: Params = {
   // 三档共用。
   veteran: { scenarios: 60, deviateErrors: 1 },
 
+  // 三档共用。
+  bus: {
+    every: 20,
+    scenarios: 600,
+    share: { loose: 0.5, normal: 0.4, tight: 0.3, hard: 0.2 },
+    settled: 0.03,
+    decides: 0.4,
+    glance: { scenarios: 120, short: 0.15 },
+    card: { rounds: 5, need: 3 },
+  },
 };
 
 /** 周四周五档：布草车减到 6 份。 */

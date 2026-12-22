@@ -22,10 +22,11 @@
  * 4. 时间轴的指针（.tl-now 的竖线和 .tl-now-dot 的圆点）从这一步开始的时刻滑到做完的时刻，到门口的时刻落在 arrive，
  *    和圆点同步，匀速；位置是轴上的百分比，和 Timeline.tsx 画的一样（timelineModel 的轴的右端，percentOf）。加送毛巾时圆点
  *    停在门口，指针照样按同一个比例走：停下的那几分钟也是班次里的时间，指针停住的话，后面就得一下跳过这几分钟，和圆点、
- *    钟点都对不上；圆点不动、指针在走，看着就是在门口耽误了。"现在几点"的标签（.tl-now-label）不跟着滑：它写的是做完的
- *    钟点，靠左、居中还是靠右也按做完的位置定（Timeline.tsx），跟着滑就是带着结束的钟点走，过了靠边的界线还会一下挪半个
- *    标签宽；所以滑的时候藏着，滑到头再淡入（LINE_MS）。这一步是休息时，休息那一段（.tl-break）从 arrive 起跟着指针从左往右
- *    画出来（起点是到达服务间的时刻，含加送毛巾停下的分钟，同 timelineModel 的 arrivalOf）。
+ *    钟点都对不上；圆点不动、指针在走，看着就是在门口耽误了。大字的钟点（.bb-now）写的是做完的时刻，指针滑的时候藏着，滑到
+ *    头再淡入（LINE_MS）。余量变了的（bar，ShiftScreen.tsx 把这一步以前和以后的 busBar 都交进来）：时间轴上那一段从原来的
+ *    位置，在 end 起 GAP_MS 里挪到新的位置；大字和刚才变了几分钟在 end 由大到小落下来（POP）；把握变了的，小字在 end 淡入。
+ *    没变的不动。这一步是休息时，休息那一段（.tl-break）从 arrive 起跟着指针从左往右画出来（起点是到达服务间的时刻，含加送
+ *    毛巾停下的分钟，同 timelineModel 的 arrivalOf）。
  * 5. 方块填色：这一步打扫做完的那一间（结果是 cleaned；做到一半停下的没做完，不填：17:00 截断的，客人回来请你稍后再来的），
  *    方块的底色从 arrive 填到打扫做完的那一刻 done（fill-opacity 从 0 到 1），状态图标在 done 出现。做完以后报修（第 8 条）
  *    的，done 早于 end，指针接着滑报修的分钟；没报修的 done 就是 end。
@@ -68,9 +69,10 @@ import {
   type View,
   type WalkStep,
 } from '../engine';
+import type { BusBar } from './bus';
 import { floorGeometry, placePoint, type FloorGeometry, type Point } from './floorGeometry';
 import { justCalled, justDoneAll, justEvent, justNoticed, justVipInTime, resultKinds, type ResultKind } from './rooms';
-import { arrivalOf, percentOf, timelineModel } from './timelineModel';
+import { arrivalOf, gapOf, percentOf, timelineModel, type Gap } from './timelineModel';
 
 /** 走路：一分钟折多少毫秒，一步走路至少、至多多少毫秒（文件开头第 2 条）。 */
 export const WALK_MS_PER_MINUTE = 40;
@@ -84,6 +86,9 @@ export const WORK_MAX_MS = 240;
 export const REVEAL_MS = 200;
 /** 别的结果句淡入、做完的方块的状态图标出现要多久。 */
 export const LINE_MS = 120;
+/** 余量那一段挪到新的位置、大字落下来要多久。 */
+export const GAP_MS = 320;
+export const POP_MS = 180;
 /** 强调一下退回画出来的样子要多久。 */
 export const MARK_MS = 520;
 /** 做完最后一间时，离最后一间最远的方块比它晚多久闪。 */
@@ -104,6 +109,19 @@ export interface LineMoment {
   readonly mark: boolean;
 }
 
+/** 赶车的那一条在这一步以前和以后的样子（bus.ts 的 busBar）；没有的为 null。 */
+export interface BarMove {
+  readonly from: BusBar | null;
+  readonly to: BusBar | null;
+}
+
+/** 赶车的那一条在这一步里变了什么：余量那一段原来的位置（没挪、违规了为 null），大字、小字变没变。 */
+export interface BarMoment {
+  readonly gap: Gap | null;
+  readonly slack: boolean;
+  readonly odds: boolean;
+}
+
 /** 圆点经过的一个点（平面图的坐标）和到那里的时刻。 */
 export interface WalkPoint {
   readonly point: Point;
@@ -122,6 +140,8 @@ export interface MotionPlan {
   readonly here: Point;
   /** 指针在轴上的百分比：开始、到门口、做完（就是画出来的位置）。 */
   readonly clock: { readonly from: number; readonly arrive: number; readonly to: number };
+  /** 赶车的那一条变了什么，在 end 换成新的。 */
+  readonly bar: BarMoment;
   /** 这一步是不是休息：休息那一段跟着指针画出来。 */
   readonly rest: boolean;
   /** 这一步打扫做完的那一间（方块填色）；没有为 null。 */
@@ -164,8 +184,23 @@ export function stepAfter(view: View, seen: LogEntry | null): LogEntry | null {
   return (view.log[count - 2] ?? null) === seen ? entry : null;
 }
 
+/** 什么都没变。 */
+const STILL: BarMoment = { gap: null, slack: false, odds: false };
+
+/** 赶车的那一条变了什么（文件开头第 4 条）。axisEnd 是轴的右端。 */
+function barMoment({ from, to }: BarMove, axisEnd: Minute): BarMoment {
+  if (from === null || to === null) return STILL;
+  const drawn = from.today !== 'void' && to.today !== 'void';
+  const moved = from.earliest.at !== to.earliest.at || from.bus !== to.bus;
+  return {
+    gap: drawn && moved ? gapOf(from.earliest.at, from.bus, axisEnd) : null,
+    slack: moved,
+    odds: from.tenths !== to.tenths || from.bus !== to.bus || from.today !== to.today,
+  };
+}
+
 /** 这一步的时间表（文件开头第 2 到 8 条）；还没有日志时为 null。 */
-export function motionPlan(view: View, params: Params): MotionPlan | null {
+export function motionPlan(view: View, params: Params, line: Minute, move: BarMove = NOTHING): MotionPlan | null {
   const entry = view.log[view.log.length - 1];
   if (entry === undefined) return null;
   const geometry = floorGeometry(params);
@@ -195,7 +230,7 @@ export function motionPlan(view: View, params: Params): MotionPlan | null {
           const at = reached[index] ?? 0;
           return stop?.index === index ? [{ point, at }, { point, at: walkMs(step.offset + stop.minutes) }] : [{ point, at }];
         });
-  const axisEnd = timelineModel(view, params, null).end;
+  const axisEnd = timelineModel(view, params, line).end;
   const memory = recall(view, params);
   const seen = sightings(view, entry, { path, minutes: pathMinutes, reached }, end);
   const noticedAt = Math.max(0, ...seen.map((moment) => moment.at));
@@ -249,6 +284,7 @@ export function motionPlan(view: View, params: Params): MotionPlan | null {
       arrive: percentOf(arrival, axisEnd),
       to: percentOf(view.minute, axisEnd),
     },
+    bar: barMoment(move, axisEnd),
     rest: entry.outcome.type === 'breakTaken',
     filled,
     done: doneAt === null ? end : msAt(doneAt),
@@ -279,16 +315,69 @@ function towelStop(entry: LogEntry, path: readonly WalkStep[]): TowelStop | null
  * 这一步的全部动画（文件开头）；还没有日志时是空的。算的时候出了意外也是空的（文件开头第 9 条）：主界面在 layout effect 里
  * 调它，抛出去会把整个主界面卸掉。
  */
-export function motionTracks(view: View, params: Params): Track[] {
+export function motionTracks(view: View, params: Params, line: Minute, move: BarMove = NOTHING): Track[] {
+  return tracksFor(view, params, line, move, (plan) => plan);
+}
+
+/**
+ * 定成败的那扇门慢慢开时（door.ts），这一步的动效分成两段放。前一段：圆点和指针走到门口，别的都不动。page 是到了门口那一刻
+ * 的 View（door.ts 的 atDoor），画出来的就是它，指针的位置按它的轴算。
+ */
+export function toDoorTracks(view: View, page: View, params: Params, line: Minute): Track[] {
+  return tracksFor(view, params, line, NOTHING, (plan) => {
+    const axisEnd = timelineModel(page, params, line).end;
+    const here = percentOf(page.minute, axisEnd);
+    const from = percentOf(view.log[view.log.length - 1]?.start ?? page.minute, axisEnd);
+    return {
+      ...plan,
+      end: plan.arrive,
+      done: plan.arrive,
+      clock: { from, arrive: here, to: here },
+      rest: false,
+      filled: null,
+      prompt: false,
+      lines: [],
+      rings: [],
+      flags: [],
+    };
+  });
+}
+
+/** 后一段：门开完以后，指针从到门口的时刻接着滑，方块填色，结果一句句出来。走路那一段已经放过，时刻都从到门口算起。 */
+export function afterDoorTracks(view: View, params: Params, line: Minute, move: BarMove = NOTHING): Track[] {
+  return tracksFor(view, params, line, move, (plan) => {
+    const since = <T extends { readonly at: number }>(moment: T): T => ({ ...moment, at: Math.max(0, moment.at - plan.arrive) });
+    return {
+      ...plan,
+      arrive: 0,
+      end: plan.end - plan.arrive,
+      done: plan.done - plan.arrive,
+      walk: [],
+      clock: { ...plan.clock, from: plan.clock.arrive },
+      lines: plan.lines.map(since),
+      rings: plan.rings.map(since),
+      flags: plan.flags.map(since),
+    };
+  });
+}
+
+/** 时间表照 part 改过以后画成动画；没有日志、算的时候出了意外都是空的。 */
+function tracksFor(
+  view: View,
+  params: Params,
+  line: Minute,
+  move: BarMove,
+  part: (plan: MotionPlan) => MotionPlan,
+): Track[] {
   try {
-    const plan = motionPlan(view, params);
-    return plan === null ? [] : tracksOf(plan);
+    const plan = motionPlan(view, params, line, move);
+    return plan === null ? [] : tracksOf(part(plan));
   } catch {
     return [];
   }
 }
 
-/** 时间表画成一段一段的动画，按圆点、指针、休息那一段、方块填色、结果句、要回应的事件、强调一下的先后。 */
+/** 时间表画成一段一段的动画，按圆点、指针、赶车的那一条、休息那一段、方块填色、结果句、要回应的事件、强调一下的先后。 */
 export function tracksOf(plan: MotionPlan): Track[] {
   const tracks: Track[] = [];
   if (plan.walk.length > 1 && plan.arrive > 0) {
@@ -306,9 +395,18 @@ export function tracksOf(plan: MotionPlan): Track[] {
     frames.push({ offset: 1, left: `${plan.clock.to}%` });
     tracks.push(
       track(NOW, frames, 0, plan.end, 'linear', 'none'),
-      track(NOW_LABEL, APPEAR, plan.end, LINE_MS, 'ease-out', 'backwards'),
+      track(CLOCK, APPEAR, plan.end, LINE_MS, 'ease-out', 'backwards'),
     );
   }
+  if (plan.bar.gap !== null) {
+    const { left, width, early } = plan.bar.gap;
+    tracks.push(
+      track(GAP, [{ offset: 0, left: `${left}%`, width: `${width}%` }], plan.end, GAP_MS, 'ease-in-out', 'backwards'),
+      track(EARLY, [{ offset: 0, left: `${early}%` }], plan.end, GAP_MS, 'ease-in-out', 'backwards'),
+    );
+  }
+  if (plan.bar.slack) tracks.push(track(SLACK, POP, plan.end, POP_MS, 'ease-in', 'backwards'));
+  if (plan.bar.odds) tracks.push(track(ODDS, APPEAR, plan.end, LINE_MS, 'ease-out', 'backwards'));
   const work = plan.end - plan.arrive;
   if (plan.rest && work > 0) tracks.push(track(REST, WIPE, plan.arrive, work, 'linear', 'backwards'));
   // 方块填到打扫做完（文件开头第 5 条）：做完以后报修的，指针接着走，方块已经填满。
@@ -334,13 +432,21 @@ export function tracksOf(plan: MotionPlan): Track[] {
   return tracks;
 }
 
+/** 没有交进来赶车的那一条。 */
+const NOTHING: BarMove = { from: null, to: null };
+
 /**
- * 圆点（FloorPlan.tsx 的 g.fp-you）、时间轴的指针（Timeline.tsx 的竖线和圆点）、"现在几点"的标签、休息那一段，
- * 动作栏里要回应的事件那一块（ActionBar.tsx 的 div.ab-prompt）。
+ * 圆点（FloorPlan.tsx 的 g.fp-you）、时间轴的指针（Timeline.tsx 的竖线和圆点），赶车那一条的钟点、大字和刚才变了几分钟、
+ * 小字（BusBar.tsx），时间轴上余量那一段和"最早"那根线，休息那一段，动作栏里要回应的事件那一块（ActionBar.tsx 的
+ * div.ab-prompt）。
  */
 const YOU = '.fp-you';
 const NOW = '.tl-now, .tl-now-dot';
-const NOW_LABEL = '.tl-now-label';
+const CLOCK = '.bb-now';
+const SLACK = '.bb-big > b, .bb-change';
+const ODDS = '.bb-odds';
+const GAP = '.tl-gap';
+const EARLY = '.tl-early';
 const REST = '.tl-break';
 const PROMPT = '.ab-prompt';
 
@@ -348,6 +454,11 @@ const PROMPT = '.ab-prompt';
 const WIPE: readonly Frame[] = [{ clipPath: 'inset(0% 100% 0% 0%)' }, { clipPath: 'inset(0% 0% 0% 0%)' }];
 /** 淡入：别的结果句、做完的方块的状态图标。 */
 const APPEAR: readonly Frame[] = [{ opacity: 0 }, { opacity: 1 }];
+/** 由大到小落下来：余量的大字。 */
+const POP: readonly Frame[] = [
+  { opacity: 0, transform: 'scale(1.7)' },
+  { opacity: 1, transform: 'scale(1)' },
+];
 /** 方块填色：底色从无到有。 */
 const FILL: readonly Frame[] = [{ fillOpacity: 0 }, { fillOpacity: 1 }];
 /** 强调一下：只给开头一帧，浏览器接到画出来的样子（文件开头第 1 条）。 */

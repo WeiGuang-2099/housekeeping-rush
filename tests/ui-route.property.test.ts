@@ -11,12 +11,12 @@
  *    结的房号顺序和这些日志一致；叉的个数和房号顺序同 knockRefused 的日志。这里的世界都没有事件（tests/helpers/events.ts 的 generateWithoutEvents 去掉了事件），
  *    带事件的世界上的性质在 tests/ui-settlement-events.property.test.tsx。
  * 5. 等待的分钟数加起来等于 waited 的分钟数之和；每个门位至多一个圆点；圆点个数等于等过的不同门位数。
- * 6. 画法（SIDES 的三边各一次）：首尾是 lanePoint(start)、lanePoint(end)；相邻两点横坐标相同或纵坐标相同；所有点都在 0 到 width、
- *    0 到 height 之间；结（连同半径）在它的房间方块里；叉在走廊里、位于门和这一边的车道之间；画出的结、叉、圆点个数和
- *    模型相同。
- * 7. 两条线错开（docs/DESIGN.md 的"两条线错开"）：同一条路线两边画出来，点一样多；结心不重合（新手的在右边，隔开两个
- *    结的半径以上）；走廊上的横段不共线（新手的在下面，至少隔 8）；竖段（电梯旁、进房间）横坐标不同（新手的在右边，
- *    至少隔 10）。
+ * 6. 画法（你和四个对手各一次）：首尾是 lanePoint(start)、lanePoint(end)；相邻两点横坐标相同或纵坐标相同；所有点都在 0 到 width、
+ *    0 到 height 之间；结（连同半径）在它的房间方块里，做完的照先后从 1 数，截断的不写数字；叉在走廊里、位于门和这一边的
+ *    车道之间；画出的结、叉、圆点个数和模型相同。
+ * 7. 两条线错开（docs/DESIGN.md 的"两条线错开"）：同一条路线两边画出来，点一样多；结心不重合（对手的在右边，隔开两个
+ *    结的半径以上）；走廊上的横段不共线（对手的在下面，至少隔 8）；竖段（电梯旁、进房间）横坐标不同（对手的在右边，
+ *    至少隔 10）。四个对手的偏移相同（tests/ui-route.test.ts），拿老手查。
  * 8. 自检（fc.sample 配固定种子）：走到了乘电梯、截断的结、敲门被拒、同一个门位等过不止一次、在服务间等待、在房门口等待、
  *    打电话、补货、强制下班、自己收工。ODD_PARAMS 不要求自己收工：光打扫就超过一整班，谁都不会在 17:00 前收工
  *    （同 tests/ui-preview.property.test.ts 开头第 4 条）。
@@ -27,11 +27,13 @@ import { describe, expect, it } from 'vitest';
 import { PARAMS, score, type LogEntry, type Params, type Place, type State, type World } from '../src/engine';
 import { novice } from '../src/policies/novice';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
-import { KNOT_RADIUS, lanePoint, routeDrawing, routeOf, SIDES, type RouteStep } from '../src/ui/route';
+import { KNOT_RADIUS, lanePoint, RIVALS, routeDrawing, routeOf, type RouteSide, type RouteStep } from '../src/ui/route';
 import { generateWithoutEvents } from './helpers/events';
 import { ODD_PARAMS } from './helpers/params';
 import { lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
 
+/** 图上可能有的每一条线：你，和四个对手。 */
+const LINES: readonly RouteSide[] = ['you', ...RIVALS];
 const takeOverArb = fc.nat({ max: 40 });
 const SAMPLE_SEED = 20261128;
 
@@ -127,7 +129,7 @@ function checkRoute(world: World, final: State): void {
 
   // 6. 画法。
   const geometry = floorGeometry(params);
-  for (const side of SIDES) {
+  for (const side of LINES) {
     const drawing = routeDrawing(route, geometry, side);
     const sideLabel = `${label} ${side}`;
     expect(drawing.points[0], sideLabel).toStrictEqual(lanePoint(geometry, route.start, side));
@@ -160,6 +162,12 @@ function checkRoute(world: World, final: State): void {
       const lane = lanePoint(geometry, box.place, side).y;
       expect(Math.min(door, lane) < cross.center.y && cross.center.y < Math.max(door, lane), sideLabel).toBe(true);
     }
+    let done = 0;
+    const numbers = final.log.flatMap(({ outcome }): (number | null)[] => {
+      if (outcome.type === 'interrupted') return [null];
+      return outcome.type === 'cleaned' ? [(done += 1)] : [];
+    });
+    expect(drawing.knots.map((knot) => knot.order), sideLabel).toEqual(numbers);
     expect(drawing.knots, sideLabel).toHaveLength(knots.length);
     expect(drawing.crosses, sideLabel).toHaveLength(crosses.length);
     expect(drawing.waits, sideLabel).toHaveLength(route.waits.length);
@@ -167,15 +175,15 @@ function checkRoute(world: World, final: State): void {
 
   // 7. 两条线错开：同一条路线两边画出来，结心不重合，走廊上的横段不共线，竖段（电梯旁、进房间）横坐标不同。
   const you = routeDrawing(route, geometry, 'you');
-  const novice = routeDrawing(route, geometry, 'novice');
-  expect(novice.points.length, label).toBe(you.points.length);
+  const rival = routeDrawing(route, geometry, 'veteran');
+  expect(rival.points.length, label).toBe(you.points.length);
   for (const [index, knot] of you.knots.entries()) {
-    const other = novice.knots[index];
+    const other = rival.knots[index];
     if (other === undefined) throw new Error('两边的结一样多');
     expect(other.center.x - knot.center.x, label).toBeGreaterThan(2 * KNOT_RADIUS);
   }
   for (let i = 1; i < you.points.length; i++) {
-    const [a, b, c, d] = [you.points[i - 1], you.points[i], novice.points[i - 1], novice.points[i]];
+    const [a, b, c, d] = [you.points[i - 1], you.points[i], rival.points[i - 1], rival.points[i]];
     if (a === undefined || b === undefined || c === undefined || d === undefined) throw new Error('两边的点一样多');
     if (a.y === b.y && a.x !== b.x) expect(c.y === d.y && c.y - a.y >= 8, `${label} 第 ${i} 段横的`).toBe(true);
     if (a.x === b.x && a.y !== b.y) expect(c.x === d.x && c.x - a.x >= 10, `${label} 第 ${i} 段竖的`).toBe(true);

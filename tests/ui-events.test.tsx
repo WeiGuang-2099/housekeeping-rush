@@ -16,6 +16,7 @@
  * 5. 动效（第 4 条）：加送毛巾时圆点停一下、那一句在停下时出现；听到淋浴声在到门口时；客人回来请你稍后再来，方块不填、
  *    回来接着做的那一步不重放开门看到；报修时方块填到打扫做完，指针接着走；回应不走路，0 分钟的不动；弹出了事件的那一步，
  *    事件那一块在放完时淡入；事件的几句都不强调。
+ * 6. 赶车的那一条（2026-12-22）：记了违规写不算赶上，时间轴上没有余量那一段；要回应的事件弹出时照常写余量和把握。
  *
  * 标准档的几何：12 楼 1201 到 1208 在门位 1 到 4（每两间一个门位），服务间是 12 楼门位 0，同层每个门位 1 分钟。
  * 退房房普通 30 分钟、2 份布草，主管电话报了已退才能进（开工时打一通，2 分钟）；续住房普通 15 分钟、1 份。
@@ -44,7 +45,8 @@ import {
 } from '../src/engine';
 import { ActionBar } from '../src/ui/ActionBar';
 import actionBarSource from '../src/ui/ActionBar.tsx?raw';
-import { factText, illegalText, openedText, resultLines } from '../src/ui/format';
+import { busBar } from '../src/ui/bus';
+import { factText, illegalText, oddsText, openedText, resultLines, slackText } from '../src/ui/format';
 import { watchKeys, type FocusElement, type KeyEvent, type KeyHost } from '../src/ui/keyboard';
 import { motionPlan, tracksOf, type MotionPlan } from '../src/ui/motion';
 import { BUTTONS, buttonAction, canPick, previewAction } from '../src/ui/preview';
@@ -64,6 +66,9 @@ import { controlledWorld, departure, stayover, type RoomSetup } from './helpers/
 const E = zhUi.events;
 const DESCRIBED = 'stayover.business.normal.1';
 
+/** 今天要赶的车：16:00，随便一班都行，事件不管它。 */
+const LINE = 450;
+
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
 
@@ -72,13 +77,15 @@ function viewOf(world: World, state: State): View {
   return deepFreeze(observe(world, state));
 }
 
-/** 主界面，selected 是正在预览的动作。 */
+/** 主界面，selected 是正在预览的动作；上一步的 View 这里用不上，不给。 */
 function screenHtml(world: World, state: State, selected: Action | null = null): string {
   return renderToStaticMarkup(
     <ShiftScreen
       view={viewOf(world, state)}
+      before={null}
       params={world.params}
       selected={selected}
+      line={LINE}
       onSelect={ignore}
       onCancel={ignore}
       onConfirm={ignore}
@@ -124,7 +131,7 @@ function rowOf(html: string, room: number): string {
 
 /** 这一步的时间表。 */
 function planOf(world: World, state: State): MotionPlan {
-  const plan = motionPlan(viewOf(world, state), world.params);
+  const plan = motionPlan(viewOf(world, state), world.params, LINE);
   if (plan === null) throw new Error('没有日志');
   return plan;
 }
@@ -370,7 +377,7 @@ function pressOn(view: View, world: World, selected: Action | null, focused: Foc
     removeEventListener: ignore,
   };
   const intents: KeyIntent[] = [];
-  watchKeys({ view, params: world.params, selected }, (intent) => intents.push(intent), { lastEnter: null }, host);
+  watchKeys({ view, before: null, params: world.params, selected }, (intent) => intents.push(intent), { lastEnter: null }, host);
   let prevented = 0;
   const event: KeyEvent = {
     key,
@@ -744,7 +751,7 @@ describe('任务单和时间轴', () => {
     expect(factsOf(world, state, 1203)).toEqual([{ code: 'comeBack', at: 22, cause: 'shower' }]);
     const html = screenHtml(world, state);
     expect(rowOf(html, 1203)).toContain(zhUi.taskSheet.comeBack.shower('08:52'));
-    expect(timelineModel(viewOf(world, state), world.params).comeBacks).toEqual([{ room: 1203, at: 22, cause: 'shower' }]);
+    expect(timelineModel(viewOf(world, state), world.params, LINE).comeBacks).toEqual([{ room: 1203, at: 22, cause: 'shower' }]);
     expect(html).toContain(`data-cause="shower" title="${zhUi.timeline.comeBackTitle.shower(1203, '08:52')}"`);
     const reason = illegalReasonForView(viewOf(world, state), world.params, act.service(1203));
     expect(reason).toEqual({ code: 'comeBackLater', room: 1203, comeBackAt: 22, arrival: 3 });
@@ -811,8 +818,8 @@ describe('任务单和时间轴', () => {
     ]);
     const start = initial(world);
     const rushed = play(world, start, act.service(1207));
-    const before = timelineModel(viewOf(world, start), world.params);
-    const after = timelineModel(viewOf(world, rushed), world.params);
+    const before = timelineModel(viewOf(world, start), world.params, LINE);
+    const after = timelineModel(viewOf(world, rushed), world.params, LINE);
     expect(before.flags.map(({ room, kind, lane }) => ({ room, kind, lane }))).toEqual([{ room: 1202, kind: 'vip', lane: 0 }]);
     expect(after.flags.map(({ room, kind, at, lane }) => ({ room, kind, at, lane }))).toEqual([
       { room: 1202, kind: 'vip', at: 270, lane: 0 },
@@ -829,11 +836,44 @@ describe('任务单和时间轴', () => {
     const rested = play(world, waitUntil(world, cleaned, 116), act.break());
     // 10:26 从门位 4 出发，就在门位 4 被叫住，停 2 分钟，走 4 分钟：10:32 到服务间，休息到 11:02。
     expect(last(rested).walk).toBe(4);
-    expect(timelineModel(viewOf(world, rested), world.params).breakTaken).toEqual({ from: 122, to: 152 });
+    expect(timelineModel(viewOf(world, rested), world.params, LINE).breakTaken).toEqual({ from: 122, to: 152 });
     expect(resultsOf(world, rested)).toEqual([
       { kind: 'rested', text: zhUi.preview.rested('11:02') },
       { kind: 'towels', text: E.towels('10:26', [1207, 1208], 2, 1) },
     ]);
+  });
+});
+
+describe('赶车的那一条', () => {
+  const world = eventWorld({ 1201: departure() }, [{ type: 'lostProperty', room: 1201, valuable: false }]);
+  const popped = play(world, initial(world), act.call(), act.service(1201));
+
+  /** 主界面里大字和小字的字（去掉标签），时间轴上有没有余量那一段。 */
+  function barOf(state: State): { slack: string; odds: string; gap: boolean } {
+    const html = screenHtml(world, state);
+    const text = (name: string): string => {
+      const match = new RegExp(`<p class="${name}[^"]*">([\\s\\S]*?)</p>`).exec(html);
+      if (match?.[1] === undefined) throw new Error(`主界面里没有 ${name}`);
+      return match[1].replace(/<[^>]+>/g, '');
+    };
+    return { slack: text('bb-slack'), odds: text('bb-odds'), gap: /class="tl-(?:gap|early)/.test(html) };
+  }
+
+  it('弹出要回应的事件时照常写余量和把握；没管失物记了违规以后写不算赶上，时间轴上没有余量那一段；登记了的照常', () => {
+    const usual = (state: State) => {
+      const bar = busBar(viewOf(world, state), world.params, LINE);
+      if (bar === null) throw new Error('班次还没结束');
+      const { which, before, number, after } = slackText(bar, zhUi);
+      return { slack: `${which === '' ? '' : `${which} `}${before}${number}${after}`, odds: oddsText(bar, zhUi), gap: true };
+    };
+    const registered = play(world, popped, act.respond('register'));
+    for (const state of [popped, registered]) expect(barOf(state)).toEqual(usual(state));
+    const ignored = play(world, popped, act.respond('ignore'));
+    expect(ignored.violation).toBe(true);
+    const { violation } = zhUi.bus.bar;
+    expect(barOf(ignored)).toEqual({ slack: violation, odds: zhUi.bus.line('16:00'), gap: false });
+    // 以后也一直是这样：做了别的事照旧。
+    expect(barOf(play(world, ignored, act.wait(5)))).toEqual({ slack: violation, odds: zhUi.bus.line('16:00'), gap: false });
   });
 });
 
@@ -950,7 +990,7 @@ describe('动效', () => {
     expect(registered.lines).toEqual([{ kind: 'registered', at: 120, mark: false }]);
     expect(tracksOf(registered).map((track) => track.target)).toEqual([
       '.tl-now, .tl-now-dot',
-      '.tl-now-label',
+      '.bb-now',
       '.ab-result[data-result="registered"]',
       '.ab-prompt',
     ]);

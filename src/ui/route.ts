@@ -1,8 +1,8 @@
 /**
  * 轨迹图的模型和画法（docs/DESIGN.md 的"轨迹图"）：把一班的日志推成一条路线，再按平面图的坐标画出来。结算页的轨迹图
- * （RouteMap.tsx）用它画你和对手两条线，对手是新手或全知（关口以后的第 2 批，2026-12-14）。结算页的三边（你、新手、全知）
- * 也在这里（SIDES），成绩表的三列和轨迹图共用这一份名单。纯函数，只读日志、params 和 floorGeometry.ts 的坐标，不产出文字，
- * 文字由组件取。事件进界面时（阶段 2 事件一项的第三步，docs/specs/2026-12-19-事件的界面.md 第 5 节）补上了事件的画法。
+ * （RouteMap.tsx）和回放（replay.ts）用它画你和对手两条线，对手是上一局的你、老手、新手或全知（老手 2026-12-22 加的，上一局
+ * 同一天）。结算页的四边（你、老手、新手、全知）也在这里（SIDES），成绩表的四列用这一份名单；上一局只当对手，不进成绩表。
+ * 纯函数，只读日志、params 和 floorGeometry.ts 的坐标，不产出文字，文字由组件取。事件进界面时（阶段 2 事件一项的第三步，docs/specs/2026-12-19-事件的界面.md 第 5 节）补上了事件的画法。
  *
  * 1. 还原路线：日志条目的 from、to、start、walk、outcome 配上 walkPath，就能还原逐个门位的走动，和 recall.ts 还原
  *    门位观察是同一个办法。每条日志从 entry.from 出发，entry.start 起沿 walkPath 走到 entry.to，到每个门位的时刻是
@@ -33,7 +33,7 @@
  *    对不上就抛错，不画一条悄悄出错的线。
  * 5. 画法（routeDrawing）：两条线（你和对手）画在同一张平面图上，重叠的地方错开：走廊上一上一下（LANE_DY，相隔 8），
  *    电梯旁乘电梯的竖线一左一右（LIFT_DX，相隔 10），进房间的竖线、结和叉一左一右（SPUR_DX，相隔 24；结的半径是 8，
- *    两个结碰不到）。新手和全知两条对手的线不同时画（shownSides），所以全知的车道、电梯旁、进房间的偏移和新手的一样。
+ *    两个结碰不到）。对手的线一次只画一条（shownSides），所以几个对手的车道、电梯旁、进房间的偏移都一样。
  *    等待的圆点画在门位的点上，两边同心，半径随分钟数的平方根增长，有上限。画出来的折线相邻两点不是同一条
  *    水平线就是同一条竖线，所有点都在平面图里，结在房间方块里，叉在走廊里、位于门和这一边的车道之间
  *    （tests/ui-route.property.test.ts 查）。
@@ -206,12 +206,17 @@ function withEndings(steps: readonly RouteStep[]): RouteStep[] {
   });
 }
 
-/** 结算页的三边：你、新手和全知。成绩表的三列、轨迹图的线都按这个顺序。 */
-export type Side = 'you' | 'novice' | 'oracle';
-export const SIDES = ['you', 'novice', 'oracle'] as const satisfies readonly Side[];
-/** 轨迹图上和你对照的那一边：新手或全知（默认新手）。两条对手的线不同时画。 */
-export type Rival = 'novice' | 'oracle';
-export const RIVALS = ['novice', 'oracle'] as const satisfies readonly Rival[];
+/** 结算页的四边：你、老手、新手和全知。成绩表的四列按这个顺序。 */
+export type Side = 'you' | 'veteran' | 'novice' | 'oracle';
+export const SIDES = ['you', 'veteran', 'novice', 'oracle'] as const satisfies readonly Side[];
+/**
+ * 轨迹图和回放里和你对照的那一边：上一局的你（同一个种子重玩过才有）、老手、新手或全知。默认是上一局，没有就是老手。
+ * 对手的线一次只画一条。
+ */
+export type Rival = 'last' | Exclude<Side, 'you'>;
+export const RIVALS = ['last', 'veteran', 'novice', 'oracle'] as const satisfies readonly Rival[];
+/** 图上的一条线是谁的：你，或者对手。 */
+export type RouteSide = 'you' | Rival;
 /** 轨迹图显示哪几条线：两条都看（你和对手），只看你，只看对手。 */
 export type RouteShown = 'both' | 'you' | 'rival';
 export const ROUTE_SHOWN = ['both', 'you', 'rival'] as const satisfies readonly RouteShown[];
@@ -219,7 +224,7 @@ export const ROUTE_SHOWN = ['both', 'you', 'rival'] as const satisfies readonly 
 export type RouteStamp = 'violation' | 'failed';
 
 /** 显示的是哪几边：'both' 是你和对手（你在前），'you' 只有你，'rival' 只有对手。每次返回新的数组。 */
-export function shownSides(shown: RouteShown, rival: Rival): Side[] {
+export function shownSides(shown: RouteShown, rival: Rival): RouteSide[] {
   switch (shown) {
     case 'both':
       return ['you', rival];
@@ -268,15 +273,15 @@ export interface RouteDrawing {
   readonly waits: readonly WaitMark[];
 }
 
-/** 走廊上两条线上下错开：你在上，对手（新手或全知，不同时画）在下。 */
-const LANE_DY: Readonly<Record<Side, number>> = { you: -4, novice: 4, oracle: 4 };
+/** 走廊上两条线上下错开：你在上，对手（一次只画一个）在下。 */
+const LANE_DY = { you: -4, rival: 4 } as const;
 /** 门位 0（电梯厅）：乘电梯那一段竖线左右错开，都在电梯和门位 1 的房间之间的空隙里。 */
-const LIFT_DX: Readonly<Record<Side, number>> = { you: -5, novice: 5, oracle: 5 };
+const LIFT_DX = { you: -5, rival: 5 } as const;
 /**
  * 门位 1 起：进房间的竖线、结和叉的横坐标，从门位的点往右。房号写在方块左边，结放在右半边，你在左、对手在右；
  * 加上结的半径也不出方块（方块半宽 60）。
  */
-const SPUR_DX: Readonly<Record<Side, number>> = { you: 12, novice: 36, oracle: 36 };
+const SPUR_DX = { you: 12, rival: 36 } as const;
 /** 叉在门外走廊上，离门这么远（走廊宽 40，车道离走廊中线 4）。 */
 export const CROSS_GAP = 6;
 /** 结的半径。 */
@@ -289,9 +294,10 @@ const WAIT_SCALE = 1.4;
 const WAIT_MAX = 15;
 
 /** 这一边的线经过 place 时的点：门位的点（placePoint）按边错开，见文件开头第 5 条。 */
-export function lanePoint(geometry: FloorGeometry, place: Place, side: Side): Point {
+export function lanePoint(geometry: FloorGeometry, place: Place, side: RouteSide): Point {
   const point = placePoint(geometry, place);
-  return { x: point.x + (place.door === 0 ? LIFT_DX[side] : SPUR_DX[side]), y: point.y + LANE_DY[side] };
+  const lane = side === 'you' ? 'you' : 'rival';
+  return { x: point.x + (place.door === 0 ? LIFT_DX[lane] : SPUR_DX[lane]), y: point.y + LANE_DY[lane] };
 }
 
 /** 等待圆点的半径：随分钟数增长（1 分钟约 4.4，20 分钟约 9.3），约 74 分钟起封顶 WAIT_MAX。 */
@@ -308,7 +314,7 @@ function boxOf(geometry: FloorGeometry, room: RoomId, place: Place): RoomBox {
 }
 
 /** 一条路线画在平面图上的样子，画法见文件开头第 5 条。 */
-export function routeDrawing(route: Route, geometry: FloorGeometry, side: Side): RouteDrawing {
+export function routeDrawing(route: Route, geometry: FloorGeometry, side: RouteSide): RouteDrawing {
   const points: Point[] = [lanePoint(geometry, route.start, side)];
   const knots: KnotMark[] = [];
   const crosses: CrossMark[] = [];

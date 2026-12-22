@@ -19,6 +19,8 @@
  * 4. 平面图上房间方块自己处理的按键（把组件当函数调，tests/helpers/probe.tsx）：正在预览的那一间按 Enter 不再点一次、
  *    不拦下；空格照样点；别的房间按 Enter 点一下。
  * 5. 提示文字：确认、取消按钮的 title 取自语言包（中文和测试语言各画一次）；"怎么玩"的操作那一行写着 Enter 和 Esc。
+ * 6. watchEscape（2026-12-22，结算页正在放回放时按 Esc 跳到结尾，什么时候订阅由 SettlementScreen.tsx 定）：焦点在哪里都一样，
+ *    只认平常按下的 Esc；取消以后空了；不传 host 就用 document。
  *
  * 测不到的留给 npm run dev 的手动检查：真的按键盘（按钮上的 Enter 是不是真的被 preventDefault 拦下、平面图方块的
  * onKeyDown 是不是真的先于 document 上的监听器跑）、真的焦点（点了按钮以后焦点落在哪里）。
@@ -30,7 +32,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { zhUi } from '../src/content/zh/ui';
 import { initial, observe, type Action, type State } from '../src/engine';
 import { FloorPlan } from '../src/ui/FloorPlan';
-import { watchKeys, type FocusElement, type KeyEvent, type KeyHost, type KeyMemory } from '../src/ui/keyboard';
+import { watchEscape, watchKeys, type FocusElement, type KeyEvent, type KeyHost, type KeyMemory } from '../src/ui/keyboard';
 import { previewAction } from '../src/ui/preview';
 import { screenProps, shiftReducer, type ScreenData, type ShiftMessage, type ShiftModel } from '../src/ui/shift';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
@@ -146,9 +148,9 @@ function fakeKeys(focused: FocusElement | null = BODY): FakeKeys {
 const world = controlledWorld({ 1201: departure(), 1204: stayover() });
 const params = world.params;
 
-/** 主界面交给 watchKeys 的三样：state 这一刻的 View（深度冻结）、params 和正在预览的动作。 */
+/** 主界面交给 watchKeys 的几样：state 这一刻的 View（深度冻结）、params 和正在预览的动作；上一步的 View 它用不上，不给。 */
 function screen(selected: Action | null, state: State = initial(world)): ScreenData {
-  return { view: deepFreeze(observe(world, state)), params, selected };
+  return { view: deepFreeze(observe(world, state)), before: null, params, selected };
 }
 
 /** 收工还车以后的状态：在服务间里等到 10:30 休息，再等到 17:00 还车（强制下班）。 */
@@ -426,8 +428,60 @@ describe('watchKeys：防连按，记下每一下 Enter 的 timeStamp', () => {
   });
 });
 
+describe('watchEscape：结算页正在放回放时听 Esc', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('焦点在哪里都一样（按钮、标题、进度条、没有焦点元素）：按一下 Esc 叫一次，不拦下默认动作；只在 keydown 上挂一个，取消以后空了', () => {
+    for (const focused of [BODY, HEADING, CANCEL, SUMMARY, element('INPUT', { type: 'range' }, 0), null]) {
+      const fake = fakeKeys(focused);
+      const onEscape = vi.fn();
+      const stop = watchEscape(onEscape, fake.host);
+      expect(fake.eventTypes()).toEqual(['keydown']);
+      expect(fake.listenersOf('keydown')).toHaveLength(1);
+      expect(fake.press('Escape'), String(focused?.tagName)).toBe(0);
+      expect(onEscape, String(focused?.tagName)).toHaveBeenCalledTimes(1);
+      stop();
+      expect(fake.listenersOf('keydown')).toEqual([]);
+      fake.press('Escape');
+      expect(onEscape, String(focused?.tagName)).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('别的键不管；带修饰键（四个各一个）、输入法正在组字、别的处理函数拦下的 Esc 也不管', () => {
+    const fake = fakeKeys();
+    const onEscape = vi.fn();
+    watchEscape(onEscape, fake.host);
+    for (const key of ['Enter', ' ', 'e', 'ArrowRight', 'Tab']) fake.press(key);
+    const manners: readonly Partial<KeyOptions>[] = [
+      { ctrlKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { shiftKey: true },
+      { isComposing: true },
+      { defaultPrevented: true },
+    ];
+    for (const manner of manners) fake.press('Escape', manner);
+    expect(onEscape).not.toHaveBeenCalled();
+    fake.press('Escape');
+    expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('不传 host 就用 document（换成假的）', () => {
+    const fake = fakeKeys();
+    vi.stubGlobal('document', fake.host);
+    const onEscape = vi.fn();
+    const stop = watchEscape(onEscape);
+    fake.press('Escape');
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    stop();
+    expect(fake.listenersOf('keydown')).toEqual([]);
+  });
+});
+
 /**
- * 照 App 的接线开一个"应用"（App.tsx 开头第 8 条）：主界面上交 screenProps 的三样，首页和结算页上交 null；派发的就是按键的
+ * 照 App 的接线开一个"应用"（App.tsx 开头第 8 条）：主界面上交 screenProps，首页和结算页上交 null；派发的就是按键的
  * 意思；model 一变就取消、重新订阅。记性和 App 的 useRef 一样只有一份，每次订阅原样交进去。send 也用来模拟鼠标点了按钮、
  * 浏览器照常点了按钮。
  */
@@ -449,7 +503,7 @@ function app(first: ShiftModel, fake: FakeKeys): { readonly model: () => ShiftMo
 
 /** 停在首页的这一班（受控世界，标准档）。 */
 function homeModel(): ShiftModel {
-  return { world, state: initial(world), selected: null, page: 'home', picking: false };
+  return { world, state: initial(world), before: null, selected: null, page: 'home', picking: false };
 }
 
 describe('和 reducer 连起来：照 App 的接线', () => {
@@ -584,6 +638,9 @@ function focusablesIn(html: string): Focusable[] {
   return found;
 }
 
+/** 今天要赶的车：16:00，随便一班都行，快捷键不管它。 */
+const LINE = 450;
+
 /** 主界面（带复制按钮），正在预览 selected。 */
 function screenHtml(selected: Action): string {
   const view = deepFreeze(observe(world, initial(world)));
@@ -591,8 +648,10 @@ function screenHtml(selected: Action): string {
   return renderToStaticMarkup(
     <ShiftScreen
       view={view}
+      before={null}
       params={params}
       selected={selected}
+      line={LINE}
       onSelect={ignore}
       onCancel={ignore}
       onConfirm={ignore}
@@ -602,7 +661,7 @@ function screenHtml(selected: Action): string {
 }
 
 describe('主界面画出来的每个能取得焦点的元素', () => {
-  it('能取得焦点的有：游戏名、复制链接、"怎么玩"、每间房的方块和房号、取消、确认、等几分钟的五个按钮、动作栏的五个按钮', () => {
+  it('能取得焦点的有：游戏名、声音开关、复制链接、"怎么玩"、每间房的方块和房号、取消、确认、等几分钟的五个按钮、动作栏的五个按钮', () => {
     // 只查有这些（下一个用例挨个按 Enter）：别处以后多了按钮或链接，那是别的控件，Enter 照样不确认。
     const rooms = observe(world, initial(world)).rooms.map((room) => room.id);
     const labels = focusablesIn(screenHtml(act.wait(3))).map((focusable) => focusable.label);
@@ -611,6 +670,7 @@ describe('主界面画出来的每个能取得焦点的元素', () => {
     expect(labels).toEqual(
       expect.arrayContaining([
         'h1',
+        'sound-switch',
         'copy-link-button',
         'summary',
         'ab-cancel',
@@ -721,7 +781,16 @@ describe('告诉玩家', () => {
     const ignore = (): void => undefined;
     const test = renderToStaticMarkup(
       inTestLanguage(
-        <ShiftScreen view={view} params={params} selected={act.service(1201)} onSelect={ignore} onCancel={ignore} onConfirm={ignore} />,
+        <ShiftScreen
+          view={view}
+          before={null}
+          params={params}
+          selected={act.service(1201)}
+          line={LINE}
+          onSelect={ignore}
+          onCancel={ignore}
+          onConfirm={ignore}
+        />,
       ),
     );
     expect(test).toContain('<button type="button" class="ab-cancel" title="[shortcuts.cancel]">[preview.cancel]</button>');

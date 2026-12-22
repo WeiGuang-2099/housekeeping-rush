@@ -7,7 +7,7 @@
   --paper: #faf7f2;
   --sheet: #fffdf9;
   --ink: #2b2a28;
-  --quiet: #7a756c;
+  --quiet: #736e65;
   --faint: #a8a296;
   --line: #d9d3c7;
   --fill: #ece7de;
@@ -99,7 +99,7 @@ body {
   font-size: 14px;
 }
 
-/* 页头下面常驻的一句：目标和计分（ShiftScreen.tsx）。纸色底上 --quiet 不到 4.5:1，这一句要读，用墨色。 */
+/* 页头下面常驻的一句：目标和计分（ShiftScreen.tsx）。这一句要读，用墨色。 */
 .shift-goal {
   margin: 0 0 10px;
   font-size: 14px;
@@ -133,6 +133,25 @@ body {
   cursor: pointer;
 }
 
+.sound-switch {
+  min-height: 34px;
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 两个页头里声音开关都在前，占住靠右的空，主界面的复制链接、结算页的回到班次跟在它后面。 */
+.sound-switch + .copy-link {
+  margin-left: 0;
+}
+
+.sound-switch:focus-visible,
 .copy-link-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -181,28 +200,102 @@ body {
   }
 }
 
+/* 贴在屏幕顶上的一张：上面是赶车的那一条，下面是时间轴。 */
+.shift-top {
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+/*
+ * 赶车的那一条（BusBar.tsx）：左边大字的钟点，中间大字写还经得起耽误几分钟，右边小字写十次里有几次赶得上。宽屏一行；
+ * 窄屏上小字折到大字下面，钟点占两行。钟点和余量的数字一样大，是这一屏最大的字。
+ */
+.bus-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 54px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bus-bar p {
+  margin: 0;
+}
+
+.bb-clock {
+  display: grid;
+  min-width: 84px;
+}
+
+.bb-now {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 30px;
+  letter-spacing: -0.5px;
+}
+
+.bb-until {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.bb-until.is-preview {
+  color: var(--accent);
+}
+
+.bb-slack {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+.bb-big > b {
+  display: inline-block;
+  margin: 0 5px;
+  font-size: 28px;
+  letter-spacing: -0.5px;
+}
+
+.bb-change {
+  display: inline-block;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.bb-odds {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
 /* 时间轴：轨道里的东西都按百分比绝对定位，字用 HTML，不随宽度缩小。 */
 
 .timeline {
-  margin-bottom: 16px;
-  padding: 4px 36px 0;
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: 2px 36px 0;
   font-size: 12px;
 }
 
 /*
- * 时间轴贴在屏幕顶上（2026-12-14 GPT 试玩反馈：任务单越做越长，往下滚就看不到现在几点、离时限还有多久）。
+ * 赶车的那一条和时间轴贴在屏幕顶上（2026-12-14 GPT 试玩反馈：任务单越做越长，往下滚就看不到现在几点、离时限还有多久）。
  * 和贴底的动作栏一样不透明，房间从它下面滚过去；叠放的层比动作栏低一层。向上错开 10 像素（和圆角一样大）的纸色阴影
  * 只露在两个圆角外面：贴住时盖住从圆角外面滚过去的东西，没贴住时落在上面"怎么玩"的下外边距里，和页面同色
- * （.shift-guide 的下外边距比阴影宽，盖不到"怎么玩"的焦点框）。矮的屏幕（横着拿的手机）上不贴：时间轴加上动作栏会占去
- * 大半屏。贴顶时，键盘把焦点挪到平面图、任务单里的控件上，浏览器要让它露在时间轴下面：scroll-margin-top 比时间轴
- * 最高的时候高（时间轴 86 像素加每行旗 20 像素再加 6 像素；三档都从开工起给前台催房的旗留一行，周末档三面贵宾旗分三行，
- * 加催房那一行是 172 像素），再留出焦点框和十几像素的余地。
+ * （.shift-guide 的下外边距比阴影宽，盖不到"怎么玩"的焦点框）。矮的屏幕（横着拿的手机）上不贴：它们加上动作栏会占去
+ * 大半屏。贴顶时，键盘把焦点挪到平面图、任务单里的控件上，浏览器要让它露在它们下面：scroll-margin-top 比它们最高的时候高
+ * （赶车的那一条 55 像素；时间轴 66 像素加每行旗 20 像素再加 2 像素，三档都从开工起给前台催房的旗留一行，周末档贵宾、车和催房
+ * 分四行，是 148 像素；加上边框一共 205 像素），再留出焦点框和十几像素的余地。
  */
-@media (min-height: 560px) {
-  .timeline {
+@media (min-height: 600px) {
+  .shift-top {
     position: sticky;
     top: 0;
     z-index: 9;
@@ -210,7 +303,7 @@ body {
   }
 
   .shift-body * {
-    scroll-margin-top: 190px;
+    scroll-margin-top: 222px;
   }
 }
 
@@ -296,8 +389,41 @@ body {
   color: var(--faint);
 }
 
+/* 超时没做完的划掉：宽屏划"贵宾""催房"，窄屏上那两个字不画，划房号（下面的窄屏那一段）。 */
 .tl-flag.is-overdue:not(.is-done) .tl-flag-word {
   text-decoration: line-through;
+}
+
+/* 今天要赶的车：粗线，图标和钟点用墨色加粗，比时限的小旗显眼；开走以后淡下去、划掉。 */
+.tl-pole.is-bus {
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--ink);
+}
+
+.tl-flag.is-bus {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tl-pole.is-bus.is-gone {
+  background: var(--faint);
+}
+
+.tl-flag.is-bus.is-gone {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+
+.bus-window {
+  fill: var(--sheet);
+}
+
+.bus-wheel {
+  fill: currentColor;
+  stroke: var(--sheet);
+  stroke-width: 1;
 }
 
 .tl-dot {
@@ -323,33 +449,93 @@ body {
   background: var(--accent);
 }
 
-.tl-now-label {
-  font-weight: 600;
-  white-space: nowrap;
-  line-height: 18px;
+/*
+ * 余量：从"最早几点还完车"（短粗线）到那班车之间的一段框，压在轴上。照预想要晚的时候画虚线框、斜线，在车的右边。
+ */
+.tl-gap {
+  height: 16px;
+  border: 1.5px solid var(--ink);
+  background: rgba(43, 42, 40, 0.16);
 }
 
-.tl-now-label.is-center {
-  transform: translateX(-50%);
+.tl-gap.is-short {
+  border: 1.5px dashed var(--accent);
+  background: repeating-linear-gradient(135deg, rgba(47, 111, 208, 0.3) 0 3px, transparent 3px 6px);
 }
 
-.tl-now-label.is-end {
-  transform: translateX(-100%);
+.tl-early {
+  width: 3px;
+  height: 24px;
+  margin-left: -1.5px;
+  background: var(--ink);
 }
 
 @media (max-width: 600px) {
+  .bus-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    padding: 5px 10px;
+  }
+
+  .bb-clock {
+    grid-row: 1 / span 2;
+    min-width: 70px;
+  }
+
+  .bb-now {
+    font-size: 24px;
+  }
+
+  .bb-until {
+    font-size: 11px;
+  }
+
+  .bb-slack {
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 16px;
+    line-height: 28px;
+  }
+
+  .bb-big > b {
+    margin: 0 4px;
+    font-size: 25px;
+  }
+
+  /* 说的是哪一班，下面的小字里有。 */
+  .bb-which {
+    display: none;
+  }
+
+  .bb-change {
+    font-size: 12px;
+  }
+
+  .bb-odds {
+    font-size: 13px;
+    line-height: 17px;
+  }
+
   .timeline {
-    padding: 4px 24px 0;
+    padding: 2px 24px 0;
   }
 
   /*
-   * 窄屏上旗字只留房号（timelineModel.ts 的 LABEL_SPAN 按这个宽度定），刻度字也小一号，16:00 和 17:00 才不挤在一起。
-   * 16:00、17:00 下面的说明也不写：两句挤在一起，17:00 那句还会伸出时间轴。
+   * 窄屏上旗字只留房号（timelineModel.ts 的 LABEL_SPAN 按这个宽度定），刻度字也小一号。17:00 下面的说明也不写，它会伸出
+   * 时间轴。
    */
   .tl-flag-word,
-  .tl-note[data-role='targetFinish'],
   .tl-note[data-role='hardStop'] {
     display: none;
+  }
+
+  .tl-flag.is-overdue:not(.is-done) .mono {
+    text-decoration: line-through;
+  }
+
+  /* 车挨着轴的尽头（Timeline.tsx 的 EDGE_SPAN）：旗往里挪，不伸出时间轴的框。 */
+  .tl-flag.is-bus[data-edge='end'] {
+    transform: translateX(-75%);
   }
 
   .tl-tick-label {
@@ -359,7 +545,26 @@ body {
 
 @media (max-width: 360px) {
   .timeline {
-    padding: 4px 18px 0;
+    padding: 2px 18px 0;
+  }
+
+  /* 320 像素宽的手机上，大字和小字都再小一号，"刚才"两个字不写；改说别的一班时小字折成两行。 */
+  .bus-bar {
+    gap: 0 8px;
+    padding: 5px 8px;
+  }
+
+  .bb-slack {
+    font-size: 14px;
+  }
+
+  .bb-just {
+    display: none;
+  }
+
+  .bb-odds {
+    font-size: 12px;
+    white-space: normal;
   }
 
   .tl-tick-label {
@@ -574,7 +779,7 @@ body {
 
 /*
  * 还不知道摘牌的请勿打扰房和做完的房间淡显：整行用 --quiet，比别的行的墨色淡。--faint 对白底只有约 2.5:1，收尾时要读的
- * 正是这几行；--quiet 对 --sheet 约 4.5:1。已知信息平常就是 --quiet；这几行的贵宾时限照样淡显，不用墨色。
+ * 正是这几行；--quiet 对 --sheet 约 5:1。已知信息平常就是 --quiet；这几行的贵宾时限照样淡显，不用墨色。
  */
 .ts-row.in-hung,
 .ts-row.in-done,
@@ -661,7 +866,7 @@ body {
 
 /*
  * 动作预览：时间轴的虚影，平面图的目标和路线，任务单那一行，布草车要用的格子。
- * 主界面的强调色用在预览和现在的指针上，结算页的强调色是新手的线。
+ * 主界面的强调色用在预览和现在的指针上，结算页的强调色是对手的线。
  */
 
 .tl-ghost,
@@ -679,12 +884,6 @@ body {
   height: 12px;
   margin-left: -1px;
   background: var(--accent);
-}
-
-.tl-preview-label {
-  margin-left: 12px;
-  color: var(--accent);
-  font-weight: 400;
 }
 
 .fp-room.is-pickable {
@@ -771,11 +970,12 @@ body {
 /*
  * 有事件要回应时动作栏高得多：2026-12-20 在 375 宽的屏幕上量，上一步的结果三句、"有事件要先回应"、失物的说明两行、
  * 后面还有一件、两个选项按钮，332 像素（新手和手写规则在 400 班里碰到的排着两件的局面里字最多的一个）；冒充者的说明加
- * 一句结果 253 像素，选了一个选项时 185 像素。只在这时加大，平常的那一条不动；和上面贴顶时的 scroll-margin-top 加起来
- * 要比 560 像素小，所以最多到 370 像素。结果句更多的局面动作栏会更高，那时焦点挪到的控件可能有一点压在动作栏下面。
+ * 一句结果 253 像素，选了一个选项时 185 像素。2026-12-22 加了定成败的那扇门揭晓以后的一句，那一步又弹出两件事件时
+ * 375 宽 356 像素，320 宽 376 像素。只在这时加大，平常的那一条不动；和上面贴顶时的 scroll-margin-top 加起来要比贴顶的
+ * 门槛（600 像素）小，所以最多到 377 像素。结果句更多的局面动作栏会更高，那时焦点挪到的控件可能有一点压在动作栏下面。
  */
 .shift:has(.ab-prompt) .shift-body * {
-  scroll-margin-bottom: 360px;
+  scroll-margin-bottom: 376px;
 }
 
 /* 动作栏：贴在屏幕底部，滚动时也看得见。左边是预览，右边是五个按钮；窄屏上预览在上、按钮在下。 */
@@ -814,6 +1014,7 @@ body {
   margin: 10px 0 0;
   color: var(--ink);
   font-size: 14px;
+  text-wrap: pretty;
 }
 
 .ab-result + .ab-result,
@@ -866,6 +1067,213 @@ body {
 .ab-wait-label {
   margin-right: 4px;
   color: var(--quiet);
+}
+
+/*
+ * 定成败的那扇门（DoorReveal.tsx）：搭在动作栏上沿的一块牌子，绝对定位，不占动作栏的地方，出来、收走时下面的按钮不动。
+ * 左边是门，右边是从到门口起的钟点。门的晃动、掀开和指针的位置由组件逐帧写进 style，这里不写过渡。
+ */
+.dr {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: 8px 30px;
+  width: min(660px, calc(100% - 24px));
+  padding: 14px 22px 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--sheet);
+  box-shadow: 0 10px 30px rgba(43, 42, 40, 0.18);
+  translate: -50% 0;
+}
+
+.dr-head {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: 0 8px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.dr-head strong {
+  font-size: 18px;
+}
+
+.dr-stake {
+  margin-left: 4px;
+  font-weight: 700;
+}
+
+.dr-legend {
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.dr-door {
+  position: relative;
+  height: 149px;
+  perspective: 800px;
+}
+
+.dr-inside {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1.5px solid var(--ink);
+  background: var(--fill);
+}
+
+.dr-inside line {
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.dr-flap {
+  position: absolute;
+  inset: 0;
+  padding: 10px;
+  border: 1.5px solid var(--ink);
+  background: var(--sheet);
+  transform-origin: left center;
+  backface-visibility: hidden;
+}
+
+.dr-flap strong {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+/* 门把手。 */
+.dr-flap::after {
+  position: absolute;
+  top: 52%;
+  right: 10px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  content: '';
+}
+
+/* 钟点的轴：三档的牌子在上面，竖线落到轴上，轴下面是指针走到的钟点。两边留出牌子宽度的一半。 */
+.dr-line {
+  position: relative;
+  margin: 0 26px 0 6px;
+}
+
+.dr-mark {
+  position: absolute;
+  top: 0;
+  height: 96px;
+  border-left: 1.5px solid var(--ink);
+}
+
+.dr-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  padding: 2px 5px;
+  background: var(--sheet);
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.dr-label b {
+  font-size: 15px;
+}
+
+.dr-mark.is-passed .dr-label {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.dr-mark.is-found .dr-label {
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+.dr-rail {
+  position: absolute;
+  top: 96px;
+  right: 0;
+  left: 0;
+  height: 12px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+}
+
+.dr-run {
+  height: 100%;
+  background: var(--ink);
+}
+
+.dr-hand {
+  position: absolute;
+  top: 86px;
+  height: 32px;
+  margin-left: -1.5px;
+  border-left: 3px solid var(--accent);
+}
+
+.dr-now {
+  position: absolute;
+  top: 120px;
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  translate: -50% 0;
+}
+
+@media (max-width: 600px) {
+  .dr {
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 8px 16px;
+    padding: 10px 12px 12px;
+  }
+
+  .dr-door {
+    height: 94px;
+    margin-top: 26px;
+  }
+
+  .dr-flap {
+    padding: 6px;
+  }
+
+  .dr-flap strong {
+    font-size: 18px;
+  }
+
+  .dr-line {
+    height: 142px;
+    margin: 0 20px 0 0;
+  }
+
+  .dr-label {
+    padding: 2px 3px;
+    font-size: 13px;
+  }
+
+  /* 整洁和普通离得近，牌子往两边错开，不叠在一起。 */
+  .dr-mark[data-mess='tidy'] .dr-label {
+    translate: -76% 0;
+  }
+
+  .dr-mark[data-mess='normal'] .dr-label {
+    translate: -30% 0;
+  }
 }
 
 /*
@@ -1050,9 +1458,9 @@ body {
 }
 
 /*
- * 结算页：页头、结论、成绩表、事后看和按钮、轨迹图。宽屏上轨迹图在左、成绩表那一栏在右；820 像素以下一列，照 DOM 的顺序
- * （结论、成绩表、事后看和按钮、轨迹图）排。强调色在这一页只给对手的线（新手或全知，样式一样），按钮和切换不用强调色；
- * 数字用等宽字体。不加动效。
+ * 结算页（SettlementScreen.tsx）：上半是桌面（.st-top，颜色跟着回放里的钟点变）上的两叠纸，左边回放和轨迹图，右边结论、
+ * 考勤卡和按钮；下半两栏细的。820 像素以下一列，照 DOM 的顺序。强调色只给对手（线、点、填色）和"再来一班"那个按钮；数字用
+ * 等宽字体。动画都在 animate.ts 里放，这里不写。
  */
 
 .settlement {
@@ -1082,114 +1490,630 @@ body {
 }
 
 .st-back {
-  margin-left: auto;
   align-self: center;
 }
 
-.st-verdict {
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
+/* 手机上标题那一行挤得下"回到班次"和声音的开关，不另起一行。 */
+@media (max-width: 420px) {
+  .st-header {
+    gap: 4px 8px;
+  }
+
+  .st-header button {
+    min-height: 34px;
+    padding: 4px 9px;
+    font-size: 13px;
+  }
+}
+
+/* 320 像素宽时两页的标题那一行都再收紧一点，还是一行。 */
+@media (max-width: 360px) {
+  .shift-header,
+  .st-header {
+    gap: 4px 6px;
+  }
+
+  .shift-header h1,
+  .st-header h1 {
+    font-size: 18px;
+  }
+
+  .shift-tier,
+  .st-tier,
+  .st-title {
+    font-size: 13px;
+  }
+
+  .shift-header button,
+  .st-header button {
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+}
+
+.st-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 16px;
+  align-items: start;
+  padding: 16px;
   border-radius: 10px;
+  background: var(--desk);
 }
 
-.st-verdict h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 22px;
+/* 几块放在哪儿不跟着 DOM 的先后走（SettlementScreen.tsx 开头第 3 条）；窄屏一列时照 DOM 的顺序。 */
+.st-stage {
+  grid-area: 1 / 1;
 }
 
-/* 结论的 h2 由程序取得焦点（读屏软件从这里读起），不画焦点框；用键盘走到它时才画。 */
-.st-verdict h2:focus {
+.gn {
+  grid-area: 2 / 1;
+}
+
+.st-side {
+  display: grid;
+  gap: 12px;
+  grid-area: 1 / 2 / span 2;
+}
+
+.st-stage,
+.st-result,
+.st-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+/* 由程序取得焦点的标题（读屏软件从这里读起），不画焦点框；用键盘走到它时才画。 */
+.st-stage h2:focus,
+.st-result h2:focus {
   outline: none;
 }
 
-.st-verdict h2:focus-visible {
+.st-stage h2:focus-visible,
+.st-result h2:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
 }
 
-.st-verdict .icon {
-  width: 22px;
-  height: 22px;
-}
-
-.st-headline {
-  margin: 6px 0 0;
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 遗憾值那一句紧跟在三边的等效下班时间下面，字一样大。 */
-.st-regret {
-  margin: 2px 0 0;
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-/*
- * 判负的原因（几点在哪间房帮人开了门）紧跟在结论下面，违规那一句（几点在哪间房、省了几分钟）紧跟在遗憾值下面，
- * 字都和遗憾值一样大，用墨色：这是这一班最要紧的一句，不淡显。
- */
-.st-failure,
-.st-violation {
-  margin: 6px 0 0;
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.st-formula,
-.st-about {
-  margin: 4px 0 0;
-  color: var(--quiet);
-  font-size: 14px;
-}
-
-.st-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
-  grid-template-areas: 'route side';
-  gap: 20px;
-  align-items: start;
-}
-
-.st-route {
-  grid-area: route;
-  min-width: 0;
-}
-
-.st-route h2 {
-  margin: 0 0 8px;
+/* 结论：几点下班，盖的章。章是墨色方框，和图上盖的那个一样；后面跟一句（车门正要关、早一班、差几分钟）。 */
+.st-result h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
   font-size: 17px;
 }
 
-.st-side {
-  grid-area: side;
-  display: grid;
-  gap: 12px;
-  padding: 14px 16px;
-  background: var(--sheet);
+.st-finish {
+  font-family: var(--mono);
+  font-size: 44px;
+  line-height: 1;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-stamp {
+  padding: 3px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+}
+
+.st-stamp-note {
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.st-result p {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+/* 考勤卡（CardBlock.tsx）：五行，下班的钟点最大，像打上去的。这一班那一行底色深一点，下一班那一行用虚线框出来。 */
+.st-card h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.st-card-rule,
+.st-card-practice {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+/*
+ * 客人的留言卡（NoteBlock.tsx）：一张小纸片，正文用系统里的楷体，下面淡一点的一句写明是为哪件事收到的。
+ */
+.gn h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.gn-card {
+  max-width: 30em;
+  margin: 0;
+  padding: 12px 18px 10px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  background: var(--sheet);
+  box-shadow: 0 2px 5px rgba(43, 42, 40, 0.14);
+  rotate: -0.6deg;
+}
+
+.gn-text {
+  margin: 0;
+  font-family: STKaiti, KaiTi, 'Kaiti SC', BiauKai, serif;
+  font-size: 19px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.gn-from {
+  margin-top: 4px;
+  color: var(--quiet);
+  font-size: 13px;
+  text-align: right;
+}
+
+.gn-why {
+  margin: 8px 0 0;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.st-card table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+
+.st-card th,
+.st-card td {
+  padding: 0 4px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.st-card thead th {
+  padding-bottom: 2px;
+  color: var(--quiet);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.st-card tbody th,
+.st-card tbody td {
+  height: 38px;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+}
+
+.st-card tbody th {
+  width: 2.6em;
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+.st-card-hit {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-card .is-now th,
+.st-card .is-now td {
+  background: var(--fill);
+}
+
+/* 填色上 --quiet 不到 4.5:1。 */
+.st-card .is-now th {
+  color: var(--ink);
+}
+
+.st-card .is-next th,
+.st-card .is-next td {
+  border-top: 1.5px dashed var(--ink);
+  border-bottom: 1.5px dashed var(--ink);
+}
+
+.st-card-tally {
+  margin: 0;
+  padding-top: 9px;
+  border-top: 1.5px solid var(--ink);
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+/* 下半两栏：左边和上一局比、事后看，右边成绩表、你的记录。每块上面一条细线分开，第一块不画。 */
+.st-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px 32px;
+  align-items: start;
+  margin-top: 20px;
+}
+
+.st-column {
+  display: grid;
+  gap: 14px;
+}
+
+.st-column > section {
+  display: grid;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.st-column > section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.st-column h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.st-column p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.st-rivals summary {
+  cursor: pointer;
+}
+
+.st-rivals summary:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.st-rivals p {
+  margin-top: 6px;
+  color: var(--quiet);
 }
 
 @media (max-width: 820px) {
-  .st-body {
+  .st-top,
+  .st-details {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: none;
   }
 
-  .st-route,
-  .st-side {
+  .st-stage,
+  .st-side,
+  .gn {
     grid-area: auto;
   }
 }
 
 /*
- * 成绩表的列宽由 colgroup 定（SettlementScreen.tsx）：行头一列固定 7em，你、新手、全知三列平分剩下的宽度（.st-col-side
+ * 回放（RaceStage.tsx、RaceMap.tsx）：大钟点、两条跑道、平面图、一句话、控件。你是墨色实线实心点，对手是强调色虚线空心点。
+ */
+.race-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.race-top h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.race-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 20px;
+  align-items: center;
+}
+
+.race-clock {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 46px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.race-lanes {
+  display: grid;
+  gap: 5px;
+}
+
+.race-lane {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) 3.6em;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.race-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.race-pip {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.race-lane.is-rival .race-pip {
+  border-color: var(--accent);
+  background: var(--sheet);
+}
+
+.race-cells {
+  display: flex;
+  gap: 3px;
+}
+
+.race-cells i {
+  flex: 1;
+  height: 14px;
+  overflow: hidden;
+  border: 1px solid var(--faint);
+  background: var(--paper);
+}
+
+.race-cells b {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+
+.race-lane.is-rival .race-cells b {
+  background: var(--accent);
+}
+
+.race-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.race-gap {
+  grid-column: 1 / -1;
+  min-height: 1.5em;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.race-field {
+  position: relative;
+  margin-top: 4px;
+}
+
+.race-map {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.race-fill.is-you {
+  fill: var(--ink);
+  fill-opacity: 0.17;
+}
+
+.race-fill.is-rival {
+  fill: var(--accent);
+  fill-opacity: 0.24;
+}
+
+.race-box {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.3;
+}
+
+.race-id {
+  fill: var(--ink);
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.race-vip {
+  fill: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.race-fine {
+  font-size: 14px;
+  font-weight: 700;
+  text-anchor: end;
+}
+
+.race-fine.is-you {
+  fill: var(--ink);
+}
+
+.race-fine.is-rival {
+  fill: var(--accent);
+}
+
+.race-trail {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.42;
+}
+
+.race-trail.is-you {
+  stroke: var(--ink);
+}
+
+.race-trail.is-rival {
+  stroke: var(--accent);
+  stroke-dasharray: 7 5;
+}
+
+.race-cross {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.race-cross.is-you {
+  stroke: var(--ink);
+}
+
+.race-cross.is-rival {
+  stroke: var(--accent);
+}
+
+.race-dot.is-you {
+  fill: var(--ink);
+  stroke: var(--sheet);
+  stroke-width: 3;
+}
+
+.race-dot.is-rival {
+  fill: var(--sheet);
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+
+/* 盖在图上的章：正中，放大的时候也不撑开版面，不接鼠标。 */
+.race-stamp-place {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.race-stamp {
+  margin: 0;
+  padding: 14px 30px 15px;
+  border: 2.5px solid var(--ink);
+  border-radius: 4px;
+  background: var(--sheet);
+  text-align: center;
+}
+
+.race-stamp b {
+  display: block;
+  font-family: var(--mono);
+  font-size: clamp(56px, 12vw, 92px);
+  line-height: 1;
+  letter-spacing: -2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.race-stamp span {
+  display: block;
+  margin-top: 8px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* 说的话留够两行，换一句时下面的控件不跳；整天的图例占一样高，拖起进度条来条子也不跳（RaceStage.tsx 开头第 1 条）。 */
+.race-say,
+.st-stage .rm-legend {
+  min-height: 46px;
+  margin: 8px 0 0;
+}
+
+.race-say {
+  font-size: 15px;
+}
+
+.st-stage .rm-legend {
+  align-content: flex-start;
+}
+
+@media (max-width: 600px) {
+  .race-say,
+  .st-stage .rm-legend {
+    min-height: 72px;
+  }
+}
+
+.race-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+}
+
+.race-scrub {
+  flex: 1;
+  min-width: 140px;
+  accent-color: var(--ink);
+}
+
+.race-scrub:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .st-top {
+    padding: 8px;
+  }
+
+  .st-stage,
+  .st-result,
+  .st-card {
+    padding: 12px 10px;
+  }
+
+  .race-head {
+    gap: 4px 12px;
+  }
+
+  .race-clock {
+    font-size: 36px;
+  }
+
+  .race-lane {
+    grid-template-columns: 4.4em minmax(0, 1fr) 3.4em;
+    font-size: 13px;
+  }
+
+  .race-cells {
+    gap: 2px;
+  }
+
+  /* 手机上图缩得只剩一半，房号放大，贵宾那一行放不下，不写。 */
+  .race-id {
+    font-size: 26px;
+  }
+
+  .race-vip {
+    display: none;
+  }
+
+  .race-fine {
+    font-size: 22px;
+  }
+}
+
+/*
+ * 成绩表的列宽由 colgroup 定（SettlementScreen.tsx）：行头一列固定 6.5em，你、老手、新手、全知四列平分剩下的宽度（.st-col-side
  * 不设宽度）。不用表格默认的 auto 布局：那样罚得多的一边会把别的挤窄（两列时 320 宽的新手那列只剩 42 像素，罚时的格子
  * 一两个字一行）。
  */
@@ -1202,7 +2126,7 @@ body {
 }
 
 .st-col-head {
-  width: 7em;
+  width: 6.5em;
 }
 
 .st-table caption {
@@ -1231,10 +2155,11 @@ body {
 
 /*
  * 罚时的格子分两行：先写罚多少分钟，房号另起一行（淡色），房号多了在"、"后面换行；钟点和步行的分钟数不拆行。
- * break-word 只防极窄时撑破格子。
+ * keep-all 让"罚 20 分钟"只在空格处换行；break-word 只防极窄时撑破格子。
  */
 .st-table td {
   overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .st-pen-rooms {
@@ -1255,7 +2180,7 @@ body {
 }
 
 /*
- * 手机上（600 像素宽以内）表的字小一号，行头那一列的 7em 跟着缩，三列仍然等宽。320 像素宽时每列约 54 像素：钟点、
+ * 手机上（600 像素宽以内）表的字小一号，行头那一列的 6.5em 跟着缩，四列仍然等宽。320 像素宽时每列约 51 像素：钟点、
  * "18 分钟"和"等效下班时间"这几个字不拆行也放得下，罚时的格子在自己那一列里换行。
  */
 @media (max-width: 600px) {
@@ -1265,14 +2190,13 @@ body {
 }
 
 /*
- * 强制下班那一句（"17:00 起强制下班"）只在空格处换行：三列时一格只有五六十像素宽，按字拆会拆成"17:00 起强 / 制下班"。
- * keep-all 只管中日韩文字之间不拆，放不下时 td 的 overflow-wrap 照样拆，不会撑破格子。
+ * 强制下班那一句（"17:00 起强制下班"）也只在空格处换行（上面的 keep-all）：一格只有五六十像素宽，按字拆会拆成"17:00 起强 /
+ * 制下班"。放不下时 td 的 overflow-wrap 照样拆，不会撑破格子。
  */
 .st-forced {
   display: block;
   color: var(--quiet);
   font-size: 13px;
-  word-break: keep-all;
 }
 
 .st-note {
@@ -1281,58 +2205,15 @@ body {
   font-size: 13px;
 }
 
-/* 判负的班次里你那一列的还完车和等效下班时间写"判负"（SettlementScreen.tsx 开头第 5 条）：不拆行。 */
+/* 判负的班次里你那一列的还完车和等效下班时间写"判负"（SettlementScreen.tsx 开头第 7 条）：不拆行。 */
 .st-failed-cell {
   white-space: nowrap;
 }
 
 /*
- * 事后看（HindsightBlock.tsx）：在表下说明的后面、四个按钮的前面，上面一条细线和成绩表分开。标题和成绩表的标题一样大。
- * 列出的几步不显示序号：排的是时刻，不是亏得多少，带序号容易读成"第一亏"；每一步两行，你做了什么用墨色，全知那时的
- * 打算用 --quiet（对 --sheet 不低于 4.5:1）。
+ * 事后看（HindsightBlock.tsx）列出的几步不显示序号：排的是时刻，不是亏得多少，带序号容易读成"第一亏"；每一步两行，你做了
+ * 什么用墨色，全知那时的打算用 --quiet（对 --sheet、--paper 的对比度见 tests/ui-style.test.ts）。
  */
-.st-hindsight {
-  display: grid;
-  gap: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 14px;
-}
-
-.st-hindsight h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.st-hindsight p {
-  margin: 0;
-}
-
-/*
- * 你的记录（SettlementScreen.tsx 的 RecordBlock，关口以后的第 3 批）：在事后看的后面、按钮的前面，和事后看一个样子，上面一条
- * 细线，标题一样大。最后一句（成绩只存在这个浏览器里，或者没能存下）小一号，用 --quiet。几句都不让最后一个字单独占一行
- * （text-wrap: pretty，不然窄的那一栏里会折成"再玩算练 / 习"）。
- */
-.st-record {
-  display: grid;
-  gap: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 14px;
-}
-
-.st-record h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.st-record p {
-  margin: 0;
-  text-wrap: pretty;
-}
-
 .st-record-note {
   color: var(--quiet);
   font-size: 13px;
@@ -1376,10 +2257,20 @@ body {
  * 复制链接在主界面的页头里靠右（margin-left: auto），在这里和复制挑战一起跟着前面三个按钮排：外面那一层 .copy-link 不生成
  * 盒子（display: contents），两个复制按钮和别的按钮一样各自换行。提示在主界面以按钮右边为准向左展开；这里窄屏上复制按钮
  * 会换到第二行最左边，向左展开就跑出屏幕，所以把提示锚到这一整行按钮下面，左右和这一行对齐（两个复制按钮共用这一行提示）。
- * 焦点框用墨色：这一页的强调色只给对手的线。
+ * 焦点框用墨色。第一个按钮"再来一班"占一整行、填强调色：这一页最想让人点的就是它。
  */
 .st-actions {
   position: relative;
+}
+
+.st-actions .st-new {
+  flex: 1 0 100%;
+  min-height: 44px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .st-actions .copy-link {
@@ -1394,18 +2285,22 @@ body {
   text-align: left;
 }
 
+.st-header .sound-switch:focus-visible,
 .st-actions .copy-link-button:focus-visible {
   outline-color: var(--ink);
 }
 
-/* 轨迹图上面两排切换：和谁比（前面写组名），看哪几条线。 */
+/* 两排切换：和谁比（前面写组名），看哪几条线（在轨迹图和进度条下面，图的位置和回放时一样，放完了不跳）。 */
 .st-rival,
 .st-shown {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+}
+
+.st-shown {
+  margin-top: 8px;
 }
 
 .st-switch-label {
@@ -1429,9 +2324,8 @@ body {
 }
 
 /*
- * 轨迹图：底图和平面图相同（fp- 开头的类名），房间只画方块和房号。你是墨色实线，对手是强调色虚线：新手和全知的样式
- * 一样（两条对手的线不同时画），每条 .is-novice 的规则里都有对应的 .is-oracle。结、叉、圆点的形状两边相同，颜色按边。
- * 等待的圆点半透明，两边同心，小的画在上面。
+ * 轨迹图：底图和平面图相同（fp- 开头的类名），房间只画方块和房号。你（is-you）是墨色实线，对手（is-rival，不管是谁）是
+ * 强调色虚线。结、叉、圆点的形状两边相同，颜色按边。等待的圆点半透明，两边同心，小的画在上面。
  */
 
 .route-map {
@@ -1476,8 +2370,7 @@ body {
   stroke: var(--ink);
 }
 
-.rm-line.is-novice,
-.rm-line.is-oracle {
+.rm-line.is-rival {
   stroke: var(--accent);
   stroke-dasharray: 7 5;
 }
@@ -1491,8 +2384,7 @@ body {
   stroke: var(--ink);
 }
 
-.rm-knot.is-novice circle,
-.rm-knot.is-oracle circle {
+.rm-knot.is-rival circle {
   fill: var(--accent-soft);
   stroke: var(--accent);
 }
@@ -1515,8 +2407,7 @@ body {
   fill: var(--paper);
 }
 
-.rm-knot.is-novice .rm-knot-order,
-.rm-knot.is-oracle .rm-knot-order {
+.rm-knot.is-rival .rm-knot-order {
   fill: var(--accent);
 }
 
@@ -1530,8 +2421,7 @@ body {
   stroke: var(--ink);
 }
 
-.rm-cross.is-novice path,
-.rm-cross.is-oracle path {
+.rm-cross.is-rival path {
   stroke: var(--accent);
 }
 
@@ -1545,8 +2435,7 @@ body {
   stroke: var(--ink);
 }
 
-.rm-wait.is-novice,
-.rm-wait.is-oracle {
+.rm-wait.is-rival {
   fill: var(--accent);
   stroke: var(--accent);
 }
@@ -1582,8 +2471,7 @@ body {
   stroke: var(--ink);
 }
 
-.rm-key-line.is-novice,
-.rm-key-line.is-oracle {
+.rm-key-line.is-rival {
   stroke: var(--accent);
   stroke-dasharray: 7 5;
 }
@@ -2002,12 +2890,12 @@ body {
   font-weight: 600;
 }
 
-/* 目标下班用强调色：旗上的字和杆。 */
-.ga-flag[data-kind='targetFinish'] {
+/* 今天要赶的车用强调色：旗上的字和杆。 */
+.ga-flag[data-kind='bus'] {
   color: var(--accent);
 }
 
-.ga-pole[data-kind='targetFinish'] {
+.ga-pole[data-kind='bus'] {
   width: 2px;
   margin-left: -1px;
   background: var(--accent);

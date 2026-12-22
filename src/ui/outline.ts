@@ -1,14 +1,14 @@
 /**
  * "怎么玩"（src/ui/Guide.tsx，首页和主界面共用）里从 params 算出来的东西："一班的时间"画什么，"三种房间"里打扫几分钟和
- * 客人类型那几行。只读 params，纯函数，只给编号和数，不给文字（format.ts 写成文字）；时刻都是开工后第几分钟，
- * 组件显示时用 clock.ts 换成钟点，用 timelineModel.ts 的 percentOf 换成位置。
+ * 客人类型那几行。只读 params 和今天要赶的那班车（line），纯函数，只给编号和数，不给文字（format.ts 写成文字）；时刻都是
+ * 开工后第几分钟，组件显示时用 clock.ts 换成钟点，用 timelineModel.ts 的 percentOf 换成位置。
  *
- * 1. 轴从开工（0）画到 hardStop，每个整点一个不带字的刻度（同主界面的时间轴，timelineModel.ts 的 hourTicks），每个半点
- *    一个更短的刻度，像一把尺子。
+ * 1. 轴从开工（0）画到 hardStop，要赶的车更晚时画到它；每个整点一个不带字的刻度（同主界面的时间轴，timelineModel.ts 的
+ *    hourTicks），每个半点一个更短的刻度，像一把尺子。
  * 2. 两段，画在轴下面：可以休息的一段（breakEarliest 到 breakLatest），请勿打扰摘牌的时段（dnd.liftFrom 到 dnd.liftTo）。
  *    breakLatest 处另画一条线：还没休息的话，从这里起只能休息。
  * 3. 小旗，画在轴上面：接班（0）、延迟退房的客人走（checkout.lateCheckout.at）、每个贵宾时限（vipDeadlines，按时刻）、
- *    目标下班（targetFinish）、只能收工（hardStop）。分行同主界面的时间轴（timelineModel.ts 的 placeFlags）：按时刻从早到晚
+ *    今天要赶的车（line）、只能收工（hardStop）。分行同主界面的时间轴（timelineModel.ts 的 placeFlags）：按时刻从早到晚
  *    一面一面放，放进编号最小的、和这一行最后一面相差至少 FLAG_SPAN 分钟的那一行，都放不下就另起一行。时刻相同的按上面的顺序。
  * 4. 竖的时间表（窄的时候显示，读屏软件读的也是它）：上面每一面旗的时刻，加上可以休息的头、摘牌时段的头和尾、breakLatest，
  *    按时刻从早到晚，同一时刻的合成一条。条里的事按 ENTRY_ORDER 排，同一种只写一次（两个贵宾时限在同一时刻只写一句）。
@@ -29,20 +29,17 @@
 
 import {
   cleanMinutes,
+  MESS_LEVELS,
   type DepartureClue,
   type MessDistribution,
-  type MessLevel,
   type Minute,
   type Params,
   type StayClue,
 } from '../engine';
 import { hourTicks } from './timelineModel';
 
-/** 三档脏乱，打扫的分钟数从最少到最多就在这几档里（rules.ts 的 cleanMinutes）。 */
-const MESS_LEVELS = ['tidy', 'normal', 'disaster'] as const satisfies readonly MessLevel[];
-
 /** 小旗上的事。 */
-export type FlagKind = 'start' | 'lateCheckout' | 'vip' | 'targetFinish' | 'hardStop';
+export type FlagKind = 'start' | 'lateCheckout' | 'vip' | 'bus' | 'hardStop';
 
 /** 竖的时间表里的事：小旗上的几种，加上两段的头尾和 breakLatest。 */
 export type EntryKind =
@@ -53,7 +50,7 @@ export type EntryKind =
   | 'vip'
   | 'liftTo'
   | 'breakLatest'
-  | 'targetFinish'
+  | 'bus'
   | 'hardStop';
 
 /** 同一时刻的几件事在竖的时间表里的顺序（文件开头第 4 条）。 */
@@ -65,7 +62,7 @@ export const ENTRY_ORDER: readonly EntryKind[] = [
   'vip',
   'liftTo',
   'breakLatest',
-  'targetFinish',
+  'bus',
   'hardStop',
 ];
 
@@ -105,7 +102,7 @@ export interface OutlineEntry {
 }
 
 export interface ShiftOutline {
-  /** 轴的右端：hardStop。 */
+  /** 轴的右端：hardStop，要赶的车更晚就是它。 */
   readonly end: Minute;
   /** 0 和 end 之间（不含两端）的整点。 */
   readonly hours: readonly Minute[];
@@ -122,13 +119,14 @@ export interface ShiftOutline {
   readonly entries: readonly OutlineEntry[];
 }
 
-export function shiftOutline(params: Params): ShiftOutline {
+export function shiftOutline(params: Params, line: Minute): ShiftOutline {
   const { shift, dnd } = params;
+  const end = Math.max(shift.hardStop, line);
   const moments: { readonly kind: FlagKind; readonly at: Minute }[] = [
     { kind: 'start', at: 0 },
     { kind: 'lateCheckout', at: params.checkout.lateCheckout.at },
     ...[...params.vipDeadlines].sort((a, b) => a - b).map((at) => ({ kind: 'vip' as const, at })),
-    { kind: 'targetFinish', at: shift.targetFinish },
+    { kind: 'bus', at: line },
     { kind: 'hardStop', at: shift.hardStop },
   ];
   // 稳定排序：时刻相同的保持上面的顺序。
@@ -159,10 +157,10 @@ export function shiftOutline(params: Params): ShiftOutline {
   );
 
   return {
-    end: shift.hardStop,
-    hours: hourTicks(shift.hardStop),
+    end,
+    hours: hourTicks(end),
     // 半点再过半小时就是整点：取 (0, end + 30) 里的整点，各减半小时，去掉不大于 0 的。
-    halves: hourTicks(shift.hardStop + HALF_HOUR)
+    halves: hourTicks(end + HALF_HOUR)
       .map((minute) => minute - HALF_HOUR)
       .filter((minute) => minute > 0),
     rest: { from: shift.breakEarliest, to: shift.breakLatest },

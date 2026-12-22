@@ -1,12 +1,14 @@
 /**
  * 性质测试用的一套参数 ODD_PARAMS，以及确认它和三档确实都不同的 numbersUsedByRules、numbersUsedByScore、
  * numbersUsedByNovice、numbersUsedByOracle、numbersUsedByGenerateEvents；手写规则和老手另用一套 RULEBOOK_PARAMS，以及
- * numbersUsedByRulebook、numbersUsedByVeteran（见它们的说明）。
+ * numbersUsedByRulebook、numbersUsedByVeteran；赶车这一块（把握、今天的车、定成败的门、余量）另用一套 BUS_PARAMS，以及
+ * numbersUsedByOdds、numbersUsedByBus、numbersUsedBySlack（见它们的说明）。
  *
  * ODD_PARAMS 的楼层和房号，以及 rules 用到的每项数值（见 numbersUsedByRules，含事件的分钟数和份数）、score 用到的每项数值
  * （见 numbersUsedByScore）、新手用到的每项数值（见 numbersUsedByNovice）、全知用到的每项数值
- * （见 numbersUsedByOracle）、掷事件（generateEvents）用到的概率和时段（见 numbersUsedByGenerateEvents）都和三档不同，
- * 用来检查 rules、legalActionsForView、score、新手、全知和 generateEvents 的数值都从传入的参数读。
+ * （见 numbersUsedByOracle）、掷事件（generateEvents）用到的概率和时段（见 numbersUsedByGenerateEvents）、赶车自己的几个数
+ * （params.bus，见 numbersUsedByBus）都和三档不同，用来检查 rules、legalActionsForView、score、新手、全知、generateEvents
+ * 和赶车的数值都从传入的参数读。
  * 其余各项里，下面这些沿用标准档：tier 仍是 'standard'；客人、线索、退房和请勿打扰的分布，星级就是标准档的
  * 同一个对象；退房房和续住房的间数、服务间的门位也和标准档相同。开工前的时刻（-45）、目标下班时间（400）、
  * 请勿打扰房的间数（3）和贵宾时限（[250]）也换了，和三档都不同，但 rules 和 score 不读它们（score 读的贵宾时限
@@ -71,6 +73,18 @@ export const ODD_PARAMS: Params = {
   oracle: { beamWidth: 10 },
   // 老手抽的世界数，和偏离手写规则的门槛：三档都是 60 和 1。
   veteran: { scenarios: 12, deviateErrors: 1.5 },
+  // 赶车：三档都是 20 分钟一班，抽 600 个世界，松紧 0.5、0.4、0.3、0.2，0.03 以内算定了，差 0.4 算定成败的门（先拿 120 个世界
+  // 看一眼，还差 0.15 以上就算了），5 班赶上 3 班。
+  // 12 分钟一班照样停在整点上；开工的 08:30 不在班次上（510 = 42 × 12 + 6），忘了从整点数起就对不上。抽 40 个，画主界面的测试快一些。
+  bus: {
+    every: 12,
+    scenarios: 40,
+    share: { loose: 0.55, normal: 0.45, tight: 0.35, hard: 0.25 },
+    settled: 0.05,
+    decides: 0.3,
+    glance: { scenarios: 15, short: 0.1 },
+    card: { rounds: 7, need: 4 },
+  },
   // 事件。rules 读的分钟数和份数（numbersUsedByRules）都和三档不同，彼此也不同，也避开这套参数里别的耗时
   // （2、3、4、7、10、20）：读错了一项，会和应当读的那项对不上。generateEvents 读的概率和时段
   // （numbersUsedByGenerateEvents）也都和三档不同；时段都在这套参数的 17:00（480）以前。
@@ -300,5 +314,116 @@ export function numbersUsedByVeteran(params: Params): Record<string, number> {
     ...numbersUsedByRulebook(params),
     scenarios: params.veteran.scenarios,
     deviateErrors: params.veteran.deviateErrors,
+  };
+}
+
+/**
+ * 赶车这一块（src/policies/odds.ts、src/ui/bus.ts、src/ui/door.ts、src/ui/slack.ts）的测试用的一套参数：在 RULEBOOK_PARAMS 的
+ * 基础上，把每种线索的脏乱分布也换掉。采样照它抽没开过门的房间，余量照它算平均要打扫多久，而 ODD_PARAMS 和 RULEBOOK_PARAMS
+ * 沿用标准档的分布，读错了地方在它们下面看不出来。每种线索的三档加起来都是 1。
+ */
+export const BUS_PARAMS: Params = {
+  ...RULEBOOK_PARAMS,
+  stayClues: {
+    business: { ...RULEBOOK_PARAMS.stayClues.business, mess: { tidy: 0.4, normal: 0.45, disaster: 0.15 } },
+    tourist: { ...RULEBOOK_PARAMS.stayClues.tourist, mess: { tidy: 0.35, normal: 0.35, disaster: 0.3 } },
+    family: { ...RULEBOOK_PARAMS.stayClues.family, mess: { tidy: 0.2, normal: 0.45, disaster: 0.35 } },
+    longStay: { ...RULEBOOK_PARAMS.stayClues.longStay, mess: { tidy: 0.4, normal: 0.35, disaster: 0.25 } },
+  },
+  departureClues: {
+    oneNight: { ...RULEBOOK_PARAMS.departureClues.oneNight, mess: { tidy: 0.35, normal: 0.45, disaster: 0.2 } },
+    threeNightsPlus: { ...RULEBOOK_PARAMS.departureClues.threeNightsPlus, mess: { tidy: 0.25, normal: 0.45, disaster: 0.3 } },
+    partyOrFamily: { ...RULEBOOK_PARAMS.departureClues.partyOrFamily, mess: { tidy: 0.1, normal: 0.4, disaster: 0.5 } },
+  },
+};
+
+/** 每种线索的脏乱分布，键是"线索.档位"。采样和余量都读。 */
+function messShares(params: Params): Record<string, number> {
+  return Object.fromEntries(
+    [...Object.entries(params.stayClues), ...Object.entries(params.departureClues)].flatMap(([clue, { mess }]) =>
+      Object.entries(mess).map(([level, share]) => [`${clue}.${level}`, share]),
+    ),
+  );
+}
+
+/**
+ * 赶不赶得上车（src/policies/odds.ts）读的每一项数值，用来确认 BUS_PARAMS 和三档都不同：它自己的几个数（抽几个世界，几分钟
+ * 一班，四档松紧），加上它经由采样和推演读的。采样照公开的分布抽：手写规则也读的那几样、脏乱、事件的概率和时段；推演照规则、
+ * 计分和手写规则算（见 numbersUsedByVeteran 的说明）。
+ */
+export function numbersUsedByOdds(params: Params): Record<string, number> {
+  const { every, scenarios, share } = params.bus;
+  return {
+    ...numbersUsedByRules(params),
+    ...numbersUsedByScore(params),
+    ...numbersUsedByRulebook(params),
+    ...numbersUsedByGenerateEvents(params),
+    ...messShares(params),
+    every,
+    scenarios,
+    loosePace: share.loose,
+    normalPace: share.normal,
+    tightPace: share.tight,
+    hardPace: share.hard,
+  };
+}
+
+/**
+ * 赶车的界面自己读的每一项数值，用来确认 ODD_PARAMS（BUS_PARAMS 沿用它的）和三档都不同：主界面那一条和赶没赶上（src/ui/bus.ts）
+ * 读几分钟一班、多大的把握算有戏（share.hard）、多小的算定了；定成败的门（src/ui/door.ts）读差多少算定成败、先拿几个世界看一眼、
+ * 还差多少就不往下算、17:00 和两种房间三档各打扫多久；考勤卡（src/ui/card.ts）读几班里赶上几班。它们经由 odds.ts、slack.ts 读的，见 numbersUsedByOdds、
+ * numbersUsedBySlack。
+ */
+export function numbersUsedByBus(params: Params): Record<string, number> {
+  const { every, share, settled, decides, glance, card } = params.bus;
+  return {
+    every,
+    hardPace: share.hard,
+    settled,
+    decides,
+    glanceScenarios: glance.scenarios,
+    glanceShort: glance.short,
+    rounds: card.rounds,
+    need: card.need,
+    hardStop: params.shift.hardStop,
+    departureBaseMinutes: params.rooms.departure.baseMinutes,
+    stayoverBaseMinutes: params.rooms.stayover.baseMinutes,
+    tidy: params.messMultiplier.tidy,
+    normal: params.messMultiplier.normal,
+    disaster: params.messMultiplier.disaster,
+  };
+}
+
+/**
+ * 余量（src/ui/slack.ts）读的每一项数值，用来确认 BUS_PARAMS 和三档都不同：平均要打扫多久（基础时间、脏乱系数、每种线索的脏乱
+ * 分布），走路，休息，布草和补货，还车，延迟退房的时刻，摘牌的概率和时段，三项罚时和 17:00。服务间的门位三档都是 0，
+ * BUS_PARAMS 也是 0，不列。
+ */
+export function numbersUsedBySlack(params: Params): Record<string, number> {
+  const { shift, layout, rooms, messMultiplier, cart, checkout, dnd, penalties } = params;
+  return {
+    ...messShares(params),
+    departureBaseMinutes: rooms.departure.baseMinutes,
+    departureLinen: rooms.departure.linen,
+    stayoverBaseMinutes: rooms.stayover.baseMinutes,
+    stayoverLinen: rooms.stayover.linen,
+    tidy: messMultiplier.tidy,
+    normal: messMultiplier.normal,
+    disaster: messMultiplier.disaster,
+    servicePointFloor: layout.servicePoint.floor,
+    walkMinutesPerDoor: layout.walkMinutesPerDoor,
+    liftMinutes: layout.liftMinutes,
+    breakMinutes: shift.breakMinutes,
+    returnCartMinutes: shift.returnCartMinutes,
+    hardStop: shift.hardStop,
+    capacity: cart.capacity,
+    restockMinutes: cart.restockMinutes,
+    lateCheckoutAt: checkout.lateCheckout.at,
+    liftChance: dnd.liftChance,
+    liftFrom: dnd.liftFrom,
+    liftTo: dnd.liftTo,
+    vipLate: penalties.vipLate,
+    rushLate: penalties.rushLate,
+    unfinished: penalties.unfinished,
   };
 }

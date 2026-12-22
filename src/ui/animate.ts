@@ -14,6 +14,8 @@
  * 5. 返回的函数做同一件事（放到结束、撤掉监听），调几次都一样：撤掉监听以后（跳过了、都放完了）再调什么也不做。
  *    ShiftScreen 拿它当 effect 的清理，下一步确认了、换了一班、离开主界面时，上一步的动画不留到下一步。一段都没放时返回
  *    什么也不做的函数。动画被取消（finished 是拒绝的）也算放完了。
+ * 6. onNextInput 单独听一次：下一次点或者按键（按住不放的自动重复不算）调一次 callback，听的地方和跳到结束一样。定成败的
+ *    那扇门（ShiftScreen.tsx）用它跳过。
  */
 
 import type { Track } from './motion';
@@ -37,12 +39,15 @@ export interface MotionRoot {
 /** 跳到结束要听的两种事件。 */
 export type SkipEvent = 'pointerdown' | 'keydown';
 
+/** 听跳到结束的函数：只看按键是不是自动重复的（KeyboardEvent 的 repeat，PointerEvent 没有）。 */
+export type SkipListener = (event?: { readonly repeat?: boolean }) => void;
+
 /** 用到的那一小部分 window。 */
 export interface MotionHost {
   matchMedia(query: string): { readonly matches: boolean };
   readonly document: {
-    addEventListener(type: SkipEvent, listener: () => void, capture: boolean): void;
-    removeEventListener(type: SkipEvent, listener: () => void, capture: boolean): void;
+    addEventListener(type: SkipEvent, listener: SkipListener, capture: boolean): void;
+    removeEventListener(type: SkipEvent, listener: SkipListener, capture: boolean): void;
   };
 }
 
@@ -53,7 +58,7 @@ const SKIP_EVENTS: readonly SkipEvent[] = ['pointerdown', 'keydown'];
 
 /** 在 root 里放 tracks 这几段动画（见文件开头），返回放到结束、撤掉监听的函数。 */
 export function playMotion(root: MotionRoot, tracks: readonly Track[], host: MotionHost = window): () => void {
-  if (tracks.length === 0 || reduced(host)) return () => undefined;
+  if (tracks.length === 0 || prefersStill(host)) return () => undefined;
   const running = tracks.flatMap((track) => start(root, track));
   if (running.length === 0) return () => undefined;
   let listening = true;
@@ -72,8 +77,22 @@ export function playMotion(root: MotionRoot, tracks: readonly Track[], host: Mot
   return skip;
 }
 
-/** 系统设没设减少动态效果；问不出来当设了（文件开头第 2 条）。 */
-function reduced(host: MotionHost): boolean {
+/** 下一次点或者按键时调一次 callback（文件开头第 6 条），返回不再听的函数，调几次都一样。 */
+export function onNextInput(callback: () => void, host: Pick<MotionHost, 'document'> = window): () => void {
+  const stop = (): void => {
+    for (const type of SKIP_EVENTS) host.document.removeEventListener(type, listen, true);
+  };
+  const listen = (event?: { readonly repeat?: boolean }): void => {
+    if (event?.repeat === true) return;
+    stop();
+    callback();
+  };
+  for (const type of SKIP_EVENTS) host.document.addEventListener(type, listen, true);
+  return stop;
+}
+
+/** 系统设没设减少动态效果；问不出来当设了（文件开头第 2 条）。结算页的回放也问它，设了就直接给结论。 */
+export function prefersStill(host: Pick<MotionHost, 'matchMedia'> = window): boolean {
   try {
     return host.matchMedia(REDUCED_MOTION).matches;
   } catch {

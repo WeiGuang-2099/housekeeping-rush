@@ -32,8 +32,9 @@
  * 解构出种子（const { seed } = world）这类写法认不出，故意不调用 generate、照着生成过程重写一遍也认不出，都靠代码审查。
  * 新手另有一条：只从引擎的对外入口导入（模块名是 '../engine'）。手写规则（rulebook.ts，老手推演用的基础策略）同样
  * 只看 View，也只从引擎的对外入口导入。老手用的采样（sampling.ts）和推演（rollout.ts）也是，老手自己（veteran.ts）只从
- * 引擎的对外入口、这两个文件和手写规则导入。全知直接拿 World，同样不导入这两个函数、不读种子（它用不着），只从引擎的
- * 对外入口和新手（'./novice'，新手的走法是它的候选）导入。
+ * 引擎的对外入口、这两个文件和手写规则导入。赶车的把握（odds.ts，今天的车、赶上它有几成）用同样的采样和推演，班次进行中
+ * 界面也用它，所以和策略一样只看 View，只从引擎的对外入口和这两个文件导入。全知直接拿 World，同样不导入这两个函数、不读
+ * 种子（它用不着），只从引擎的对外入口和新手（'./novice'，新手的走法是它的候选）导入。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -210,7 +211,7 @@ describe('引擎源码：依赖方向', () => {
 });
 
 describe('策略源码：没有随机数和系统时间，不依赖界面，拿不到真实世界', () => {
-  it('读到了策略的源码，下面列出的六个文件都在；去掉注释以后代码还在：各自的导出还在，导入子句也找得到', () => {
+  it('读到了策略的源码，下面列出的七个文件都在；去掉注释以后代码还在：各自的导出还在，导入子句也找得到', () => {
     // 一个文件都没读到，或者去注释误删了代码时，下面逐个文件的检查会空过，所以先确认。没读到的文件 sourceOf 会抛错。
     for (const [path, source] of Object.entries(POLICY_SOURCES)) expect(source.length, path).toBeGreaterThan(0);
     // 文件名、导出的写法、导入子句有几条、子句里该有的一个名字。
@@ -221,6 +222,7 @@ describe('策略源码：没有随机数和系统时间，不依赖界面，拿�
       ['sampling.ts', /export function sampleWorld\b/, 1, 'createSeekableRng'],
       ['rollout.ts', /export class Rollout\b/, 1, 'cleanMinutes'],
       ['veteran.ts', /export const veteran\b/, 4, 'legalActionsForView'],
+      ['odds.ts', /export function finishes\b/, 3, 'MESS_LEVELS'],
     ];
     for (const [file, exported, clauseCount, name] of files) {
       const source = sourceOf(file, POLICY_SOURCES);
@@ -266,6 +268,10 @@ describe('策略源码：没有随机数和系统时间，不依赖界面，拿�
       './rulebook',
       './sampling',
     ]);
+  });
+
+  it('odds.ts 只从引擎的对外入口 src/engine/index.ts、推演和采样导入', () => {
+    expect(importedModules(sourceOf('odds.ts', POLICY_SOURCES))).toEqual(['../engine', './rollout', './sampling']);
   });
 });
 

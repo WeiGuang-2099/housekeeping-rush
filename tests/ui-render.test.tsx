@@ -1,8 +1,11 @@
 /**
- * 主界面四个部件和主界面的渲染测试：在 Node 里用 react-dom/server 渲染成 HTML 字符串，查要显示的东西都显示了、
+ * 主界面四个部件、赶车的那一条和主界面的渲染测试：在 Node 里用 react-dom/server 渲染成 HTML 字符串，查要显示的东西都显示了、
  * 文字取自语言包（src/content/zh/ui.ts）、数值取自参数。状态和已知信息怎么推的在 tests/ui-rooms.test.ts，
- * 时间轴和平面图的位置在 tests/ui-timeline.test.ts 和 tests/ui-floor-geometry.test.ts，这里只查画出来的结果。
+ * 时间轴和平面图的位置在 tests/ui-timeline.test.ts 和 tests/ui-floor-geometry.test.ts，余量在 tests/ui-slack.test.ts，把握和
+ * 定成败的门在 tests/ui-bus.test.ts 和 tests/ui-door.test.ts，这里只查画出来的结果和主界面怎么把它们接起来。
  * 班次结束以后动作栏的"看结算"也在这里；结算页和轨迹图的渲染在 tests/ui-settlement-render.test.tsx。
+ * 主界面每画一次都要照 View 抽样算把握，抽不出来的局面（客人出门的时刻不在线索的时段里……）会抛错，所以画主界面的受控世界，
+ * 隐藏信息都写在公开的时段以内。
  * 受控世界里没写到的房间都是整班不摘牌的请勿打扰房（tests/helpers/world.ts）。
  * 这里不套 LanguageProvider，用的是 context 的默认值（中文）；切换语言和测试语言包的渲染在 tests/ui-language.test.tsx。
  */
@@ -24,16 +27,21 @@ import {
   type World,
 } from '../src/engine';
 import { allRooms } from '../src/engine/layout';
+import { ActionBar, type DoorNews } from '../src/ui/ActionBar';
+import { busBar, type BusBar as Bar } from '../src/ui/bus';
+import { BusBar } from '../src/ui/BusBar';
 import { Cart } from '../src/ui/Cart';
 import { FloorPlan } from '../src/ui/FloorPlan';
 import { Guide } from '../src/ui/Guide';
 import { floorGeometry, placePoint } from '../src/ui/floorGeometry';
 import { clueLines, guideRoomText } from '../src/ui/format';
+import { previewAction } from '../src/ui/preview';
 import { roomInfos, taskGroup, taskSheetOrder } from '../src/ui/rooms';
 import { ShiftScreen } from '../src/ui/ShiftScreen';
 import { TaskSheet } from '../src/ui/TaskSheet';
-import { Timeline } from '../src/ui/Timeline';
+import { Timeline, type TimelineProps } from '../src/ui/Timeline';
 import { percentOf, timelineModel } from '../src/ui/timelineModel';
+import { quietWorld, readyAt } from './helpers/bus';
 import { act, last, play, waitUntil } from './helpers/drive';
 import { ODD_PARAMS } from './helpers/params';
 import { deepFreeze, TIERS } from './helpers/play';
@@ -46,16 +54,31 @@ function render(Component: Widget, world: World, state: State): string {
   return renderToStaticMarkup(<Component view={deepFreeze(observe(world, state))} params={world.params} />);
 }
 
+/** 今天要赶的车：16:00。规则里它由开工的 View 抽样定（bus.ts 的 todaysBus），画出来的样子只要一个合理的钟点。 */
+const LINE = 450;
+
+/** 用 world 这一刻的 View 渲染时间轴，gap 是余量那一段。 */
+function renderTimeline(world: World, state: State, gap: TimelineProps['gap'] = null): string {
+  return renderToStaticMarkup(
+    <Timeline view={deepFreeze(observe(world, state))} params={world.params} line={LINE} gap={gap} />,
+  );
+}
+
 /** 不做任何事的回调：服务端渲染不会调用它们。 */
 const ignore = (): void => undefined;
 
-/** 用 world 这一刻的 View 渲染主界面，selected 是正在预览的动作。 */
-function renderScreen(world: World, state: State, selected: Action | null = null): string {
+/**
+ * 用 world 这一刻的 View 渲染主界面，selected 是正在预览的动作。before 是上一步的状态；不给就和开工一样没有上一步：不写刚才
+ * 变了几分钟，也没有定成败的门那一句。
+ */
+function renderScreen(world: World, state: State, selected: Action | null = null, before: State | null = null): string {
   return renderToStaticMarkup(
     <ShiftScreen
       view={deepFreeze(observe(world, state))}
+      before={before === null ? null : deepFreeze(observe(world, before))}
       params={world.params}
       selected={selected}
+      line={LINE}
       onSelect={ignore}
       onCancel={ignore}
       onConfirm={ignore}
@@ -292,36 +315,57 @@ function notesIn(html: string): Record<string, string> {
   );
 }
 
+/** 一个元素的行内样式里的位置和大小：left、width 是百分数，top、height 是像素，没写的是 0。 */
+function boxOf(style: string | undefined): { left: number; width: number; top: number; height: number } {
+  const of = (name: string): number => Number(new RegExp(`(?:^|;)${name}:(-?[\\d.e-]+)`).exec(style ?? '')?.[1] ?? 0);
+  return { left: of('left'), width: of('width'), top: of('top'), height: of('height') };
+}
+
+/** 时间轴上类名正好是 name 的每个元素的位置和大小，按出现的顺序。 */
+function boxesIn(html: string, name: string) {
+  return [...html.matchAll(new RegExp(`<div class="${name}"(?: [a-z-]+="[^"]*")*? style="([^"]*)"`, 'g'))].map((match) => boxOf(match[1]));
+}
+
+/** 两个世界开工时，时间轴上的旗差几行。 */
+function rowsMore(more: World, less: World): number {
+  const rows = (world: World): number => timelineModel(observe(world, initial(world)), world.params, LINE).lanes;
+  return rows(more) - rows(less);
+}
+
+/** 时间轴上带字的刻度的钟点，按出现的顺序。 */
+function tickClocksIn(html: string): string[] {
+  return [...html.matchAll(/<span class="tl-tick-label mono"[^>]*>([^<]*)<\/span>/g)].map((match) => match[1] ?? '');
+}
+
 describe('时间轴', () => {
-  it('开工时：现在 08:30，刻度的钟点，贵宾时限的小旗；10:30、14:30、16:00、17:00 下面各一句说明', () => {
+  it('开工时：刻度的钟点，贵宾时限的小旗；10:30、14:30、17:00 下面各一句说明；现在几点写在上面那一条里，这里不写', () => {
     const world = controlledWorld({ 1202: departure({ vipDeadline: 270 }), 1304: departure({ vipDeadline: 330 }) });
-    const html = render(Timeline, world, initial(world));
-    expect(html).toContain(zhUi.timeline.now(toClock(0)));
-    for (const clock of ['08:30', '10:30', '14:30', '16:00', '17:00']) expect(html).toContain(`>${clock}<`);
+    const html = renderTimeline(world, initial(world));
+    expect(tickClocksIn(html)).toEqual(['08:30', '10:30', '14:30', '17:00']);
     expect(roomsIn(html)).toEqual([1202, 1304]);
     expect(html).toContain(zhUi.timeline.vipTitle(1202, toClock(270), false));
     expect(notesIn(html)).toEqual({
       breakEarliest: zhUi.timeline.breakWindow,
       breakLatest: zhUi.timeline.breakLatest,
-      targetFinish: zhUi.timeline.targetFinish,
       hardStop: zhUi.timeline.hardStop,
     });
     expect(html).not.toContain(`>${zhUi.timeline.breakTaken}<`);
+    expect(html).not.toContain(zhUi.timeline.now);
   });
 
-  it('说明的字：14:30 写没休息就只能休息，16:00 写目标下班，17:00 写强制下班，四句两两不同', () => {
+  it('说明的字：14:30 写没休息就只能休息，17:00 写强制下班，三句两两不同', () => {
     expect(zhUi.timeline.breakLatest).toBe('没休息就只能休息');
-    expect(zhUi.timeline.targetFinish).toBe('目标下班');
     expect(zhUi.timeline.hardStop).toBe('强制下班');
-    const notes = [zhUi.timeline.breakWindow, zhUi.timeline.breakLatest, zhUi.timeline.targetFinish, zhUi.timeline.hardStop];
+    const notes = [zhUi.timeline.breakWindow, zhUi.timeline.breakLatest, zhUi.timeline.hardStop];
     expect(new Set(notes).size).toBe(notes.length);
   });
 
-  it('16:00、17:00 的说明在它们的刻度下面：和刻度的钟点同一个横向位置', () => {
+  it('三句说明在各自的刻度下面：和刻度的钟点同一个横向位置', () => {
     const world = controlledWorld({});
-    const html = render(Timeline, world, initial(world));
+    const html = renderTimeline(world, initial(world));
     for (const [role, clock] of [
-      ['targetFinish', '16:00'],
+      ['breakEarliest', '10:30'],
+      ['breakLatest', '14:30'],
       ['hardStop', '17:00'],
     ] as const) {
       const label = new RegExp(`<span class="tl-tick-label mono" style="left:([\\d.]+%)[^"]*">${clock}</span>`).exec(html);
@@ -331,59 +375,220 @@ describe('时间轴', () => {
     }
   });
 
-  it('休息得很晚（中点离 16:00 不到 NOTE_SPAN 分钟）：不写 16:00 的说明，免得和"休息"叠在一起；17:00 照写', () => {
-    // 1307 灾难级退房房在 13 楼门位 4，走 8 分钟、做 48 分钟：351 出发，407 做完，已过 14:30，只能休息；
-    // 走回服务间 8 分钟，415 到 445 休息，中点 430，离 16:00（450）20 分钟。
-    const world = controlledWorld({ 1307: departure({ mess: 'disaster' }) });
-    const done = play(world, waitUntil(world, play(world, initial(world), act.call()), 351), act.service(1307));
-    expect(done.minute).toBe(407);
-    const rested = play(world, done, act.break());
-    expect(last(rested)).toMatchObject({ start: 407, walk: 8, end: 445 });
-    const notes = notesIn(render(Timeline, world, rested));
-    expect(notes).toEqual({ hardStop: zhUi.timeline.hardStop, breakTaken: zhUi.timeline.breakTaken });
-  });
-
   it('ODD_PARAMS：刻度的钟点从参数换算', () => {
     const world = controlledWorld({}, { params: ODD_PARAMS });
-    const html = render(Timeline, world, initial(world));
     const { shift } = ODD_PARAMS;
-    for (const minute of [shift.breakEarliest, shift.breakLatest, shift.targetFinish, shift.hardStop]) {
-      expect(html).toContain(`>${toClock(minute)}<`);
-    }
+    const html = renderTimeline(world, initial(world));
+    expect(tickClocksIn(html)).toEqual([0, shift.breakEarliest, shift.breakLatest, shift.hardStop].map(toClock));
     expect(html).not.toContain('>17:00<');
   });
 
-  it('"休息"写在实际休息那一段的中点（16:00 那句让不让开按这个位置算）：休息得很晚的那一次是 430 处', () => {
+  it('"休息"写在实际休息那一段的中点：休息得很晚的那一次是 430 处', () => {
+    // 1307 灾难级退房房在 13 楼门位 4，走 8 分钟、做 48 分钟：351 出发，407 做完，已过 14:30，只能休息；
+    // 走回服务间 8 分钟，415 到 445 休息，中点 430。
     const world = controlledWorld({ 1307: departure({ mess: 'disaster' }) });
     const done = play(world, waitUntil(world, play(world, initial(world), act.call()), 351), act.service(1307));
     const rested = play(world, done, act.break());
-    const html = render(Timeline, world, rested);
-    const model = timelineModel(observe(world, rested), world.params);
+    expect(last(rested)).toMatchObject({ start: 407, walk: 8, end: 445 });
+    const html = renderTimeline(world, rested);
+    const model = timelineModel(observe(world, rested), world.params, LINE);
     expect(model.breakTaken).toEqual({ from: 415, to: 445 });
     const note = /<span class="tl-note" data-role="breakTaken" style="left:([\d.]+)%/.exec(html);
     expect(Number(note?.[1])).toBeCloseTo(percentOf(430, model.end), 9);
   });
 
-  it('休息过了：不再写可以休息和只能休息，改写休息；指针上方是现在的时刻；敲门被拒的房间在回来时间处有小点', () => {
+  it('休息过了：不再写可以休息和只能休息，改写休息，17:00 的说明照写；敲门被拒的房间在回来时间处有小点', () => {
     const world = controlledWorld({ 1203: stayover({ availableFrom: 200 }) });
     const refused = play(world, initial(world), act.service(1203));
     const rested = play(world, waitUntil(world, refused, world.params.shift.breakEarliest), act.break());
-    const html = render(Timeline, world, rested);
-    expect(rested.minute).toBeGreaterThan(0);
-    expect(html).toContain(zhUi.timeline.now(toClock(rested.minute)));
-    expect(html).not.toContain(zhUi.timeline.now(toClock(0)));
+    const html = renderTimeline(world, rested);
     expect(html).not.toContain(zhUi.timeline.breakWindow);
     expect(html).not.toContain(zhUi.timeline.breakLatest);
-    expect(html).toContain(`>${zhUi.timeline.breakTaken}<`);
-    // 10:30 休息的中点离 16:00 很远，16:00、17:00 的说明照写。
-    expect(notesIn(html)).toEqual({
-      targetFinish: zhUi.timeline.targetFinish,
-      hardStop: zhUi.timeline.hardStop,
-      breakTaken: zhUi.timeline.breakTaken,
-    });
+    expect(notesIn(html)).toEqual({ hardStop: zhUi.timeline.hardStop, breakTaken: zhUi.timeline.breakTaken });
     const comeBack = observe(world, rested).rooms.find((room) => room.id === 1203)?.knownAvailableFrom ?? null;
     if (comeBack === null) throw new Error('1203 没有回来时间');
     expect(html).toContain(zhUi.timeline.comeBackTitle.refused(1203, toClock(comeBack)));
+  });
+
+  it('今天要赶的车：一根粗线和一面写着钟点、画着小车的旗，在它的钟点处；不是房间的旗，没有房号；过了那一刻才划掉，改说开走了', () => {
+    const world = controlledWorld({});
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const left = `left:${(450 / 510) * 100}%`;
+    for (const [minute, gone] of [
+      [150, false],
+      [450, false],
+      [451, true],
+    ] as const) {
+      const html = renderTimeline(world, waitUntil(world, rested, minute));
+      const state = gone ? ' is-gone' : '';
+      expect(html, String(minute)).toContain(`<div class="tl-pole is-bus${state}" style="${left};`);
+      const flag = /<span class="(tl-flag is-bus[^"]*)" data-lane="0" title="([^"]*)" style="([^"]*)"><svg class="icon icon-bus"[\s\S]*?<\/svg><span class="mono">([^<]*)<\/span><\/span>/.exec(html);
+      expect(flag?.slice(1), String(minute)).toEqual([
+        `tl-flag is-bus${state}`,
+        zhUi.timeline.busTitle('16:00', gone),
+        expect.stringMatching(new RegExp(`^${left.replace('.', '\\.')};`)),
+        '16:00',
+      ]);
+      expect(roomsIn(html), String(minute)).toEqual([]);
+    }
+  });
+
+  it('指针和圆点在现在那一刻：开工在最左边，12:45 在正中间', () => {
+    const world = controlledWorld({});
+    for (const [minute, left] of [
+      [0, 0],
+      [255, 50],
+    ] as const) {
+      const html = renderTimeline(world, waitUntil(world, initial(world), minute));
+      for (const part of ['tl-now', 'tl-now-dot']) expect(boxesIn(html, part).map((box) => box.left), `${part} ${minute}`).toEqual([left]);
+    }
+  });
+
+  it('旗分行：每高一行，旗和旗杆的顶都往上挪同样多，都在轨道里；旗杆从自己那面旗的下面一直接到轴上', () => {
+    // 贵宾 15:40、15:50，车 16:00，两两相差不到一面旗的宽，排成三行。
+    const world = controlledWorld({ 1202: departure({ vipDeadline: 430 }), 1304: departure({ vipDeadline: 440 }) });
+    const html = renderTimeline(world, initial(world));
+    const flags = [...html.matchAll(/<div class="tl-pole[^"]*" style="([^"]*)"><\/div><span class="tl-flag[^"]*"[^>]* data-lane="(\d+)"[^>]* style="([^"]*)">/g)].map(
+      (match) => ({ lane: Number(match[2]), pole: boxOf(match[1]), flag: boxOf(match[3]) }),
+    );
+    const byLane = [...flags].sort((a, b) => a.lane - b.lane);
+    expect(byLane.map((one) => one.lane)).toEqual([0, 1, 2]);
+    const [low, middle, high] = byLane.map((one) => one.flag.top);
+    if (low === undefined || middle === undefined || high === undefined) throw new Error('不是三行');
+    expect(high).toBeGreaterThanOrEqual(0);
+    expect(middle - high).toBeGreaterThan(0);
+    expect(low - middle).toBe(middle - high);
+    const [axis] = boxesIn(html, 'tl-axis');
+    if (axis === undefined) throw new Error('没有轴');
+    for (const { lane, pole, flag } of flags) {
+      expect(pole.left, `第 ${lane} 行`).toBe(flag.left);
+      const under = pole.top - flag.top;
+      expect(under, `第 ${lane} 行`).toBe((byLane[0]?.pole.top ?? 0) - low);
+      expect(under, `第 ${lane} 行`).toBeGreaterThan(0);
+      expect(under, `第 ${lane} 行`).toBeLessThanOrEqual(low - middle);
+    }
+    // 断在半路上就看不出旗指的是轴上哪一刻。
+    for (const { lane, pole } of flags) expect(pole.top + pole.height, `第 ${lane} 行`).toBeGreaterThanOrEqual(axis.top);
+    // 少两行旗，轨道就矮两行。
+    const track = (drawn: string): number => boxesIn(drawn, 'tl-track')[0]?.height ?? 0;
+    const alone = controlledWorld({});
+    expect(track(html) - track(renderTimeline(alone, initial(alone)))).toBe(rowsMore(world, alone) * (low - middle));
+  });
+
+  it('车离轴的尽头不到 30 分钟：旗标出来，窄屏上样式表照它往里挪，不伸出框；早一点的不标', () => {
+    const world = controlledWorld({});
+    const flagAt = (line: number, state: State = initial(world)): string => {
+      const html = renderToStaticMarkup(<Timeline view={observe(world, state)} params={world.params} line={line} />);
+      return /<span class="tl-flag is-bus[^>]*>/.exec(html)?.[0] ?? '没有车的旗';
+    };
+    // 轴到 17:00（510）；17:20（530）的车把轴延到它自己那里；16:40 是 490，16:20 是 470。
+    for (const line of [490, 510, 530]) expect(flagAt(line), `车在 ${line}`).toContain(' data-edge="end"');
+    expect(flagAt(470)).toContain('tl-flag is-bus');
+    for (const line of [470, 480]) expect(flagAt(line), `车在 ${line}`).not.toContain('data-edge');
+    expect(flagAt(481)).toContain('data-edge');
+    // 17:05 还没还车：轴延到现在，17:00 的车还是挨着尽头；延到 17:30 就不挨着了。
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    expect(flagAt(510, { ...rested, minute: 515 })).toContain('data-edge');
+    expect(flagAt(510, { ...rested, minute: 540 })).not.toContain('data-edge');
+  });
+
+  it('余量那一段：够的时候框在车的左边，从最早几点还完车画到那班车；要晚的时候在右边，换一种样子；最早那一刻是一根短粗线；没有余量就都不画', () => {
+    const world = controlledWorld({});
+    // 轴从 0 到 510：408 在 80% 处，459 在 90% 处。
+    const enough = renderTimeline(world, initial(world), { early: 408, bus: 459 });
+    expect(enough).toMatch(/<div class="tl-gap" style="left:80%;width:10%;/);
+    expect(enough).toMatch(new RegExp(`<div class="tl-early" title="${zhUi.timeline.earliest('15:18')}" style="left:80%;`));
+    const short = renderTimeline(world, initial(world), { early: 459, bus: 408 });
+    expect(short).toMatch(/<div class="tl-gap is-short" style="left:80%;width:10%;/);
+    expect(short).toMatch(new RegExp(`<div class="tl-early" title="${zhUi.timeline.earliest('16:09')}" style="left:90%;`));
+    const none = renderTimeline(world, initial(world), null);
+    for (const part of ['tl-gap', 'tl-early']) expect(none).not.toContain(part);
+  });
+});
+
+/** 一个编出来的余量和把握：10:50 时最早 15:20 还完车，今天赶 16:00 的车，十次里有 6 次。140 加各项的 270 是 410。 */
+function barOf(change: Partial<Bar> = {}): Bar {
+  const parts = { clean: 200, walk: 30, rest: 30, restock: 5, back: 5, wait: 0, fine: 0 };
+  return { line: LINE, today: 'open', bus: LINE, tenths: 6, slack: 40, earliest: { at: 410, parts }, ...change };
+}
+
+describe('赶车的那一条', () => {
+  const { bar: words } = zhUi.bus;
+  /** 大字的提示文字：是 0 的两项（等人、罚时）不写。 */
+  const sum = '现在 10:50，还要打扫 200 分钟，走路 30，休息 30，补货 5，还车 5，最早 15:20 还完车';
+
+  function renderBar(bar: Bar | null, change = 0, until: number | null = null): string {
+    return renderToStaticMarkup(<BusBar now={140} until={until} line={LINE} bar={bar} change={change} />);
+  }
+
+  /** 钟点那两行以后的 HTML：余量和把握。 */
+  function afterClock(html: string): string {
+    const match = /<\/span><\/p>([\s\S]*)<\/section>$/.exec(html.replace(/^[\s\S]*?<p class="bb-clock">/, ''));
+    if (match?.[1] === undefined) throw new Error('那一条里没有钟点');
+    return match[1];
+  }
+
+  it('最左边是现在几点；没有预览时下面写现在，正在预览时写预览到几点，换一种样子', () => {
+    expect(renderBar(barOf())).toMatch(
+      new RegExp(
+        `^<section class="bus-bar" aria-label="${words.label}"><p class="bb-clock"><span class="bb-now mono">10:50</span><span class="bb-until">${zhUi.timeline.now}</span></p>`,
+      ),
+    );
+    expect(renderBar(barOf(), 0, 170)).toContain(
+      `<span class="bb-now mono">10:50</span><span class="bb-until is-preview">${zhUi.timeline.previewTo('11:20')}</span></p>`,
+    );
+  });
+
+  it('大字写余量，数单独一块，提示文字是"最早"怎么加出来的；小字写把握', () => {
+    expect(afterClock(renderBar(barOf()))).toBe(
+      `<p class="bb-slack"><span class="bb-big" title="${sum}">${words.spare.before}<b class="mono">40</b>${words.spare.after}</span></p>` +
+        `<p class="bb-odds">${words.open('16:00', 6)}</p>`,
+    );
+  });
+
+  it('照预想要晚：写要晚几分钟，数是正的，换一种样子；一分钟都耽误不起时没有数', () => {
+    expect(afterClock(renderBar(barOf({ slack: -12 })))).toBe(
+      `<p class="bb-slack is-short"><span class="bb-big" title="${sum}">${words.short.before}<b class="mono">12</b>${words.short.after}</span></p>` +
+        `<p class="bb-odds">${words.open('16:00', 6)}</p>`,
+    );
+    expect(afterClock(renderBar(barOf({ slack: 0 })))).toContain(`<p class="bb-slack"><span class="bb-big" title="${sum}">${words.exact}</span></p>`);
+  });
+
+  it('今天那班定了、说的是别的一班：大字前面写赶几点的，另成一块（窄屏上收起来）；说的还是今天那班就不写', () => {
+    const safe = afterClock(renderBar(barOf({ today: 'safe', bus: 430, tenths: 7, slack: 20 })));
+    expect(safe).toContain(
+      `<span class="bb-big" title="${sum}"><span class="bb-which">${words.towards('15:40')} </span>${words.spare.before}<b class="mono">20</b>`,
+    );
+    expect(safe).toContain(`<p class="bb-odds">${words.safeNext('16:00', '15:40', 7)}</p>`);
+    const lost = afterClock(renderBar(barOf({ today: 'lost', bus: 490, tenths: 3, slack: -5 })));
+    expect(lost).toContain(`<span class="bb-which">${words.towards('16:40')} </span>${words.short.before}<b class="mono">5</b>`);
+    expect(lost).toContain(`<p class="bb-odds">${words.lost('16:00', '16:40', 3)}</p>`);
+    const settled = afterClock(renderBar(barOf({ today: 'safe', tenths: 10 })));
+    expect(settled).not.toContain('bb-which');
+    expect(settled).toContain(`<p class="bb-odds">${words.safe('16:00')}</p>`);
+  });
+
+  it('刚才这一步变了几分钟：带正负号写在大字后面，提示文字说省出还是耽误；没变不写', () => {
+    const changeOf = (minutes: number): string | null =>
+      /<\/span>(<span class="bb-change"[\s\S]*)<\/p><p class="bb-odds">/.exec(renderBar(barOf(), minutes))?.[1] ?? null;
+    expect(changeOf(6)).toBe(
+      `<span class="bb-change" title="刚才这一步省出 6 分钟"><span class="bb-just">${words.change} </span><span class="mono">+6</span></span>`,
+    );
+    expect(changeOf(-3)).toBe(
+      `<span class="bb-change" title="刚才这一步耽误了 3 分钟"><span class="bb-just">${words.change} </span><span class="mono">\u22123</span></span>`,
+    );
+    expect(changeOf(0)).toBeNull();
+  });
+
+  it('违规了：写不算赶上，没有数，也不写刚才变了几分钟；小字只写今天要赶哪班', () => {
+    expect(afterClock(renderBar(barOf({ today: 'void', tenths: 0 }), -7))).toBe(
+      `<p class="bb-slack is-short"><span class="bb-big" title="${sum}">${words.violation}</span></p>` +
+        `<p class="bb-odds">${zhUi.bus.line('16:00')}</p>`,
+    );
+  });
+
+  it('班次结束以后：只有钟点和今天要赶哪班', () => {
+    expect(afterClock(renderBar(null, -7))).toBe(`<p class="bb-odds">${zhUi.bus.line('16:00')}</p>`);
   });
 });
 
@@ -441,14 +646,13 @@ describe('平面图', () => {
 });
 
 describe('主界面', () => {
-  it.each(TIERS)('%s：游戏名、难度档、四个部件和动作栏都在', (tier) => {
+  it.each(TIERS)('%s：游戏名、难度档、赶车的那一条、四个部件和动作栏都在', (tier) => {
     const world = controlledWorld({}, { tier });
     const html = renderScreen(world, initial(world));
     expect(html).toContain(zhUi.title);
     expect(html).toContain(zhUi.tier[tier]);
-    for (const part of ['class="timeline"', 'class="floor-plan"', 'class="task-sheet"', 'class="cart"', 'class="action-bar"']) {
-      expect(html).toContain(part);
-    }
+    const parts = ['bus-bar', 'timeline', 'floor-plan', 'task-sheet', 'cart', 'action-bar'];
+    for (const part of parts) expect(html.split(`class="${part}"`).length - 1, part).toBe(1);
   });
 
   it('布草车在旁边那一栏的最上面，任务单在它下面：放在任务单下面会落到贴底的动作栏后面', () => {
@@ -461,14 +665,173 @@ describe('主界面', () => {
   });
 });
 
+/** 贴顶的那一块（赶车的那一条和时间轴）里面的 HTML。 */
+function topIn(html: string): string {
+  const match = /<div class="shift-top">([\s\S]*)<\/div><div class="shift-body">/.exec(html);
+  if (match?.[1] === undefined) throw new Error('主界面里没有贴顶的那一块');
+  return match[1];
+}
+
+describe('主界面贴顶的那一块', () => {
+  // 没有意外的小酒店，三间房（1201、1202 在门位 1，1203 在门位 2）。先做两间续住房：16、32 做完；34 打完电话，知道 1201 退了；
+  // 1201 是整洁的，35 到门口，59 做完。
+  const world = quietWorld({ 1201: departure({ mess: 'tidy' }), 1202: stayover(), 1203: stayover() });
+  const start = initial(world);
+  const cleaned = play(world, start, act.service(1202), act.service(1203));
+  const called = play(world, cleaned, act.call());
+  const done = play(world, called, act.service(1201));
+  const rested = play(world, waitUntil(world, done, world.params.shift.breakEarliest), act.break());
+  const ended = play(world, rested, act.finish());
+
+  /** 自己拼的一块：余量和把握照 state 的 View，几点、预览到几点、刚才变了几分钟都写明；ended 时时间轴上没有余量。 */
+  function topOf(state: State, now: number, until: number | null, change: number, selected: Action | null = null): string {
+    const view = deepFreeze(observe(world, state));
+    const bar = busBar(view, world.params, LINE);
+    return renderToStaticMarkup(
+      <>
+        <BusBar now={now} until={until} line={LINE} bar={bar} change={change} />
+        <Timeline
+          view={view}
+          params={world.params}
+          line={LINE}
+          preview={selected === null ? null : previewAction(view, world.params, selected)}
+          gap={bar === null ? null : { early: bar.earliest.at, bus: bar.bus }}
+        />
+      </>,
+    );
+  }
+
+  it('就是赶车的那一条和时间轴，照这一刻的 View 画：开工时没有刚才变了几分钟；等 3 分钟余量就少 3 分钟，打一次电话少 2 分钟', () => {
+    expect(topIn(renderScreen(world, start))).toBe(topOf(start, 0, null, 0));
+    const waited = play(world, start, act.wait(3));
+    expect(topIn(renderScreen(world, waited, null, start))).toBe(topOf(waited, 3, null, -3));
+    expect(topIn(renderScreen(world, called, null, cleaned))).toBe(topOf(called, 34, null, -2));
+    // 同一刻，没有上一步（打开页面）就不写。
+    expect(topIn(renderScreen(world, called))).toBe(topOf(called, 34, null, 0));
+  });
+
+  it('开出来比平均干净，余量就多了：住一晚的退房房平均算 29 分钟，整洁的 24 分钟，多 5 分钟', () => {
+    // 平均：四成整洁 24、五成普通 30、一成灾难 48，共 29.4，取整 29。打完电话以后最早是 34 + 走 1 + 29 + 走回 1 + 休息 30 +
+    // 还车 5，正好 100；做完是 59，只剩走回 1、休息 30、还车 5，95。
+    expect(done.minute).toBe(59);
+    expect(busBar(observe(world, called), world.params, LINE)?.earliest.at).toBe(100);
+    expect(busBar(observe(world, done), world.params, LINE)?.earliest.at).toBe(95);
+    expect(topIn(renderScreen(world, done, null, called))).toBe(topOf(done, 59, null, 5));
+  });
+
+  it('正在预览：钟点下面写最晚做到几点，时间轴画虚影；余量、把握和刚才变了几分钟都不跟着预览变，不合法的预览什么也不变', () => {
+    // 去 1201：35 到门口，最晚（灾难）83 做完。
+    const previewing = renderScreen(world, called, act.service(1201), cleaned);
+    expect(topIn(previewing)).toBe(topOf(called, 34, 83, -2, act.service(1201)));
+    const withoutGhost = (html: string): string => html.replace(/<div class="tl-ghost[^>]*><\/div>/g, '');
+    const plain = topIn(renderScreen(world, called, null, cleaned));
+    expect(withoutGhost(topIn(previewing))).toBe(
+      plain.replace(`<span class="bb-until">${zhUi.timeline.now}<`, `<span class="bb-until is-preview">${zhUi.timeline.previewTo('09:53')}<`),
+    );
+    // 还没到 10:30 不能休息。
+    expect(topIn(renderScreen(world, called, act.break(), cleaned))).toBe(plain);
+  });
+
+  it('班次结束以后：只写几点和今天要赶哪班，时间轴上没有余量', () => {
+    // 59 做完，等到 120，走回服务间 1 分钟，休息 121 到 151，还车 5 分钟，156。
+    expect(ended.minute).toBe(156);
+    const html = topIn(renderScreen(world, ended, null, rested));
+    expect(html).toBe(topOf(ended, 156, null, 0));
+    for (const part of ['bb-slack', 'tl-gap', 'tl-early']) expect(html).not.toContain(part);
+  });
+});
+
+describe('定成败的那扇门：动作栏里的一句', () => {
+  // 两间续住房做完、休息过了，只剩 1201 一间退房房，灾难：405 从门位 2 出发，406 到门口。整洁 24 分钟、普通 30、灾难 48，做完
+  // 走回去 1 分钟、还车 5，分别 436、442、460 还完车。赶 16:00（450）的车，前两种一定赶得上，灾难一定赶不上：这扇门定成败。
+  const world = quietWorld({ 1201: departure({ mess: 'disaster' }), 1202: stayover(), 1203: stayover() });
+  const others = play(world, readyAt(world, 152), act.service(1202), act.service(1203));
+  const before = waitUntil(world, others, 405);
+  const opened = play(world, before, act.service(1201));
+  const { door: words } = zhUi.bus;
+  const told = words.told(zhUi.mess.disaster, 48, [words.otherwise(zhUi.mess.tidy, 10), words.otherwise(zhUi.mess.normal, 10)]);
+  const LINE_OF_DOOR = `<p class="ab-result" data-result="door">${told}</p>`;
+
+  it('揭晓以后写在别的结果后面：哪一档、打扫多久，要是另外两档赶不赶得上；没有上一步就没有这一句', () => {
+    expect(told).toBe('这扇门定成败：灾难，打扫 48 分钟。要是整洁，赶得上；要是普通，赶得上。');
+    const plain = idleOf(renderScreen(world, opened));
+    expect(plain).toMatch(/^<p class="ab-result" data-result="doneAll">[^<]*<\/p>$/);
+    expect(idleOf(renderScreen(world, opened, null, before))).toBe(`${plain}${LINE_OF_DOOR}`);
+  });
+
+  it('预览动作时让给预览；做了下一个动作就没有了；离那班车还早、三种都赶得上的同一扇门没有这一句', () => {
+    expect(renderScreen(world, opened, act.wait(1), before)).not.toContain('ab-result');
+    const next = play(world, opened, act.wait(1));
+    expect(renderScreen(world, next, null, opened)).not.toContain('data-result="door"');
+    const early = waitUntil(world, others, 300);
+    expect(renderScreen(world, play(world, early, act.service(1201)), null, early)).not.toContain('data-result="door"');
+  });
+
+  /** 单画动作栏：door 照写的给，牌子是一个记号。 */
+  function renderBar(state: State, door: DoorNews | null): string {
+    return renderToStaticMarkup(
+      <ActionBar
+        view={deepFreeze(observe(world, state))}
+        params={world.params}
+        preview={null}
+        door={door}
+        panel={<i>牌子</i>}
+        onSelect={ignore}
+        onCancel={ignore}
+        onConfirm={ignore}
+      />,
+    );
+  }
+
+  const door: DoorNews = {
+    room: 1201,
+    kind: 'departure',
+    clue: 'oneNight',
+    arrive: 406,
+    marks: [
+      { mess: 'tidy', minutes: 24, at: 430, tenths: 10 },
+      { mess: 'normal', minutes: 30, at: 436, tenths: 4 },
+      { mess: 'disaster', minutes: 48, at: 454, tenths: 0 },
+    ],
+    found: 1,
+    told: true,
+  };
+
+  it('慢慢开着的时候只写在敲哪间的门，别的结果和原因都先不写；牌子放在动作栏的最前面', () => {
+    const html = renderBar(opened, { ...door, told: false });
+    expect(html.startsWith(`<section class="action-bar" aria-label="${zhUi.actions.label}"><i>牌子</i><div class="ab-preview"`)).toBe(true);
+    expect(idleOf(html)).toBe(`<p class="ab-hint">${words.knocking(1201)}</p>`);
+    // 17:00 以后也一样：只能收工还车的原因揭晓以后才写。
+    expect(idleOf(renderBar(waitUntil(world, before, 510), { ...door, told: false }))).toBe(`<p class="ab-hint">${words.knocking(1201)}</p>`);
+  });
+
+  it('揭晓以后：别的结果、这一句、只能做一种动作的原因，按这个先后；几成照另外两档写', () => {
+    // 一直没休息，350 去 1201：399 做完，已过 14:30，只能休息。
+    const unrested = waitUntil(world, play(world, initial(world), act.call(), act.service(1202), act.service(1203)), 350);
+    const late = play(world, unrested, act.service(1201));
+    const line = words.told(zhUi.mess.normal, 30, [words.otherwise(zhUi.mess.tidy, 10), words.otherwise(zhUi.mess.disaster, 0)]);
+    expect(idleOf(renderBar(late, door))).toMatch(
+      new RegExp(
+        `^<p class="ab-result" data-result="doneAll">[^<]*</p><p class="ab-result" data-result="door">${line}</p><p class="ab-hint">${zhUi.illegal.mustBreak('14:30')}</p>$`,
+      ),
+    );
+  });
+
+  it('班次结束以后没有这一句', () => {
+    const ended = play(world, opened, act.finish());
+    expect(idleOf(renderBar(ended, door))).toBe(`<p class="ab-hint">${zhUi.preview.ended('16:10')}</p>`);
+  });
+});
+
 /** 页头下面那一句目标和计分（整个 p 元素）。 */
 function goalOf(params: Params): string {
-  return `<p class="shift-goal">${zhUi.goal(params.penalties.vipLate, params.penalties.rushLate, params.penalties.unfinished)}</p>`;
+  const { vipLate, rushLate, unfinished } = params.penalties;
+  return `<p class="shift-goal">${zhUi.goal(toClock(LINE), vipLate, rushLate, unfinished)}</p>`;
 }
 
 describe('页头下面的目标和计分', () => {
   it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
-    '%s：紧跟在页头后面、"怎么玩"和时间轴前面，贵宾超时、催房超时和没做完的每间罚时从参数读',
+    '%s：紧跟在页头后面、"怎么玩"和时间轴前面，写今天要赶几点的车，贵宾超时、催房超时和没做完的每间罚时从参数读',
     (_name, params) => {
       const world = controlledWorld({}, { params });
       const html = renderScreen(world, initial(world));
@@ -478,13 +841,13 @@ describe('页头下面的目标和计分', () => {
   );
 
   it.each([...TIERS.map((tier) => [tier, PARAMS[tier]] as const), ['ODD_PARAMS', ODD_PARAMS] as const])(
-    '%s："怎么玩"收着（没有 open），点开的那一行取自语言包，里面就是按这一班的 params 画的 Guide，后面紧跟时间轴',
+    '%s："怎么玩"收着（没有 open），点开的那一行取自语言包，里面就是按这一班的 params 和要赶的车画的 Guide，后面紧跟贴顶的那一块',
     (_name, params) => {
       const world = controlledWorld({}, { params });
       const html = renderScreen(world, initial(world));
-      const guide = renderToStaticMarkup(<Guide params={params} />);
+      const guide = renderToStaticMarkup(<Guide params={params} line={LINE} />);
       expect(html).toContain(
-        `<details class="shift-guide"><summary>${zhUi.guide.title}</summary>${guide}</details><section class="timeline"`,
+        `<details class="shift-guide"><summary>${zhUi.guide.title}</summary>${guide}</details><div class="shift-top"><section class="bus-bar"`,
       );
       expect(html.split('<details').length - 1).toBe(1);
     },
@@ -492,20 +855,20 @@ describe('页头下面的目标和计分', () => {
 
   it('分钟数真的写进去了：ODD_PARAMS 罚 35、25 和 50，和标准档的 30、20、45 不同；钉住中文的样子', () => {
     expect(ODD_PARAMS.penalties).toEqual({ vipLate: 35, rushLate: 25, unfinished: 50 });
-    expect(zhUi.goal(35, 25, 50)).toContain('35');
-    expect(zhUi.goal(35, 25, 50)).toContain('25');
-    expect(zhUi.goal(35, 25, 50)).toContain('50');
-    expect(zhUi.goal(35, 25, 50)).not.toBe(zhUi.goal(50, 25, 35));
-    expect(zhUi.goal(35, 25, 50)).not.toBe(zhUi.goal(35, 50, 25));
-    expect(zhUi.goal(30, 20, 45)).toBe(
-      '成绩是还完车的时刻加罚时，越早越好：贵宾房超时每间罚 30 分钟，催房超时每间罚 20 分钟，收工时没做完的房间每间罚 45 分钟',
+    const goal = (vipLate: number, rushLate: number, unfinished: number) => zhUi.goal('15:40', vipLate, rushLate, unfinished);
+    for (const text of ['15:40', '35', '25', '50']) expect(goal(35, 25, 50)).toContain(text);
+    expect(goal(35, 25, 50)).not.toBe(goal(50, 25, 35));
+    expect(goal(35, 25, 50)).not.toBe(goal(35, 50, 25));
+    expect(goal(30, 20, 45)).toBe(
+      '今天要赶 15:40 的车：还完车的时刻加上罚时，不晚于它就赶上，越早越好。贵宾房超时每间罚 30 分钟，催房超时每间罚 20 分钟，收工时没做完的房间每间罚 45 分钟',
     );
   });
 
   it('整班都在，不被替掉：开过门、敲门被拒、打过电话、预览动作、17:00 以后、班次结束以后都是同一句', () => {
     const world = controlledWorld({
       1201: departure(),
-      1203: stayover({ availableFrom: 100 }),
+      // 商务客人 09:30（60）以前出门：开工去敲被拒，说 09:30 以后再来。
+      1203: stayover({ availableFrom: 50 }),
       1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
     });
     const start = initial(world);
@@ -638,6 +1001,35 @@ describe('动作预览', () => {
     const geometry = floorGeometry(world.params);
     const points = [0, 1, 2].map((door) => placePoint(geometry, { floor: 12, door })).map((p) => `${p.x},${p.y}`);
     expect(html).toContain(`<polyline class="fp-path" points="${points.join(' ')}"`);
+  });
+
+  it('虚影：从现在到最早做完是一段，最早到最晚另一段，最后一根短线在最晚那一刻；没有早晚之分的只有一段', () => {
+    // 去 1204：08:44 最早做完（14），08:56 最晚（26）。
+    const service = renderScreen(world, initial(world), act.service(1204));
+    const of = (minute: number): number => (minute / 510) * 100;
+    const [solid] = boxesIn(service, 'tl-ghost');
+    expect(solid?.left).toBe(0);
+    expect(solid?.width).toBeCloseTo(of(14), 9);
+    const [range] = boxesIn(service, 'tl-ghost-range');
+    expect(range?.left).toBeCloseTo(of(14), 9);
+    expect(range?.width).toBeCloseTo(of(12), 9);
+    expect(boxesIn(service, 'tl-ghost-end').map((box) => box.left)).toEqual([expect.closeTo(of(26), 9)]);
+    // 打电话是 2 分钟，没有范围。
+    const call = renderScreen(world, initial(world), act.call());
+    expect(boxesIn(call, 'tl-ghost').map((box) => box.width)).toEqual([expect.closeTo(of(2), 9)]);
+    expect(boxesIn(call, 'tl-ghost-range')).toEqual([]);
+    expect(boxesIn(call, 'tl-ghost-end').map((box) => box.left)).toEqual([expect.closeTo(of(2), 9)]);
+  });
+
+  it('预览的动作 17:00 以后才做完：轴延到那一刻，虚影的那根短线在最右端，不伸出框', () => {
+    // 16:40 去 13 楼门位 3 的 1305：走 7 分钟，16:47 开始做，要 15 分钟，17:00 停下。走回服务间 7 分钟、还车 5 分钟：17:12（522）。
+    const rested = play(world, waitUntil(world, initial(world), world.params.shift.breakEarliest), act.break());
+    const late = play(world, waitUntil(world, rested, 490), act.service(1305));
+    expect(late).toMatchObject({ minute: 510, ended: null });
+    const html = renderScreen(world, late, act.finish());
+    expect(previewTextOf(html)).toContain('17:12');
+    expect(boxesIn(html, 'tl-now').map((box) => box.left)).toEqual([expect.closeTo((510 / 522) * 100, 9)]);
+    expect(boxesIn(html, 'tl-ghost-end').map((box) => box.left)).toEqual([100]);
   });
 
   it('跨层的路线经过两层的门位 0（电梯）', () => {
@@ -854,8 +1246,10 @@ describe('班次结束以后的看结算', () => {
     return renderToStaticMarkup(
       <ShiftScreen
         view={deepFreeze(observe(world, state))}
+        before={null}
         params={world.params}
         selected={selected}
+        line={LINE}
         onSelect={ignore}
         onCancel={ignore}
         onConfirm={ignore}
@@ -900,7 +1294,7 @@ describe('房间描述', () => {
   const world = controlledWorld({
     // 续住房默认是商务、普通，和这两条描述的标签对得上。1205 不写描述，是 null。
     1207: stayover({ descriptionId: 'stayover.business.normal.1' }),
-    1203: stayover({ availableFrom: 100, descriptionId: 'stayover.business.normal.2' }),
+    1203: stayover({ availableFrom: 50, descriptionId: 'stayover.business.normal.2' }),
     1205: stayover(),
   });
   const cleaned = play(world, initial(world), act.service(1207));
