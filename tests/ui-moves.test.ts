@@ -209,11 +209,15 @@ describe('走法：性质', () => {
     '随便一段字：读出来要么是 null，要么再写一遍一字不差；照着走不抛错',
     () => {
       const world = controlledWorld({ 1201: stayover() });
-      const item = fc.oneof(
-        fc.constantFrom('c', 'r', 'b', 'f', 's1201', 'w5', 'w1', 'oregister', 's01', 'w', '', 'x'),
-        fc.string({ maxLength: 6 }),
+      const known = ['c', 'r', 'b', 'f', 's1201', 'w5', 'w1', 'oregister'];
+      const item = fc.oneof(fc.constantFrom(...known, 's01', 'w', '', 'x'), fc.string({ maxLength: 6 }));
+      // 三种各占三分之一：随便的字；认得的和认不出的混在一起；每一项都认得。前两种碰巧整段都读得出来的只有百分之几，还多半只有
+      // 一步，单靠它们凑不出多少读得出来的。
+      const texts = fc.oneof(
+        fc.string({ maxLength: 40 }),
+        fc.array(item, { maxLength: 12 }).map((items) => items.join(' ')),
+        fc.array(fc.constantFrom(...known), { minLength: 1, maxLength: 12 }).map((items) => items.join(' ')),
       );
-      const texts = fc.oneof(fc.string({ maxLength: 40 }), fc.array(item, { maxLength: 12 }).map((items) => items.join(' ')));
       let read = 0;
       let refused = 0;
       fc.assert(
@@ -228,8 +232,8 @@ describe('走法：性质', () => {
         }),
         { numRuns: 1000 },
       );
-      // 两种都走到了。
-      expect(read).toBeGreaterThan(20);
+      // 两种都走到了：平均三百五十段上下读得出来，六百五十段上下认不出，离 200 都很远，不会碰巧凑不够。
+      expect(read).toBeGreaterThan(200);
       expect(refused).toBeGreaterThan(200);
     },
     TIMEOUT,

@@ -38,7 +38,7 @@
  *    noticedLifted 不空时，最后再跟一句在门口看到，正好列出这几间，每一间在 View 里都是已摘牌、没做完的请勿打扰房，
  *    任务单那一行写已摘牌。班次结束以后一句都没有。
  *    自检确认动作本身的五种结果都画出来过，摘牌时段那一行画出来过，也有两间以上的房间同时显示着描述，做完的房间折起来过（其中有
- *    超了时的贵宾房）。
+ *    超了时的贵宾房：ODD_PARAMS 下四班里才有一班，随机的二十班里可能一次都没有，所以另带一班有的，见 play.ts 的 exampleWhere）。
  *    在门口看到摘牌大约三班里才有一班，随机的二十班里可能一次都没有（四套参数合起来，跑几百次会碰上一次），所以它的
  *    自检另用固定种子的样本（fc.sample）：样本的轨迹里有在门口看到的步，不预览时的动作栏画出了那一句，跟在动作本身的
  *    结果后面。做完最后一间在随机的二十班里也不一定有（ODD_PARAMS 的楼层大，随机走做不完），它和贵宾房那一句的
@@ -66,6 +66,7 @@ import {
   type Params,
   type RoomView,
   type View,
+  type World,
 } from '../src/engine';
 import { novice } from '../src/policies/novice';
 import { doorOf } from '../src/ui/door';
@@ -73,7 +74,7 @@ import { generateWithoutEvents } from './helpers/events';
 import { hideDifferently } from './helpers/hidden';
 import { inTestLanguage } from './helpers/language';
 import { ODD_PARAMS } from './helpers/params';
-import { at, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
+import { at, exampleWhere, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS } from './helpers/play';
 import { appScreen, boardOf, fewScenarios, lineArb, stepAt } from './helpers/screen';
 import { chineseIn } from './helpers/source';
 
@@ -360,9 +361,15 @@ describe('主界面：画得出来', () => {
       let liftNotes = 0;
       let folds = 0;
       let lateVips = 0;
+      const worldOf = (seed: string): World => generateWithoutEvents(seed, fewScenarios(params), GENERAL_POOL);
+      const withLateVip = exampleWhere(fc.tuple(seedArb, picksArb, lineArb), ([seed, picks]) => {
+        const world = worldOf(seed);
+        const { rooms } = observe(world, lastOf(playShift(world, picks).states));
+        return rooms.some((room) => room.vipDeadline !== null && room.doneAt !== null && room.doneAt > room.vipDeadline);
+      });
       fc.assert(
         fc.property(seedArb, picksArb, lineArb, (seed, picks, line) => {
-          const world = generateWithoutEvents(seed, fewScenarios(params), GENERAL_POOL);
+          const world = worldOf(seed);
           const { states, actions } = playShift(world, picks);
           expect(lastOf(states).ended).not.toBeNull();
           for (const [index, state] of states.entries()) {
@@ -454,7 +461,7 @@ describe('主界面：画得出来', () => {
             }
           }
         }),
-        { numRuns: UI_RUNS },
+        { numRuns: UI_RUNS + 1, examples: [withLateVip] },
       );
       for (const kind of OUTCOME_KINDS) expect(results[kind], kind).toBeGreaterThan(0);
       expect(crowded).toBeGreaterThan(0);

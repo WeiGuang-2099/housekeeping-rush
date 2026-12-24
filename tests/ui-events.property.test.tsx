@@ -22,15 +22,17 @@
  *    摘牌（按这个顺序）。种类各不相同，每一句都写得出字。班次结束以后一句都没有。整屏里这一步开的是定成败的门时
  *    （src/ui/door.ts 的 doorOf），后面还有一句（data-result 是 door）；写什么由 tests/ui-door-render.test.tsx 查。
  * 3. 不泄露：随机前缀以后用 tests/helpers/hidden.ts 的 hideDifferently 造第二个世界（玩家到那时还不知道的隐藏信息和
- *    还没发生的事件都换掉，种子也换掉），前缀的每一步两个世界画出来的逐字相同，整屏的也是。每一步轮流画三种：没选动作；选了
- *    这一步接下来真的做的动作；有事件要先回应时选第一件的一个选项，没有时选去随机一间房打扫（合法不合法都有）。
+ *    还没发生的事件都换掉，种子也换掉），前缀的每一步两个世界画出来的逐字相同，整屏的也是。有事件要先回应时画两种：没选动作，
+ *    选了第一件的一个选项。没有时三种轮流画一种：没选动作，选了这一步接下来真的做的动作，选了去随机一间房打扫（合法不合法
+ *    都有）。
  * 4. 动效：轨迹的每个状态照 tests/helpers/motionCheck.tsx 的 checkMotion 核对（加送毛巾停下的那一下、方块填到打扫做完、
  *    事件那一块在放完时淡入、结果句出现的时刻、选择器对得上画出来的几块）。
  * 5. 自检：固定种子的样本（fc.sample）里，七种事件都发生过，四个选项都被选过，同一步弹出两件、判负都出现过；结果句里
  *    事件的每一种都出现过（加送毛巾以后布草不够少见，另用撒得密的样本）；动效里圆点在加送毛巾的门位停过、报修的那一步
  *    方块在做完以前填满过、事件那一块淡入过。加送毛巾以后来不及敲门更少见（tests/events.property.test.ts 的自检量过，
  *    每套参数一千多局里只有几局），这里不要求，那一句由 tests/ui-events.test.tsx 的受控世界管。整屏的那几条另外各自数过：
- *    画出过要回应的事件、选过选项。定成败的门在随机的班次里不多，这里碰上了就查，不要求碰上；一定碰得上的在
+ *    画出过要回应的事件、选过选项；不泄露的那一条，将近一半的前缀走不到要回应的事件，十班都走不到也碰得上，所以另带一班走得到
+ *    的（play.ts 的 exampleWhere）。定成败的门在随机的班次里不多，这里碰上了就查，不要求碰上；一定碰得上的在
  *    tests/ui-screen.property.test.tsx。
  *
  * 渲染比引擎慢，班次数比引擎的性质测试少。
@@ -51,7 +53,7 @@ import { hideDifferently } from './helpers/hidden';
 import { parseMarkup, selectAll } from './helpers/markup';
 import { checkMotion } from './helpers/motionCheck';
 import { ODD_PARAMS } from './helpers/params';
-import { at, choose, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS, type Chooser, type Trace } from './helpers/play';
+import { at, choose, exampleWhere, lastOf, picksArb, playShift, policyChooser, RUNS, seedArb, TIMEOUT, TIERS, type Chooser, type Trace } from './helpers/play';
 import { appScreen, boardOf, dataOf, fewScenarios, lineArb, stepAt, type ScreenStep } from './helpers/screen';
 
 /** 只画任务单和动作栏的班次数，照动效核对的班次数，画整屏的班次数。 */
@@ -258,16 +260,18 @@ function checkHidden(draw: Draw, trace: Trace, noise: readonly number[], roomPic
     const step = stepAt(world, states, index, line);
     const { view } = dataOf(step);
     const prompt = view.ended === null ? view.prompts[0] : undefined;
-    const room = at(view.rooms, (roomPick + index) % view.rooms.length).id;
-    const option = prompt === undefined ? undefined : prompt.options[(roomPick + index) % prompt.options.length];
-    const probes: (Action | null)[] = [
-      null,
-      actions[index] ?? null,
-      option === undefined ? { type: 'service', room } : { type: 'respond', option: option.id },
-    ];
-    const selected = probes[index % probes.length] ?? null;
-    if (selected?.type === 'respond') options++;
-    expect(draw(stepAt(other, states, index, line), selected), `${label} 第 ${index} 步`).toBe(draw(step, selected));
+    const probes: (Action | null)[] = [];
+    if (prompt !== undefined) {
+      probes.push(null, { type: 'respond', option: at(prompt.options, (roomPick + index) % prompt.options.length).id });
+      options++;
+    } else {
+      const room = at(view.rooms, (roomPick + index) % view.rooms.length).id;
+      const turns: readonly (Action | null)[] = [null, actions[index] ?? null, { type: 'service', room }];
+      probes.push(at(turns, index % turns.length));
+    }
+    for (const selected of probes) {
+      expect(draw(stepAt(other, states, index, line), selected), `${label} 第 ${index} 步`).toBe(draw(step, selected));
+    }
   }
   return options;
 }
@@ -355,21 +359,16 @@ describe('事件：不泄露', () => {
   it.each(PARAM_SETS)(
     '%s：App 会画的整屏也一样，赶车的那一条和定成败的门都在比较之内',
     (_name, params) => {
+      const shiftArb = fc.tuple(seedArb, picksArb, takeOverArb, prefixArb, noiseArb, fc.nat(), lineArb);
+      const withPrompt = exampleWhere(shiftArb, ([seed, picks, takeOver, prefix]) =>
+        denseTrace(seed, params, picks, takeOver, prefix).states.some((state) => state.ended === null && state.prompts.length > 0),
+      );
       let options = 0;
       fc.assert(
-        fc.property(
-          seedArb,
-          picksArb,
-          takeOverArb,
-          prefixArb,
-          noiseArb,
-          fc.nat(),
-          lineArb,
-          (seed, picks, takeOver, prefix, noise, roomPick, line) => {
-            options += checkHidden(appScreen, denseTrace(seed, params, picks, takeOver, prefix), noise, roomPick, line, seed);
-          },
-        ),
-        { numRuns: SCREEN_RUNS * 2 },
+        fc.property(shiftArb, ([seed, picks, takeOver, prefix, noise, roomPick, line]) => {
+          options += checkHidden(appScreen, denseTrace(seed, params, picks, takeOver, prefix), noise, roomPick, line, seed);
+        }),
+        { numRuns: SCREEN_RUNS * 2 + 1, examples: [[withPrompt]] },
       );
       expect(options).toBeGreaterThan(0);
     },

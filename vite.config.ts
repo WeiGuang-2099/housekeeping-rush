@@ -10,7 +10,7 @@ export default defineConfig({
     include: ['tests/**/*.test.{ts,tsx}'],
     environment: 'node',
     // 默认的 5 秒太紧：全部测试一起跑时，要在一批种子里找局面的几条要三五秒，机器忙一点就误报超时。
-    // 性质测试另写 60 秒（tests/helpers/play.ts 的 TIMEOUT）。
+    // 性质测试另有时限（tests/helpers/play.ts 的 TIMEOUT）。
     testTimeout: 30_000,
   },
 });

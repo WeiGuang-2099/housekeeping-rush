@@ -25,8 +25,25 @@ export const picksArb = fc.array(fc.nat({ max: 9999 }), { minLength: 1, maxLengt
 
 /** 每条性质跑多少个班次。 */
 export const RUNS = 100;
-/** 单个性质测试的时限（毫秒）。正常只要一两秒，留足余量给慢机器。 */
-export const TIMEOUT = 60_000;
+/**
+ * 单个性质测试的时限（毫秒），只为拦住停不下来的。多数只要一两秒，画整屏的、搜全知计划的平时要几秒到十几秒；全部一起跑、机器又忙的
+ * 时候会慢十几倍，60 秒误报过，所以留到三分钟。
+ */
+export const TIMEOUT = 180_000;
+
+/** exampleWhere 的固定种子（fc.sample 的 seed）和样本数。 */
+const EXAMPLE_SEED = 20261224;
+const EXAMPLE_SAMPLES = 200;
+
+/**
+ * 固定种子的样本里第一个合乎 wanted 的，交给 fc.assert 的 examples（算在 numRuns 里，所以 numRuns 加一）。有的性质跑完要自检某种
+ * 情形出现过；情形少见、班次又少时，随机的那几班偶尔一次都碰不上。另带这样一班，每次都有，随机的照旧。
+ */
+export function exampleWhere<T>(arb: fc.Arbitrary<T>, wanted: (value: T) => boolean): T {
+  const found = fc.sample(arb, { seed: EXAMPLE_SEED, numRuns: EXAMPLE_SAMPLES }).find(wanted);
+  if (found === undefined) throw new Error(`固定种子的 ${EXAMPLE_SAMPLES} 个样本里没有要找的情形`);
+  return found;
+}
 
 /**
  * 按下标挑动作的挑法：从第 step 步的合法动作 legal 里挑一个。world 和 state 是这一步的世界和状态，
